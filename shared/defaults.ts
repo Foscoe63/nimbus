@@ -6,13 +6,13 @@ export const DEFAULT_CONFIG: AppConfig = {
   codeTheme: 'default',
   defaultProviderId: 'lmstudio',
   providers: {
-    lmstudio: { baseURL: 'http://localhost:1234/v1', apiKey: '', model: '' },
-    ollama: { baseURL: 'http://localhost:11434/v1', apiKey: '', model: '' },
-    custom: { baseURL: '', apiKey: '', model: '' },
-    openrouter: { baseURL: 'https://openrouter.ai/api/v1', apiKey: '', model: '' },
-    omlx: { baseURL: 'http://127.0.0.1:8000/v1', apiKey: '', model: '' },
-    opencode: { baseURL: 'https://opencode.ai/zen/v1', apiKey: '', model: '' },
-    anthropic: { baseURL: 'https://api.anthropic.com/v1', apiKey: '', model: '' }
+    lmstudio: { baseURL: 'http://localhost:1234/v1', apiKey: '', model: '', enabled: true },
+    ollama: { baseURL: 'http://localhost:11434/v1', apiKey: '', model: '', enabled: true },
+    custom: { baseURL: '', apiKey: '', model: '', enabled: true },
+    openrouter: { baseURL: 'https://openrouter.ai/api/v1', apiKey: '', model: '', enabled: true },
+    omlx: { baseURL: 'http://127.0.0.1:8000/v1', apiKey: '', model: '', enabled: true },
+    opencode: { baseURL: 'https://opencode.ai/zen/v1', apiKey: '', model: '', enabled: true },
+    anthropic: { baseURL: 'https://api.anthropic.com/v1', apiKey: '', model: '', enabled: true }
   },
   activeConversationId: null,
   profile: { name: '' },

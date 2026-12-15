@@ -56,8 +56,8 @@ export function registerIpc(): void {
   h('projects:delete', (_e, id: string) => deleteProject(id))
 
   // ---- providers / chat ----
-  h('models:list', (_e, id: string, cfg: { baseURL?: string; apiKey?: string }) => listModels(id, cfg || {}))
-  h('provider:check', (_e, id: string, cfg: { baseURL?: string; apiKey?: string }) => check(id, cfg || {}))
+  h('models:list', (_e, id: string, cfg: { baseURL?: string; apiKey?: string }) => { const pcfg = getConfigSync().providers[id] || ({} as any); return listModels(id, { baseURL: cfg?.baseURL ?? pcfg.baseURL, apiKey: cfg?.apiKey ?? pcfg.apiKey, enabled: pcfg.enabled }) })
+  h('provider:check', (_e, id: string, cfg: { baseURL?: string; apiKey?: string }) => { const pcfg = getConfigSync().providers[id] || ({} as any); return check(id, { baseURL: cfg?.baseURL ?? pcfg.baseURL, apiKey: cfg?.apiKey ?? pcfg.apiKey, enabled: pcfg.enabled }) })
   h('chat:abort', (_e, id: string) => { chatAborts.get(id)?.abort() })
   h('chat:stream', async (e, req: Record<string, any>) => {
     const sender = e.sender
@@ -66,6 +66,8 @@ export function registerIpc(): void {
     const ac = new AbortController()
     if (id) chatAborts.set(id, ac)
     try {
+      const pcfg = getConfigSync().providers[String(req.providerId || '')]
+      if (pcfg && pcfg.enabled === false) { emit({ type: 'error', error: 'This provider is turned off in Settings → Providers.' }); return }
       for await (const chunk of streamChat({ ...(req as any), signal: ac.signal })) {
         if (ac.signal.aborted) break
         emit(chunk)

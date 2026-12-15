@@ -62,3 +62,8 @@ export const PROVIDERS_INFO: ProviderDef[] = [
 export function providerInfo(id: string): ProviderDef | undefined {
   return PROVIDERS_INFO.find((p) => p.id === id)
 }
+
+/** A provider is on unless explicitly turned off in Settings → Providers. */
+export function providerEnabled(cfg: { providers?: Record<string, { enabled?: boolean }> } | null | undefined, id: string): boolean {
+  return cfg?.providers?.[id]?.enabled !== false
+}

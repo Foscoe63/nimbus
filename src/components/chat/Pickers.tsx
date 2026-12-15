@@ -1,7 +1,7 @@
 import { ChevronDown, Folder, FolderPlus, Plus } from 'lucide-react'
 import { CollapsibleModelPicker, Menu, type MenuItem, type Placement } from '../common'
 import type { AppConfig, Effort, PermissionMode, Project } from '../../lib/types'
-import { PROVIDERS_INFO } from '../../lib/providers'
+import { PROVIDERS_INFO, providerEnabled } from '../../lib/providers'
 import { capitalize, shortModel } from './util'
 
 export const EFFORTS: Effort[] = ['low', 'medium', 'high']
@@ -22,7 +22,7 @@ export interface ModelPickerProps {
 
 /** `Model Effort` button; popover lists models grouped by (collapsible) provider, with Effort + load/manage actions. */
 export function ModelPicker(p: ModelPickerProps) {
-  const groups = PROVIDERS_INFO.map((prov) => {
+  const groups = PROVIDERS_INFO.filter((prov) => providerEnabled(p.config, prov.id) || prov.id === p.providerId).map((prov) => {
     const list = (p.models[prov.id] || []).slice()
     if (prov.id === p.providerId && p.model && !list.includes(p.model)) list.unshift(p.model)
     return { id: prov.id, label: prov.name, models: list.map((m) => shortModel(m)), raw: list }

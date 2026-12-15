@@ -92,6 +92,7 @@
 .st-status.is-ok { color: var(--c-success); } .st-status.is-error { color: var(--c-danger); }
 .st-prov-fields { display: flex; flex-direction: column; gap: 12px; margin-top: 14px; }
 .st-prov-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.st-prov.is-off { opacity: .55; }
 .st-error { margin-top: 10px; font-size: var(--fs-sm); color: var(--c-danger); line-height: 1.4; word-break: break-word; }
 
 /* ---------- usage ---------- */

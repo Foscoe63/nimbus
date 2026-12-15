@@ -2,7 +2,7 @@ import { useMemo } from 'react'
 import { Ban, ChevronDown, Hand, PencilLine, Zap } from 'lucide-react'
 import { CollapsibleModelPicker, Menu, type MenuItem } from '../common'
 import type { AppConfig, Effort, PermissionMode } from '../../lib/types'
-import { providerInfo } from '../../lib/providers'
+import { providerInfo, providerEnabled } from '../../lib/providers'
 import { clip } from './util'
 
 export const EFFORT_LABEL: Record<Effort, string> = { low: 'Low', medium: 'Medium', high: 'High' }
@@ -39,6 +39,7 @@ export function ModelPicker(p: ModelPickerProps) {
     const order = [p.providerId, ...ids.filter((i) => i !== p.providerId)]
     const out: { id: string; label: string; models: string[] }[] = []
     for (const pid of order) {
+      if (!providerEnabled(p.config, pid) && pid !== p.providerId) continue
       const list = (p.models[pid] || []).slice()
       if (pid === p.providerId && p.model && !list.includes(p.model)) list.unshift(p.model)
       const hasKey = !!p.config.providers[pid]?.apiKey || !providerInfo(pid)?.requiresKey
@@ -72,7 +73,7 @@ export function ModelPicker(p: ModelPickerProps) {
       disabled={p.disabled}
       minWidth={260}
       searchPlaceholder="Search models"
-      onFirstOpen={() => Object.keys(p.config.providers).forEach((pid) => { if (!(p.models[pid] || []).length) p.onRequestModels(pid) })}
+      onFirstOpen={() => Object.keys(p.config.providers).filter((pid) => providerEnabled(p.config, pid)).forEach((pid) => { if (!(p.models[pid] || []).length) p.onRequestModels(pid) })}
     />
   )
 }

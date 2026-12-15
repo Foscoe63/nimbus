@@ -69,6 +69,12 @@ export class AgentHost {
 
   /** Runs to completion; events are delivered through `emit`. */
   async start(req: AgentRunRequest, emit: (e: AgentEvent) => void): Promise<void> {
+    const enabledMap = this.base.config().providersEnabled
+    if (enabledMap && enabledMap[req.providerId] === false) {
+      emit({ type: 'error', error: 'This provider is turned off (Settings → Providers). Pick another model to continue.' })
+      emit({ type: 'done', reason: 'error' })
+      return
+    }
     const run = startAgentRun(req, this.deps(), emit)
     const prevElicit = this.base.mcp.elicitationHandler
     const prevSampling = this.base.mcp.samplingHandler

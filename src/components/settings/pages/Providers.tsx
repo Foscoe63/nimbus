@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Eye, EyeOff, RefreshCw } from 'lucide-react'
-import { Button, Card, IconButton, Section, Segmented, Select, Spinner } from '../../common'
+import { Button, Card, IconButton, Section, Segmented, Select, Spinner, Toggle } from '../../common'
 import { api } from '../../../lib/api'
-import { PROVIDERS_INFO } from '../../../lib/providers'
+import { PROVIDERS_INFO, providerEnabled } from '../../../lib/providers'
 import type { Effort, PermissionMode, ProviderConfig } from '../../../lib/types'
 import { DText, Dot, Notice, SRow, errMsg, type PageCtx } from '../kit'
 
@@ -13,7 +13,7 @@ const modelCache: Record<string, string[]> = {}
 const statusCache: Record<string, Status> = {}
 const errorCache: Record<string, string> = {}
 
-const EMPTY: ProviderConfig = { baseURL: '', apiKey: '', model: '' }
+const EMPTY: ProviderConfig = { baseURL: '', apiKey: '', model: '', enabled: true }
 
 export function ProvidersPage({ ctx }: { ctx: PageCtx }) {
   const { config } = ctx
@@ -64,7 +64,7 @@ export function ProvidersPage({ ctx }: { ctx: PageCtx }) {
   }
 
   // Quietly fetch the default provider's models so the default-model menu is useful.
-  const defId = config.defaults.providerId
+  const defId = providerEnabled(config, config.defaults.providerId) ? config.defaults.providerId : (PROVIDERS_INFO.find((p) => providerEnabled(config, p.id))?.id || config.defaults.providerId)
   useEffect(() => {
     if (!modelCache[defId]) void loadModels(defId, true)
   }, [defId, loadModels])
@@ -90,7 +90,7 @@ export function ProvidersPage({ ctx }: { ctx: PageCtx }) {
               width={220}
               value={defId}
               aria-label="Default provider"
-              options={PROVIDERS_INFO.map((p) => ({ value: p.id, label: p.name }))}
+              options={PROVIDERS_INFO.filter((p) => providerEnabled(config, p.id)).map((p) => ({ value: p.id, label: p.name }))}
               onChange={setDefaultProvider}
             />
           }
@@ -148,20 +148,22 @@ export function ProvidersPage({ ctx }: { ctx: PageCtx }) {
         <div className="st-cards">
           {PROVIDERS_INFO.map((p) => {
             const prov = config.providers[p.id] ?? EMPTY
+            const enabled = providerEnabled(config, p.id)
             const st = status[p.id] || 'idle'
             const list = models[p.id]
             const showKey = !broadcast && !!reveal[p.id]
             return (
-              <Card key={p.id} className="st-prov" padding={16}>
+              <Card key={p.id} className={'st-prov' + (enabled ? '' : ' is-off')} padding={16}>
                 <div className="st-prov-head">
                   <div className="st-prov-id">
                     <div className="st-prov-name">{p.name}</div>
                     <div className="st-prov-desc">{p.description}</div>
                   </div>
                   <span className={'st-status is-' + st}>
-                    {st === 'checking' ? <Spinner size={12} /> : <Dot tone={st === 'ok' ? 'ok' : st === 'error' ? 'error' : 'idle'} />}
-                    {st === 'ok' ? 'Connected' : st === 'checking' ? 'Checking…' : st === 'error' ? 'Offline' : 'Not tested'}
+                    {!enabled ? <Dot tone="idle" /> : st === 'checking' ? <Spinner size={12} /> : <Dot tone={st === 'ok' ? 'ok' : st === 'error' ? 'error' : 'idle'} />}
+                    {!enabled ? 'Off' : st === 'ok' ? 'Connected' : st === 'checking' ? 'Checking…' : st === 'error' ? 'Offline' : 'Not tested'}
                   </span>
+                  <Toggle checked={enabled} label={'Turn ' + p.name + (enabled ? ' off' : ' on')} onChange={(v) => patchProvider(p.id, { enabled: v })} />
                 </div>
 
                 <div className="st-prov-fields">
@@ -212,11 +214,11 @@ export function ProvidersPage({ ctx }: { ctx: PageCtx }) {
                 </div>
 
                 <div className="st-prov-actions">
-                  <Button size="sm" onClick={() => void loadModels(p.id)} disabled={st === 'checking'}>
+                  <Button size="sm" onClick={() => void loadModels(p.id)} disabled={!enabled || st === 'checking'}>
                     {list ? 'Reload models (' + list.length + ')' : 'Load models'}
                   </Button>
-                  <Button size="sm" onClick={() => void test(p.id)} disabled={st === 'checking'}>Test connection</Button>
-                  {config.defaults.providerId !== p.id && (
+                  <Button size="sm" onClick={() => void test(p.id)} disabled={!enabled || st === 'checking'}>Test connection</Button>
+                  {config.defaults.providerId !== p.id && enabled && (
                     <Button size="sm" variant="ghost" onClick={() => setDefaultProvider(p.id)}>Make default</Button>
                   )}
                 </div>

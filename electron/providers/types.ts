@@ -10,4 +10,5 @@ export interface ChatRequest {
   baseURL?: string
   requestId?: string
   signal?: AbortSignal
+  enabled?: boolean
 }

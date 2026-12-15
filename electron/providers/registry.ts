@@ -64,6 +64,7 @@ export const PROVIDERS: ProviderDef[] = [
 export interface ProviderCfg {
   baseURL?: string
   apiKey?: string
+  enabled?: boolean
 }
 
 export function getProvider(id: string): ProviderDef | undefined {
@@ -73,6 +74,7 @@ export function getProvider(id: string): ProviderDef | undefined {
 export async function listModels(id: string, cfg: ProviderCfg): Promise<string[]> {
   const p = getProvider(id)
   if (!p) throw new Error('Unknown provider: ' + id)
+  if (cfg.enabled === false) return []
   if (p.type === 'anthropic') return listAnthropicModels(cfg.apiKey || '', cfg.baseURL)
   return listOpenAIModels(cfg.baseURL || p.defaultBaseURL, cfg.apiKey)
 }
@@ -80,6 +82,7 @@ export async function listModels(id: string, cfg: ProviderCfg): Promise<string[]
 export async function check(id: string, cfg: ProviderCfg): Promise<{ ok: boolean; model?: string; error?: string }> {
   const p = getProvider(id)
   if (!p) return { ok: false, error: 'Unknown provider' }
+  if (cfg.enabled === false) return { ok: false, error: 'Provider is turned off in Settings → Providers.' }
   if (p.type === 'anthropic') return checkAnthropic(cfg.apiKey || '', cfg.baseURL)
   return checkOpenAI(cfg.baseURL || p.defaultBaseURL, cfg.apiKey)
 }
@@ -88,6 +91,10 @@ export async function* streamChat(req: ChatRequest): AsyncGenerator<ChatChunk> {
   const p = getProvider(req.providerId)
   if (!p) {
     yield { type: 'error', error: 'Unknown provider: ' + req.providerId }
+    return
+  }
+  if (req.enabled === false) {
+    yield { type: 'error', error: 'This provider is turned off in Settings → Providers.' }
     return
   }
   if (p.type === 'anthropic') {
