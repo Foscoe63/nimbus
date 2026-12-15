@@ -184,3 +184,18 @@ Both composers dispatch `nimbus:prompt-box` {text,cursor,mounted} on change/sele
 
 ### Remaining limits
 - `$.settings.read` returns the Nimbus config (keys blanked) as the settings analog — not Claude settings.json sources. `$.session.send` is a sendPrompt alias (no queue semantics). `ui.mount` is a snapshot, not a live-mounted view. Provider quality still bounds model behavior; app unsigned.
+
+## 12. Session persistence fix + Always Allow settings page (2026-12-15)
+
+Commits: `793cfbb` fix(store): keep sessions when the storage folder changes · `e988c21` feat(settings): Always Allow page with persisted permission rules. Installed build app.asar sha256 c893fc5b… at install time.
+
+### Sessions disappearing (user report: close app → no sessions)
+Root causes were config, not code paths: the live config had `privacy.localConversations: false` (ephemeral mode: persist=false → saves never reach disk, `wipeConversationsIfEphemeral` deletes files at quit — by design, §7 Privacy row) and `desktop.storageFolder` pointed at the repo folder itself (empty). Remediation applied to the real config (both userData dirs are hardlinked — same inode): localConversations=true, storageFolder='' (userData default, where the older conversations file lives). Sessions created while the toggle was off are unrecoverable (never written).
+Code hardening in store.ts: loadConversations/loadProjects fall back to the userData file when the primary (storage-folder) list is empty and carry it over (mkdir + write), so changing the storage folder no longer orphans existing data; saves mkdir the parent first. Verified with an isolated profile (nonexistent storage dir + orphaned userData file → migrated on load, upserts persist there).
+Future "missing sessions" reports: check `privacy.localConversations` + `desktop.storageFolder` in nimbus-config.json first (Settings → Privacy / Desktop app).
+
+### Always Allow: persisted memos + Settings page
+Previously PermissionPolicy memos were per-run in-memory only (RunContext.remembered). Now persisted in `config.code.rememberedPermissions` (`RememberedPermission[]`, shared/types + defaults):
+- run.ts seeds ctx.remembered from config at run start; `PermissionPolicy.onRemember` (new PolicyOptions hook, fired in `remember()`) → `AgentDeps.rememberPermission` → services/agentHost `persistRemembered` (dedup by kind+keys+risky, cap 200, serialized writes). Wired in root + subagent policy constructions. Risky memos are never stored (`remember()` early-returns, unchanged).
+- Settings → Always Allow (rail group 2, after Code; aliases permissions/remembered): lists rules (kind label + keys), per-rule delete, Clear all with confirm; edits go through config patch (persisted immediately, apply from next prompt since runs re-seed from config). Permission-card tooltip updated ("future sessions").
+Verification: permissions unit harness (remember → JSON roundtrip → auto-allow; delete → asks again; read-outside dir scoping); CDP E2E lifecycle vs mock tool-calling server (seeded read-outside rule auto-allows with no dialog → delete in Settings → dialog returns → Always allow re-saves → rule listed after restart). Harnesses ephemeral in $TMPDIR/opencode (perm-unit.mjs, always-driver*.mjs, mock-provider2.mjs).

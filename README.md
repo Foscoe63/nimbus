@@ -60,7 +60,7 @@ Point it at a local model server and it runs fully offline. Point it at Anthropi
 ### 🧑‍💻 Code mode
 
 - Sessions scoped to a folder, with git status/diffs, worktrees, an integrated terminal, and file previews.
-- Plan mode, permission modes (manual, auto, accept-edits, don't-ask, bypass), an auto-approval safety classifier, hooks (PreToolUse/PostToolUse/SessionStart/…), and a Bash sandbox (Seatbelt: off / sandbox / strict).
+- Plan mode, permission modes (manual, auto, accept-edits, don't-ask, bypass), an auto-approval safety classifier, hooks (PreToolUse/PostToolUse/SessionStart/…), and a Bash sandbox (Seatbelt: off / sandbox / strict). Choosing **Always allow** on a permission prompt saves the rule for future sessions — manage and delete saved rules under **Settings → Always Allow**; they persist across restarts.
 - Multiple transcript views (normal, focus, thinking, verbose), rewind, fork, side questions (`/btw`), and context compaction when chats get long.
 
 ### 🤖 Agents & subagents
@@ -184,7 +184,7 @@ The agent engine (prompts, tool loop, permissions, subagents, workflows) lives i
 ## ❓ FAQ
 
 **Where does my data live?**
-Config in `nimbus-config.json` and conversations alongside it in the app's user-data folder (or your chosen storage folder). Your Nimbus home is `~/.nimbus/` (mods, skills, agents, mod data). Local-model chats never leave the machine; cloud chats go only to the provider **you** configured.
+Config in `nimbus-config.json` and conversations alongside it in the app's user-data folder (or your chosen storage folder). Sessions persist across restarts unless you turn off **Save chat history on this Mac** in Settings → Privacy — then they live only in memory and are erased at quit. Your Nimbus home is `~/.nimbus/` (mods, skills, agents, mod data). Local-model chats never leave the machine; cloud chats go only to the provider **you** configured.
 
 **Which models can I use?**
 Anything your provider serves: local models from LM Studio/Ollama/oMLX, Anthropic models, OpenRouter's catalog, OpenCode Zen, or any OpenAI-compatible endpoint. Use **Load models** in the picker to fetch a provider's list.
