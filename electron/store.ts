@@ -107,7 +107,16 @@ export async function saveConversations(list: Conversation[]): Promise<void> {
 export async function upsertConversation(conv: Conversation): Promise<Conversation[]> {
   const list = await loadConversations()
   const idx = list.findIndex((c) => c.id === conv.id)
-  if (idx >= 0) list[idx] = conv
+  if (idx >= 0) {
+    // Safety net: an empty-messages write must never clobber a stored non-empty
+    // conversation (observed 2026-12-15: a stale empty in-memory conv was
+    // persisted over a full transcript). Keep the stored messages.
+    const stored = list[idx]
+    if ((!conv.messages || conv.messages.length === 0) && stored.messages && stored.messages.length > 0) {
+      conv = { ...conv, messages: stored.messages }
+    }
+    list[idx] = conv
+  }
   else list.push(conv)
   list.sort((a, b) => b.updatedAt - a.updatedAt)
   await saveConversations(list)
