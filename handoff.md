@@ -282,3 +282,11 @@ User report: dictation failed with the MLX CLI ffmpeg error. Root cause: launche
 Microphone picker: capabilities.voice.micDeviceId ('' = system default) + Settings -> Capabilities -> Voice -> Microphone Select fed by enumerateDevices (labels verified: X19 Bluetooth default + device). startRecording(deviceId) applies an exact deviceId constraint. Note: unsigned rebuilds may re-trigger the macOS mic prompt (TCC is per-signature).
 
 Release v0.3.0 (2026-12-15): sections 17-19 shipped (chat artifacts window, voice dictation/read-aloud + microphone picker, pane layout fixes). Installed /Applications/Nimbus.app app.asar sha256 292b0c0a... matches dist; GitHub release v0.3.0 published.
+
+## 20. Live artifact folders: agent tools + choosable root (2026-12-15)
+
+Claude-style local live artifacts (cloud/server artifacts deliberately out of scope): artifacts are real folders under a configurable root (`config.artifacts.folder`, '' = <userData>/artifacts; Settings -> Capabilities -> Artifact folder Choose/Reset, existing artifacts copy-merged on move via artifact:set-folder).
+- Agent tools (electron/agent/tools/artifacts.ts, registered in STATIC_TOOLS, allowed by PermissionPolicy inside artifactsRoot): CreateArtifact (stable slug id, full index.html, optional contained assets, schemaVersion 1 meta; pre-validates asset paths so no partial folders), UpdateArtifact (full replace or Claude-style old_str/new_str patch, optional retitle), ListArtifacts, ReadArtifact (meta + index.html, 200k cap). Routine/coding prompt (ENGINE + envBlock artifacts path) instructs reuse: list -> read -> update the same id across runs.
+- Verification: tsc-compiled tool unit test (create/read-back/patch/replace/list, duplicate refusal, asset escape refusal with no partial folder, availability gate); packaged CDP folder-switch test both directions with copy-merge (custom tree + config persisted, reset restores ''). Installed /Applications/Nimbus.app asar sha256 45d7a080... matches dist (pre-release build).
+
+Release v0.4.0 (2026-12-15): section 20 shipped. Installed /Applications/Nimbus.app app.asar sha256 d6ebecce... matches dist; GitHub release v0.4.0 published.
