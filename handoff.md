@@ -2,14 +2,14 @@
 
 Rebranded Electron clone of Claude.app named **Nimbus** (bundle ID `app.nimbus.chat`), built for latest macOS (Xcode 27 / macOS 26, arm64) with a Liquid Glass icon and local-model provider support.
 
-Project root: `/Volumes/WorkSpaces/ZZZZ/Nimbus`
+Project root: `/Volumes/Storage/Projects/Nimbus/Nimbus`
 
 ---
 
 ## 1. What it is
 
 - Local-first chat desktop app. Talks to local or cloud models through OpenAI-compatible and Anthropic endpoints.
-- **Providers:** LM Studio, Ollama, Custom (OpenAI-compatible), Anthropic. (Gemini was explicitly declined.)
+- **Providers:** LM Studio, Ollama, oMLX, Custom/OpenAI-compatible, OpenRouter, OpenCode, Anthropic. (Gemini was explicitly declined.)
 - Chat history lives in the app's userData folder; nothing leaves the machine unless a cloud provider (Anthropic) is configured.
 - Reference screenshots are of **Claude Code desktop**, not Claude.ai chat. Billing, API keys and sign-in are not applicable to a local-model app.
 
@@ -24,7 +24,7 @@ Project root: `/Volumes/WorkSpaces/ZZZZ/Nimbus`
 ## 3. Build / run / package
 
 ```bash
-cd /Volumes/WorkSpaces/ZZZZ/Nimbus
+cd /Volumes/Storage/Projects/Nimbus/Nimbus
 npm run build        # electron-vite build (main + preload + renderer)
 npm run dev          # dev mode
 npm run dist:app     # package -> dist/mac-arm64/Nimbus.app
@@ -156,3 +156,31 @@ Contract: shared/types.ts AppConfig sections + shared/defaults.ts deep merge + s
 Verification (final build): tsc web+node exit 0; build+dist:app clean; packaged CDP E2E vs mock OpenAI server 7/7 (render, bridge, chat stream+persist, agent Read round-trip, tool line, Settings); Lane D mock proof 57/57 (hooks, LSP stub+real sourcekit, Workflow parallel, teammate resume, goal NOT_MET->MET, classifier ALLOW/DENY, MCP prompt skill, browser_text, screen_capture image). Harnesses in /private/var/folders/.../T/opencode (nimbus-final-e2e.mjs, proof/proof.cjs). Reference app refuses debug switches, so its captures were window screenshots + AppleScript menu dumps.
 
 Remaining limitations: model quality depends on configured provider; no synthetic computer-use clicks/typing (observation only); remote isolation + Workflow resumeFromRunId error clearly; nested-dir memory loads at run start only; hooks/projectMemory/autoClassifier have config but no Settings UI yet (edit nimbus-config.json); Desktop Open System Settings needs x-apple scheme allowlisted in main; app unsigned; hardware-acceleration needs relaunch.
+
+## 11. Mods overhaul — engine fixes, migration, RPC completion (2026-12-15)
+
+Commits: `683528e` fix(mods): complete the mod engine contract · `2d24916` feat(mods): migrate to native form · `374d939` fix(mods): complete remaining RPC surface. Current installed build: /Applications/Nimbus.app (app.asar sha256 6fdf3bc6… at install time; changes every build).
+
+### Bugs found (mods looked broken: token counts zero, next-steps silent, helper-desk cards dead)
+- Usage shape: loop emits camelCase (`inputTokens`); mods read engine snake_case (`input_tokens`), and turn.complete carried no usage. `ModHost.turnStep` now normalizes (`normalizeUsage`) + accumulates per turnId|agentId; `turnComplete` merges accumulated usage into `e.usage`. `session.usage` overlays live `lastContextTokens`; cost is `usd: null` (unknown), never fake $0.
+- Forks (`$.model.fork`: next-steps, handoff) read conversations from disk via glue `conversationById`. With history-saving off (`privacy.localConversations: false`) the file is stale/absent → always "nothing-to-fork". Glue now reads the in-memory store (`store.getConversationsSync()`, updated on every renderer upsert even when persist is off). Belt-and-braces: run.ts passes `root.messages` on turn.complete; host snapshots it per conversation and hands it to `model.fork` / `session.messages` fallback. `turn.complete` fires AFTER the `done` emit so forks see the persisted final text.
+- `setSession` race: renderer re-reports the session on every conversations change; an empty-id report landing mid-run orphaned mod state (state is keyed by convId). Host now ignores empty convId overwrites.
+- `agent.spawn` event was never raised, `$.agent.list` returned `[]`, subagent `turn.step`/`tool.call` carried no `agentId`. Fixed in subagents.execute (spawn + completion), loop (agentId/effort), host agent registry.
+- Remaining engine surface completed against the authoritative typings at `/Volumes/Storage/Projects/claude-code/mods/types/claude-code.d.ts` (use as contract source; GrizzyCode's host.js has the same gaps Nimbus originally ported):
+  events `config.set` (raised around `$.config.set`, returns `{key,value,isApplied,deny?}`), `session.measure` (after root turns + session change, `{context,cost}`), `session.compact` (wraps `maybeCompact`, returns `{tokensBefore,tokensAfter,skip}`; the reference desktop blocks this hook, Nimbus fires it), `session.append` (prompt door in run.ts with image blocks, assistant door in loop, plus the RPC), `engine.create` (contributions collected; workers get a `$.<ns>.<method>` proxy RPCing `engine.call`, which raises `<ns>.<method>` in the owner — skins.markdown).
+  RPCs: `$.agent.spawn` (glue finds the active run by conversationId → `subagents.spawnAgent`; `$.agent.register` custom types map to general-purpose with prompt prefix), `$.prompt.read/fill/suggest/compose/submit` (fill modes replace/append/insert; suggest = ghost placeholder + Tab-accept; submit/fill/compose raised through chains with origin `{kind:'plugin',name}`, caller excluded via raise `exclude` opt), `$.turn.abort` (validates turnId vs `currentTurnId` tracked in turnStart; raises `turn.abort`), `$.tool.call` (executes under the active run, permission dialog honored, caller excluded), `$.tool.check` (now raises its event), `$.ui.mount` (snapshot render {id,tree}; mount is test-kit surface in the reference), `$.env.set` (really sets), `$.settings.read` (Nimbus config, apiKeys blanked), `$.session.send` (sendPrompt alias), `$.session.compact` RPC, `$.fs.ancestors`, `$.command.run` RPC.
+  Deliberately NOT implemented (absent from the production interface, verified in claude-code.d.ts): `$.process.spawn`, `$.mcp.connect`, `$.prompt.media` — they throw "not available in Nimbus".
+
+### Migration to native Nimbus form (Settings → Mods → Migrate to Nimbus…)
+`author.migrateMod`: ports into ~/.nimbus/mods if needed (originals untouched), rewrites text files: `'claude-code'`→`'nimbus'` specifier, `/.claude-plugin/plugin.json`→`/plugin.json`, `/.claude/`→`/.nimbus/`, `CLAUDE_CODE_`→`NIMBUS_` (host env.get mirrors NIMBUS_* back to CLAUDE_CODE_* env). Manifest moves to root `plugin.json` + `"nimbus": true`; host `inspectRoot` accepts both layouts (native preferred except Claude Code source), `pluginRoot` returns the real root for native mods (no fake ~/.claude path / mapPath shimming; legacy mods unchanged). New mods (`author.create`) and the seeded /mods switchboard (glue `seedSwitchboard` runs `migrateSourceText` on the bundled legacy source) are born native. Publish synthesizes `.claude-plugin/plugin.json` in the staged copy for Claude Code marketplaces. Details: docs/MODS.md "Migrating a mod".
+
+### Composer plumbing (prompt.read/suggest/fill modes)
+Both composers dispatch `nimbus:prompt-box` {text,cursor,mounted} on change/select/unmount → `src/components/mods/store.ts` → IPC `mods:prompt-box` → `modHost.setPromptBox`. Host pushes `mods:suggest` → store → `nimbus:mod-suggest` → composer ghost placeholder (Tab accepts; ignored while text present or streaming/running). Prefill `apply()` honors mode replace/append/insert with cursor placement.
+
+### Verification (harnesses ephemeral in $TMPDIR/opencode — recreate from these notes)
+- Host harnesses (sucrase-load host.ts + real mods, fake env): token/next/helper/reflect/handoff/switchboard + all-18-mods smoke; migration harness in isolated HOME (migrate copies, delete ~/.claude, run migrated mods); RPC harness (probe mod: agent.spawn/register, $.skins.markdown proxy, session.append RPC, config.set, measure, compact, prompt.*, turn.abort, tool.call/check, ui.mount, env.set, settings.read).
+- CDP E2E vs mock OpenAI server (SSE + final usage chunk {prompt_tokens, completion_tokens, prompt_tokens_details.cached_tokens} — needed for token assertions; method per §9) driving packaged AND dev builds: Turn 1/2 nonzero tokens, ctx nonzero, next-steps render + click sends, probe-mod `$.tool.call` Read with permission-dialog click, `$.agent.spawn` from prompt.submit (toast + helper pane opens).
+- Gotcha: token-counter's Hide button persists `{"token-counter:hidden":true}` into ~/.nimbus/mods/switches.json — harnesses clicking Hide poison later runs (reset to `{}`); this masked one packaged E2E round.
+
+### Remaining limits
+- `$.settings.read` returns the Nimbus config (keys blanked) as the settings analog — not Claude settings.json sources. `$.session.send` is a sendPrompt alias (no queue semantics). `ui.mount` is a snapshot, not a live-mounted view. Provider quality still bounds model behavior; app unsigned.

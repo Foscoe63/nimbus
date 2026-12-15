@@ -83,7 +83,7 @@ Point it at a local model server and it runs fully offline. Point it at Anthropi
 
 ### 🎛️ Mods
 
-Mods are small sandboxed programs — panels, status bars, slash commands, and prompt helpers that hook around your chats, in the Claude Code mod format. See [🧩 Mods](#-mods) below and [`docs/MODS.md`](docs/MODS.md).
+Mods are small sandboxed programs — panels, status bars, slash commands, and prompt helpers that hook around your chats, in the Claude Code mod format. **Migrate to Nimbus…** rewrites any Claude Code mod into native Nimbus form (root `plugin.json`, `'nimbus'` imports, `~/.nimbus` paths) so it runs standalone with no Claude Code files present. See [🧩 Mods](#-mods) below and [`docs/MODS.md`](docs/MODS.md).
 
 ### 🎨 Appearance & themes
 
@@ -119,7 +119,7 @@ Bring your own key (or none, for local servers). Switch providers and models per
 
 ## 🧩 Mods
 
-Mods add panels, status bars, commands and helpers around your chats, in the same format as Claude Code mods — so mods installed there appear in Nimbus too, and can be **ported** into Nimbus's own `~/.nimbus/mods/` folder to edit and delete here. Type `/mods` in any chat or code session to open the switchboard.
+Mods add panels, status bars, commands and helpers around your chats, in the same format as Claude Code mods — so mods installed there appear in Nimbus too, and can be **ported** into Nimbus's own `~/.nimbus/mods/` folder to edit and delete here — or **migrated** (**Migrate to Nimbus…** on the mod card), which also rewrites the copy into native Nimbus form (`plugin.json` manifest, `'nimbus'` engine import, `~/.nimbus` paths) so it no longer depends on Claude Code files at all. Type `/mods` in any chat or code session to open the switchboard.
 
 ```tsx
 // ~/.nimbus/mods/hello/hooks/register.tsx
@@ -190,7 +190,7 @@ Config in `nimbus-config.json` and conversations alongside it in the app's user-
 Anything your provider serves: local models from LM Studio/Ollama/oMLX, Anthropic models, OpenRouter's catalog, OpenCode Zen, or any OpenAI-compatible endpoint. Use **Load models** in the picker to fetch a provider's list.
 
 **Can I bring my Claude Code plugins, skills, and mods?**
-Yes. Nimbus discovers Claude-layout plugins/skills/agents in `~/.claude` and Claude Code mods in `~/.claude/mods` (plus GrizzyCode's folders) read-only. Use **Port to Nimbus…** on a mod card to copy it into `~/.nimbus/mods/` where you can edit it; nothing is ever written back into `~/.claude` by Nimbus mods.
+Yes. Nimbus discovers Claude-layout plugins/skills/agents in `~/.claude` and Claude Code mods in `~/.claude/mods` (plus GrizzyCode's folders) read-only. Use **Port to Nimbus…** on a mod card to copy it into `~/.nimbus/mods/` where you can edit it, or **Migrate to Nimbus…** to also rewrite that copy into native Nimbus form — it then runs standalone and never touches `~/.claude` again. Nothing is ever written back into `~/.claude` by Nimbus mods.
 
 **Is Nimbus affiliated with Anthropic?**
 No. Nimbus is an independent, local-first client that works with many providers; “Claude” names above refer to the provider and to the open plugin/mod formats it can read.
