@@ -10,7 +10,7 @@
 [![Electron](https://img.shields.io/badge/Electron-45-47848F?logo=electron&logoColor=white)](https://www.electronjs.org/)
 [![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)](https://react.dev/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-7-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
-[![Version](https://img.shields.io/badge/version-0.6.0-blue)](#)
+[![Version](https://img.shields.io/badge/version-0.7.0-blue)](#)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 </div>
@@ -94,7 +94,7 @@ Mods are small sandboxed programs — panels, status bars, slash commands, and p
 
 ### ⏰ Routines, notifications & more
 
-- **Routines:** scheduled tasks (daily, weekly, on folder changes, webhook, …) that run headlessly and report back as chats, with a template gallery.
+- **Routines:** scheduled tasks (daily, weekly, on folder changes, webhook, …) that run headlessly and report back as chats, with a template gallery. Agents know your routines by name via `ListRoutines`/`RunRoutine`, so “build an artifact from my Morning Brief routine” just works.
 - Notifications with quiet hours, break reminders, keep-awake, login item, menu-bar tray, and `nimbus://` deep links.
 - **Design tab & artifacts:** slides, documents, sheets, data views, and little interactive tools, with reusable templates.
 - **iOS Simulator pane:** list/boot/erase devices, install and launch apps, and screenshot — from the UI or through agent tools.

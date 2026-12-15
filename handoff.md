@@ -305,3 +305,19 @@ User report: opening the Morning Brief artifact failed with 'Only http(s) (or da
 Verification: browsert unit test (inside/outside/traversal/https); packaged CDP flow (chat artifact -> Open in Browser -> Code Browser tab webview src=file://.../chat-morning-brief/index.html, tab titled by page). Installed /Applications/Nimbus.app asar sha256 3e62ecb4... matches dist (pre-release build).
 
 Release v0.6.0 (2026-12-15): section 22 shipped. Installed /Applications/Nimbus.app app.asar sha256 22017547... matches dist; GitHub release v0.6.0 published.
+
+## 23. Routine awareness: ListRoutines/RunRoutine tools + prompt guidance (2026-12-15)
+
+User report: agent was not aware of routines and struggled to find one when asked to build an artifact from it. Root causes: no tool enumerated user routines (CronList only covers cron-kind jobs) and no prompt mentioned routines.json.
+- ListRoutines (read-only, query filter) returns id/title/enabled/schedule/lastRun/lastStatus/lastConversationId + instructions excerpt via routinesHost.listRoutines() (services/routines) with appDataDir/routines.json file fallback; RunRoutine triggers a run by id (root only). PermissionPolicy allows ListRoutines outright.
+- Prompt: Routines section in ENGINE + chat prompt, and envBlock routines-file line. Artifact-from-routine flow spelled out (find -> follow instructions or RunRoutine -> CreateArtifact/UpdateArtifact with stable id).
+Verification: typecheck clean; compiled-tool test against the real routines.json (Morning Brief found by query with schedule/lastRun/instructions; no-match and missing-host paths clean); packaged build installed (pre-release).
+
+## 24. Conversation-loss guard + Morning Brief restore (2026-12-15)
+
+User report: clicking Morning Brief Artifact showed a blank chat (persistent across relaunch, unlike the section 21 scroll strand). Live CDP probe of the real instance: ChatView mounted with the right conv but messages=[] in renderer state, while the storage file still had 8 messages. A subsequent send/pin from that empty state persisted over the file at 17:27 (messages replaced by the single new user message). Exact empty-state trigger not fully isolated (merge/boot race suspected); data was recoverable from an earlier copy made during diagnosis.
+- Restore: merged the preserved 8-message copy + the new user message + pin, upserted through the live app (9 messages render; file verified).
+- Guard: electron/store.ts upsertConversation refuses empty-messages overwrites of a stored non-empty conversation (keeps stored messages), so no stale-state write can clobber a transcript again.
+Installed /Applications/Nimbus.app asar sha256 328ad679... matches dist (pre-release build).
+
+Release v0.7.0 (2026-12-15): sections 23-24 shipped. Installed /Applications/Nimbus.app app.asar sha256 6558bad1... matches dist; GitHub release v0.7.0 published.
