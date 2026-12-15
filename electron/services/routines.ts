@@ -112,6 +112,8 @@ export function routineDelete(id: string): RoutineInfo[] {
 }
 
 export const routinesHost = {
+  listRoutines(): RoutineInfo[] { return routinesList() },
+  async run(id: string): Promise<{ conversationId: string }> { return runRoutineById(id) },
   createFromCron(j: { cron: string; prompt: string; recurring: boolean }): { id: string; next: number } | { error: string } {
     const schedule = { type: 'cron' as const, expr: j.cron }
     const valid = validateSchedule(schedule)

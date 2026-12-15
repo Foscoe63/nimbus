@@ -7,7 +7,7 @@ import { WebFetch, WebSearch } from './web'
 import { TaskCreate, TaskGet, TaskList, TaskStop, TaskUpdate, TodoWrite } from './tasks'
 import { AskUserQuestion, EnterPlanMode, ExitPlanMode } from './interact'
 import {
-  CronCreate, CronDelete, CronList, EnterWorktree, ExitWorktree, ListMcpResources, ListSkills, MemoryList, MemoryRead, MemoryWrite,
+  CronCreate, CronDelete, CronList, EnterWorktree, ExitWorktree, ListMcpResources, ListRoutines, ListSkills, MemoryList, MemoryRead, MemoryWrite, RunRoutine,
   ReadMcpResource, ScheduleWakeup, Skill
 } from './misc'
 import { Agent, SendMessage } from './agent'
@@ -68,7 +68,7 @@ export const STATIC_TOOLS: Tool[] = [
   AskUserQuestion, EnterPlanMode, ExitPlanMode,
   Skill, ListSkills,
   EnterWorktree, ExitWorktree,
-  ScheduleWakeup, CronCreate, CronDelete, CronList,
+  ScheduleWakeup, CronCreate, CronDelete, CronList, ListRoutines, RunRoutine,
   MemoryList, MemoryRead, MemoryWrite,
   ListMcpResources, ReadMcpResource,
   SendMessage, Agent,

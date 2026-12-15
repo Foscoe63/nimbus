@@ -408,6 +408,8 @@ export class PermissionPolicy {
       }
     }
 
+    if (tool === 'ListRoutines') return { decision: 'allow' }
+
     // Live-artifact tools are self-contained: they only ever write inside artifactsRoot.
     if ((tool === 'CreateArtifact' || tool === 'UpdateArtifact' || tool === 'ReadArtifact' || tool === 'ListArtifacts') && this.opts.artifactsRoot) {
       return { decision: 'allow' }

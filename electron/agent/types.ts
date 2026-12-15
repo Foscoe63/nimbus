@@ -8,6 +8,7 @@ import type {
   RememberedPermission,
   PlanRequest,
   QuestionRequest,
+  RoutineInfo,
   SubagentStatus
 } from '../../shared/types'
 
@@ -260,6 +261,8 @@ export interface AgentDeps {
   listAgentDefs?(cwd: string): import('../../shared/types').AgentDef[]
   /** routines host backing the Cron* tools (services layer) */
   routinesHost?: {
+    listRoutines?: () => RoutineInfo[]
+    run?: (id: string) => Promise<{ conversationId: string }>
     createFromCron(j: { cron: string; prompt: string; recurring: boolean }): { id: string; next: number } | { error: string }
     list(): Array<{ id: string; kind: string; cron?: string; next: number; prompt: string; recurring: boolean; durable: boolean }>
     delete(id: string): boolean

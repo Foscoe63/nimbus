@@ -1,4 +1,6 @@
+import fs from 'fs'
 import path from 'path'
+import type { RoutineInfo } from '../../../shared/types'
 import type { AgentInstance, Tool } from '../instance'
 import { dirtyFiles, gitCreateWorktree, gitRemoveWorktree, listWorktrees } from '../../services/git'
 import { truncateMiddle } from './util'
@@ -208,6 +210,53 @@ export const CronList: Tool = {
   async run(inst) {
     const jobs = inst.ctx.deps.routinesHost ? inst.ctx.deps.routinesHost.list().filter((j) => j.kind === 'cron') : inst.ctx.deps.scheduler.list().filter((j) => j.kind === 'cron')
     return { output: jobs.length ? jobs.map((j) => j.id + ' [' + j.kind + (j.cron ? ' ' + j.cron : '') + (j.recurring ? ', recurring' : ', once') + (j.durable ? ', durable' : '') + '] next ' + new Date(j.next).toLocaleString() + ' — ' + j.prompt.slice(0, 80)).join('\n') : '(no scheduled jobs)' }
+  }
+}
+
+export const ListRoutines: Tool = {
+  name: 'ListRoutines',
+  group: 'core',
+  readOnly: true,
+  parallel: true,
+  description: () =>
+    'List the user\'s scheduled routines (saved tasks) with id, title, enabled state, schedule, last run time/status and instructions. Pass query to filter by title/instructions/id. Use this whenever the user references a routine by name (e.g. "build an artifact from my Morning Brief routine") instead of hunting for the routines file.',
+  schema: {
+    type: 'object',
+    properties: { query: { type: 'string', description: 'Optional filter: substring match on title, instructions, or id (case-insensitive)' } }
+  },
+  async run(inst, input) {
+    const rh = inst.ctx.deps.routinesHost
+    let routines: RoutineInfo[] | null = rh?.listRoutines ? rh.listRoutines() : null
+    if (!routines) {
+      try { routines = JSON.parse(fs.readFileSync(path.join(inst.ctx.appDataDir || '', 'routines.json'), 'utf8')) as RoutineInfo[] } catch { routines = [] }
+    }
+    const q = String(input.query || '').trim().toLowerCase()
+    const hits = q ? routines.filter((r) => (r.title + ' ' + r.instructions + ' ' + r.id).toLowerCase().includes(q)) : routines
+    if (!hits.length) return { output: q ? 'No routines match "' + input.query + '".' : 'No routines defined.' }
+    return { output: hits.map((r) =>
+      r.id + ' | ' + r.title + ' | ' + (r.enabled ? 'enabled' : 'disabled') + ' | schedule=' + JSON.stringify(r.schedule) +
+      ' | lastRun=' + (r.lastRunAt ? new Date(r.lastRunAt).toLocaleString() + ' (' + (r.lastStatus || 'ok') + ')' : 'never') +
+      (r.lastConversationId ? ' | lastChat=' + r.lastConversationId : '') +
+      '\n  instructions: ' + String(r.instructions || '').slice(0, 1500)
+    ).join('\n') }
+  }
+}
+
+export const RunRoutine: Tool = {
+  name: 'RunRoutine',
+  group: 'core',
+  readOnly: false,
+  parallel: false,
+  available: (inst) => inst.isRoot,
+  description: () => 'Run a scheduled routine now by id (from ListRoutines). Returns the conversation id where its output lands.',
+  schema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] },
+  async run(inst, input) {
+    const rh = inst.ctx.deps.routinesHost
+    if (!rh?.run) return { output: 'Routines host is unavailable in this session.', isError: true }
+    try {
+      const r = await rh.run(String(input.id || ''))
+      return { output: 'Routine ' + input.id + ' started; output chat: ' + r.conversationId }
+    } catch (e) { return { output: 'RunRoutine failed: ' + (e instanceof Error ? e.message : String(e)), isError: true } }
   }
 }
 
