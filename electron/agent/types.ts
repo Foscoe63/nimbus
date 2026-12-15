@@ -246,7 +246,8 @@ export interface AgentDeps {
   /** default workspace for chat-mode runs with no cwd */
   chatWorkspaceDir?: string
   /** artifacts root (always-readable for the Read tool) */
-  artifactsDir?: string
+  /** Artifacts root, or a getter resolved per run so folder changes apply without restart. */
+  artifactsDir?: string | (() => string)
   /** synthetic input driver (computer-use tools); services supplies the CGEvent helper */
   computer?: ComputerDriver
   /** buddy webhook sink (services layer POSTs); core calls on lifecycle events */

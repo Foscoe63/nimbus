@@ -249,7 +249,7 @@ export const agentHost: AgentHost = new AgentHost({
   captureScreen: capturePrimaryScreen,
   computer: electronComputerDriver,
   simulator: simulatorDriver,
-  artifactsDir: artifactsDir(),
+  artifactsDir: () => artifactsDir(),
   appDataDir: app.getPath('userData'),
   configPath: path.join(app.getPath('userData'), 'nimbus-config.json'),
   homeDir: os.homedir(),

@@ -101,7 +101,8 @@ export function startAgentRun(reqIn: AgentRunRequest, depsIn: AgentDeps, emit: E
   ctx.goal = req.goal ? { ...req.goal } : undefined
   if (isSshCwd(req.cwd)) { const t = parseSshUrl(req.cwd); if (t) ctx.ssh = new SshTransport(t) }
   ctx.toolOutputsDir = deps.toolOutputsDir
-  ctx.artifactsDir = deps.artifactsDir
+  const artifactsDir = typeof deps.artifactsDir === 'function' ? deps.artifactsDir() : deps.artifactsDir
+  ctx.artifactsDir = artifactsDir
   ctx.appDataDir = deps.appDataDir
   ctx.sandboxMode = req.sandboxed ? (deps.config().sandbox === 'strict' ? 'strict' : 'sandbox') : deps.config().sandbox
   if (req.sandboxed && req.coworkDir) ctx.envHome = pathJoinHome(req.coworkDir)
@@ -115,7 +116,7 @@ export function startAgentRun(reqIn: AgentRunRequest, depsIn: AgentDeps, emit: E
     dontAsk: req.permissionMode === 'dontAsk',
     sandbox: deps.config().sandbox,
     toolOutputsRoot: deps.toolOutputsDir,
-    artifactsRoot: deps.artifactsDir,
+    artifactsRoot: artifactsDir,
     appDirs: [deps.appDataDir, deps.homeDir ? deps.homeDir + '/.nimbus' : ''].filter(Boolean) as string[],
     bypass: req.bypassPermissions,
     cwd: req.cwd,

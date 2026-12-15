@@ -203,7 +203,7 @@ export async function spawnAgent(parent: AgentInstance, input: Record<string, an
     dontAsk: mode === 'dontAsk' || (mode === 'default' && parent.policy.dontAsk),
     sandbox: ctx.deps.config().sandbox,
     toolOutputsRoot: ctx.deps.toolOutputsDir,
-    artifactsRoot: ctx.deps.artifactsDir,
+    artifactsRoot: typeof ctx.deps.artifactsDir === 'function' ? ctx.deps.artifactsDir() : ctx.deps.artifactsDir,
     appDirs: [ctx.deps.appDataDir, ctx.deps.homeDir ? ctx.deps.homeDir + '/.nimbus' : ''].filter(Boolean) as string[],
     cwd: parent.cwd,
     trusted: ctx.trusted,
