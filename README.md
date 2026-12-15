@@ -101,7 +101,7 @@ Mods are small sandboxed programs — panels, status bars, slash commands, and p
 
 ## 🔌 Providers
 
-Bring your own key (or none, for local servers). Switch providers and models per chat or session.
+Bring your own key (or none, for local servers). Switch providers and models per chat or session. Any provider can be **turned off** (not deleted) with the switch on its card in Settings → Providers — it's then hidden from model pickers and new runs refuse it until you turn it back on.
 
 | Provider | Type | Notes |
 | :--- | :--- | :--- |
@@ -132,7 +132,7 @@ export const register = (on) => {
 }
 ```
 
-Mods run sandboxed (one worker each; no Node, no `require`), hook events like `prompt.submit`, `tool.call`, and `ui.render`, and get a `$` API for UI, session, model, files, processes, and per-mod storage. **Mods are programs** — only turn on ones you trust. Full details: [`docs/MODS.md`](docs/MODS.md).
+Mods run sandboxed (one worker each; no Node, no `require`), hook events like `prompt.submit`, `tool.call`, and `ui.render`, and get a `$` API for UI, session, model, files, processes, and per-mod storage. Mods can also spawn subagents (`$.agent.spawn`), register their own agent types (`$.agent.register`), and hide agent types from the model (`agent.offer`). **Mods are programs** — only turn on ones you trust. Full details: [`docs/MODS.md`](docs/MODS.md).
 
 ---
 
