@@ -93,7 +93,7 @@ const noun = (n, methods) => Object.fromEntries(methods.map((m) => [m, (...args)
 const $base = Object.freeze({
   plugin: Object.freeze({ name: PLUGIN, root: PLUGIN_ROOT || ROOT }),
   ui: Object.freeze({
-    ...noun('ui', ['ask', 'notify', 'open', 'close', 'panes', 'scroll', 'focus', 'copy', 'selection', 'view', 'blit']),
+    ...noun('ui', ['ask', 'notify', 'open', 'close', 'panes', 'scroll', 'focus', 'copy', 'selection', 'view', 'blit', 'mount']),
     status: (text) => { rpcVoid('ui', 'status', [text]); },
     toast: (text, o) => { rpcVoid('ui', 'toast', [text, o]); },
     log: (text, o) => { rpcVoid('ui', 'log', [text, o]); },

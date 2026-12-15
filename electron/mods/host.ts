@@ -71,6 +71,9 @@ export interface ModEnv {
   spawnAgent?(convId: string, req: any): Promise<any>
   appendMessage?(convId: string, message: any): Promise<any>
   compactSession?(convId: string): Promise<any>
+  abortTurn?(convId: string): Promise<any>
+  toolCall?(convId: string, name: string, input: any): Promise<any>
+  settingsRead?(): Promise<any>
 }
 
 interface RunningMod extends ModRecord {
@@ -104,6 +107,11 @@ export class ModHost {
   customAgents = new Map<string, { name: string; description: string; prompt: string; model?: any }>()
   extensions = new Set<string>()
   private enginePromise: Promise<void> | null = null
+  promptText = ''
+  promptCursor = 0
+  promptBoxMounted = false
+  currentTurnId = ''
+  mountSeq = 0
   workerPath: string
 
   constructor(workerPath?: string) {
@@ -228,8 +236,8 @@ export class ModHost {
       try { rec.worker?.postMessage({ t: 'event', chain, event, input }) } catch { c.fail(new Error('worker gone')) }
     })
   }
-  async raise(event: string, input: any, bottom: (e: any) => Promise<any>, o: { timeoutMs?: number } = {}): Promise<any> {
-    const mods = this.running().filter((m) => m.hooks.some((h) => h.event === event))
+  async raise(event: string, input: any, bottom: (e: any) => Promise<any>, o: { timeoutMs?: number; exclude?: string } = {}): Promise<any> {
+    const mods = this.running().filter((m) => m.name !== o.exclude && m.hooks.some((h) => h.event === event))
     const run = (i: number, e: any): Promise<any> => (i >= mods.length ? bottom(e) : this.callMod(mods[i], event, e, (e2) => run(i + 1, e2), o.timeoutMs))
     return run(0, input)
   }
@@ -259,22 +267,28 @@ export class ModHost {
     try { return await this.raise('command.run', input, async () => ({ text: `No mod handled /${command}.` }), { timeoutMs: 60000 }) } catch (e) { return { text: `/${command} failed: ${e instanceof Error ? e.message : String(e)}` } }
   }
   // Wrap a tool execution so mods see (and may rewrite or refuse) the call. exec() performs it; returns the tool's text.
-  async toolCall(name: string, input: any, toolUseId: string, exec: (input: any) => Promise<string>, agentId?: string): Promise<string> {
+  async toolCall(name: string, input: any, toolUseId: string, exec: (input: any) => Promise<string>, agentId?: string, exclude?: string): Promise<string> {
     if (!this.hasHook('tool.call')) return exec(input)
     const ranBox: { current: { text?: string; error?: any } | null } = { current: null }
     const e = { tool: name, tool_use_id: toolUseId, ...input, ...(agentId ? { agentId } : {}) }
     const r = await this.raise('tool.call', e, async () => {
       try { const out = await exec(input); ranBox.current = { text: String(out) }; return { result: { text: String(out) }, text: String(out) } }
       catch (err) { ranBox.current = { error: err }; return { isError: true, result: { error: String(err instanceof Error ? err.message : err) }, text: 'ERROR: ' + (err instanceof Error ? err.message : String(err)) } }
-    }, { timeoutMs: 20000 })
+    }, { timeoutMs: 20000, exclude })
     if (r && r.deny) throw new Error(String(r.deny))
     if (ranBox.current?.error) throw ranBox.current.error
     if (ranBox.current) return ranBox.current.text as string
     return r?.text ?? (r?.result !== undefined ? JSON.stringify(r.result) : '')
   }
-  async turnStart(info: any): Promise<void> { this.working = true; await Promise.race([this.raiseAll('turn.start', info), new Promise((r) => setTimeout(r, 2000))]); this.dirty() }
+  async turnStart(info: any): Promise<void> { this.working = true; this.currentTurnId = String(info.turnId || ''); await Promise.race([this.raiseAll('turn.start', info), new Promise((r) => setTimeout(r, 2000))]); this.dirty() }
+  setPromptBox(detail: any): void {
+    this.promptBoxMounted = detail?.mounted !== false
+    this.promptText = this.promptBoxMounted ? String(detail?.text || '') : ''
+    this.promptCursor = this.promptBoxMounted ? Number(detail?.cursor || 0) : 0
+  }
   async turnComplete(info: any): Promise<void> {
     this.working = false
+    if (!info.agentId && this.currentTurnId && String(info.turnId || '') === this.currentTurnId) this.currentTurnId = ''
     let input = info
     const key = `${info.turnId || ''}|${info.agentId || ''}`
     const acc = this.stepUsage.get(key)
@@ -459,13 +473,63 @@ export class ModHost {
       case 'ui.open': { const p = a[0] || {}; if (!p.id) throw new Error('ui.open needs an id'); this.panes.set(String(p.id), { plugin: rec.name, title: String(p.title || p.id) }); this.env.push('mods:openPane', { id: String(p.id) }); this.dirty(); return { isPlaced: true } }
       case 'ui.close': { const id = String(a[0]?.id || ''); const had = this.panes.delete(id); if (had) void this.raiseAll('ui.close', { id, origin: 'plugin' }); this.dirty(); return undefined }
       case 'ui.panes': return [...this.panes].map(([id, p]) => ({ id, title: p.title, isShown: true, isFocused: false, isPlaced: true }))
+      case 'ui.mount': {
+        const req = a[0] || {}
+        const id = String(req.id || `${rec.name}:${++this.mountSeq}`)
+        const tree = await this.render(String(req.component || 'Pane'), String(req.requestId || req.plugin || rec.name), req.props || {})
+        return { id, component: req.component, surface: req.surface, tree }
+      }
+      case 'turn.abort': {
+        const req = a[0] || {}; const turnId = String(req.turnId || '')
+        if (!this.currentTurnId || turnId !== this.currentTurnId) throw new Error(`turn.abort: turn ${turnId || '(none)'} is not the running turn (${this.currentTurnId || 'none'})`)
+        await this.raise('turn.abort', { turnId }, async () => { if (this.env.abortTurn) await this.env.abortTurn(this.session.convId); return {} }, { exclude: rec.name })
+        return {}
+      }
       case 'ui.scroll': case 'ui.focus': case 'ui.copy': case 'ui.view': case 'ui.blit': return {}
       // prompt.*: hand text back to the app's composer. submit sends it as the user's next message, fill only places it there.
-      case 'prompt.submit': case 'prompt.fill': case 'session.send': {
+      case 'prompt.submit': {
+        const req = a[0] || {}
+        const text = String(req.text ?? (typeof a[0] === 'string' ? a[0] : '') ?? '')
+        if (!text.trim()) return { text: '', isSent: false }
+        const r = await this.raise('prompt.submit', { text, wait: false, origin: { kind: 'plugin', name: rec.name } }, async (e) => ({ text: e.text }), { exclude: rec.name })
+        if (r && r.drop !== undefined) return { text: typeof r.text === 'string' ? r.text : text, isSent: false, drop: r.drop }
+        const finalText = typeof r?.text === 'string' ? r.text : text
+        this.env.push('mods:sendPrompt', { convId: this.session.convId, text: finalText })
+        return { text: finalText, isSent: true, ...(r?.context ? { context: r.context } : {}) }
+      }
+      case 'prompt.fill': {
+        const req = a[0] || {}
+        const text = String(req.text ?? '')
+        const mode = String(req.mode || 'replace')
+        return this.raise('prompt.fill', { text, mode, origin: { kind: 'plugin', name: rec.name } }, async (e) => {
+          if (!this.promptBoxMounted) return { isFilled: false, text: this.promptText, cursor: this.promptCursor }
+          const m = String(e.mode || 'replace'); const t = String(e.text || '')
+          this.env.push('mods:prefill', { convId: this.session.convId, text: t, mode: m })
+          const next = m === 'append' ? this.promptText + t : m === 'insert' ? this.promptText.slice(0, this.promptCursor) + t + this.promptText.slice(this.promptCursor) : t
+          return { isFilled: true, text: next, cursor: m === 'insert' ? this.promptCursor + t.length : next.length }
+        }, { exclude: rec.name })
+      }
+      case 'prompt.read': return { text: this.promptBoxMounted ? this.promptText : '', cursor: this.promptBoxMounted ? this.promptCursor : 0 }
+      case 'prompt.suggest': {
+        const req = a[0] || {}
+        const text = String(req.text ?? '')
+        return this.raise('prompt.suggest', { text, origin: { kind: 'plugin', name: rec.name } }, async () => {
+          if (!text.trim() || this.promptText || this.working || !this.promptBoxMounted) return { isShown: false }
+          this.env.push('mods:suggest', { convId: this.session.convId, text })
+          return { isShown: true }
+        }, { exclude: rec.name })
+      }
+      case 'prompt.compose': {
+        const args = (a[0] && typeof a[0] === 'object') ? a[0] : {}
+        const model = String(args.model || args.promptModel || this.env.getSettings().model || '')
+        const r = await this.raise('prompt.compose', { model, promptModel: model, surfaces: args.surfaces || ['desktop'], tools: args.tools || [], outputStyle: args.outputStyle ?? null, traits: args.traits || [] }, async () => ({ sections: [] }), { exclude: rec.name })
+        return { sections: (Array.isArray(r?.sections) ? r.sections : []).filter((s: any) => s && typeof s.text === 'string') }
+      }
+      case 'session.send': {
         const text = String(a[0]?.text ?? (typeof a[0] === 'string' ? a[0] : '') ?? '')
-        if (!text.trim()) return { isSent: false, isFilled: false, reason: 'empty' }
-        this.env.push(k === 'prompt.fill' ? 'mods:prefill' : 'mods:sendPrompt', { convId: this.session.convId, text })
-        return k === 'prompt.fill' ? { isSent: true, isFilled: true } : { isSent: true }
+        if (!text.trim()) return { isSent: false, reason: 'empty' }
+        this.env.push('mods:sendPrompt', { convId: this.session.convId, text })
+        return { isSent: true }
       }
       case 'ui.selection': return undefined
       // session
@@ -511,8 +575,23 @@ export class ModHost {
       }
       case 'tool.check': {
         const req = a[0] || {}; const tool = String(req.tool || req.name || ''); const input = req.input || {}
-        if (!this.env.toolCheck) return { decision: 'ask', reason: 'tool check unavailable' }
-        try { return await this.env.toolCheck(tool, input, this.session.cwd || HOME) } catch (e) { return { decision: 'ask', reason: String((e as any)?.message || e) } }
+        return this.raise('tool.check', { tool, input, origin: { kind: 'plugin', name: rec.name } }, async () => {
+          if (!this.env.toolCheck) return { decision: 'ask', reason: 'tool check unavailable' }
+          try { return await this.env.toolCheck(tool, input, this.session.cwd || HOME) } catch (e) { return { decision: 'ask', reason: String((e as any)?.message || e) } }
+        }, { exclude: rec.name })
+      }
+      case 'tool.call': {
+        const req = a[0] || {}; const toolName = String(req.tool || req.name || '')
+        const toolInput: any = (req.input && typeof req.input === 'object') ? { ...req.input } : { ...req }
+        delete toolInput.tool; delete toolInput.name; delete toolInput.tool_use_id; delete toolInput.input
+        const toolUseId = String(req.tool_use_id || `modcall_${(++this.mountSeq).toString(36)}`)
+        const out = await this.toolCall(toolName, toolInput, toolUseId, async (inp) => {
+          if (!this.env.toolCall) throw new Error('$.tool.call is not available in Nimbus')
+          const r = await this.env.toolCall(this.session.convId, toolName, inp)
+          if (r?.isError) throw new Error(String(r.text || r.output || 'Tool call failed'))
+          return String(r?.text ?? r?.output ?? '')
+        }, undefined, rec.name)
+        return { text: out }
       }
       case 'http.fetch': {
         const arg = a[0] || {}
@@ -557,8 +636,8 @@ export class ModHost {
       case 'state.set': { const key = this.stKey(rec, a[0] || {}); const cur = this.state.get(key); if (a[2]?.ifVersion !== undefined && (cur?.version || 0) !== a[2].ifVersion) return { isApplied: false, version: cur?.version || 0 }; const next = { value: a[1], version: (cur?.version || 0) + 1 }; this.state.set(key, next); this.dirty(); return { isApplied: true, version: next.version } }
       // environment
       case 'env.get': { const k = String(a[0]); return process.env[k] ?? (k.startsWith('NIMBUS_') ? process.env[k.replace('NIMBUS_', 'CLAUDE_CODE_')] : undefined) }
-      case 'env.set': return { isApplied: false }
-      case 'settings.read': return {}
+      case 'env.set': { const k = String(a[0]); if (a[1] === undefined) delete process.env[k]; else process.env[k] = String(a[1]); return undefined }
+      case 'settings.read': return this.env.settingsRead ? this.env.settingsRead() : {}
       case 'process.run': return this.run(a[0], a[1] || {})
       case 'mcp.call': return { text: await this.env.mcpCall(String(a[0]), String(a[1]), a[2] || {}) }
       case 'audio.play': case 'audio.speak': return {}

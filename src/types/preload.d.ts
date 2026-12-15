@@ -149,6 +149,8 @@ export interface NimbusApi {
   onModsOpenPane(cb: (x: { id: string }) => void): () => void
   onModsPrefill(cb: (p: { convId: string; text: string }) => void): () => void
   onModsSendPrompt(cb: (p: { convId: string; text: string }) => void): () => void
+  onModsSuggest(cb: (p: { convId: string; text: string }) => void): () => void
+  modsPromptBox(detail: { text: string; cursor: number; mounted?: boolean }): Promise<void>
   pluginsSetEnabled(ids: string[]): Promise<PluginInfo[]>
   openPluginsFolder(): Promise<void>
   sshTest(host: string): Promise<{ ok: boolean; error?: string }>

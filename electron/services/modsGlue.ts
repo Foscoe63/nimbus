@@ -17,7 +17,7 @@ import { spawnAgent } from '../agent/subagents'
 import { maybeCompact } from '../agent/compact'
 import { oneShot } from '../agent/oneshot'
 import { PermissionPolicy } from '../agent/permissions'
-import { STATIC_TOOLS } from '../agent/tools'
+import { STATIC_TOOLS, collectTools } from '../agent/tools'
 import type { Conversation } from '../../shared/types'
 // @ts-ignore - raw text asset bundled into the main process
 import seedRegister from '../mods-seed/mods/hooks/register.tsx?raw'
@@ -192,6 +192,39 @@ const env: ModEnv = {
     const ok = await maybeCompact(root, true)
     return { compacted: ok }
   },
+  abortTurn: async (convId) => {
+    const runs = [...agentHost.runs.values()]
+    const run = runs.find((r) => r.ctx.req.conversationId === convId) || runs[0]
+    if (!run) return { aborted: false }
+    run.abort()
+    return { aborted: true }
+  },
+  toolCall: async (convId, name, input) => {
+    const runs = [...agentHost.runs.values()]
+    const run = runs.find((r) => r.ctx.req.conversationId === convId) || runs[0]
+    const inst = run?.ctx?.root as any
+    if (!inst) throw new Error('No active run to call tools under.')
+    if (modsBridge.isModTool(name)) { const text = await modsBridge.callModTool(name, input || {}, crypto.randomUUID()); return { text } }
+    const set = collectTools(inst)
+    const tool = set.tools.find((t) => t.name === name)
+    if (!tool) throw new Error(`No tool named ${name} is available in this session.`)
+    const verdict = inst.policy.evaluate(name, input || {})
+    if (verdict.decision === 'deny') throw new Error(verdict.reason || 'Permission denied.')
+    if (verdict.decision === 'ask') {
+      const req: any = { id: crypto.randomUUID(), runId: inst.ctx.req.runId, tool: name, kind: verdict.kind, summary: verdict.summary, input: input || {} }
+      inst.ctx.emitRoot({ type: 'permission', request: req })
+      const d = await inst.ctx.deps.askPermission(req, inst.signal)
+      if (d === 'deny') throw new Error('User denied this action')
+      if (d === 'allow-always') inst.policy.remember(verdict.memo)
+    }
+    const r = await tool.run(inst, input || {}, { id: crypto.randomUUID(), progress: () => undefined })
+    return { text: r.output, isError: !!r.isError }
+  },
+  settingsRead: async () => {
+    const c = JSON.parse(JSON.stringify(getConfigSync()))
+    for (const p of Object.values(c.providers || {})) (p as any).apiKey = ''
+    return c
+  },
   // One-shot completion with the user's default model (a mod's `model` field is a hint; only a "provider:model" id is honoured).
   modelComplete: async (req) => {
     const route = modelRoute(req)
@@ -264,6 +297,7 @@ export function registerModsIpc(ipcMain: Electron.IpcMain): void {
     return { ...out, status: rec?.status || 'off', error: rec?.error || null }
   })
   h('mods:session', (_e, s: { convId?: string; cwd?: string }) => modHost.setSession(s || {}))
+  h('mods:prompt-box', (_e, detail: any) => modHost.setPromptBox(detail || {}))
   h('mods:render', (_e, component: string, requestId: string, props: any) => modHost.render(component, requestId, props))
   h('mods:press', (_e, a: any) => modHost.press(a || {}))
   h('mods:close-pane', (_e, id: string) => modHost.closePane(id))

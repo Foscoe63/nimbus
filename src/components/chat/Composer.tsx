@@ -164,28 +164,56 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const submitRef = useRef(submit)
   submitRef.current = submit
   const pendingModSend = useRef(false)
+  const textRef = useRef(text)
+  textRef.current = text
+  const streamingRef = useRef(p.streaming)
+  streamingRef.current = p.streaming
+  const [suggestText, setSuggestText] = useState('')
+  const suggestRef = useRef('')
+  suggestRef.current = suggestText
   useEffect(() => {
     const apply = (detail: any, sendIt: boolean): void => {
       if (!detail?.text) return
       if (detail.convId && detail.convId !== p.convId) return
-      setText(String(detail.text))
-      area.current?.focus()
+      const incoming = String(detail.text)
+      const cur = textRef.current
+      const cursor = area.current?.selectionStart ?? cur.length
+      const mode = String(detail.mode || 'replace')
+      const next = mode === 'append' ? cur + incoming : mode === 'insert' ? cur.slice(0, cursor) + incoming + cur.slice(cursor) : incoming
+      setText(next)
+      setSuggestText('')
+      requestAnimationFrame(() => { const ta = area.current; if (ta) { ta.focus(); const pos = mode === 'insert' ? cursor + incoming.length : next.length; try { ta.setSelectionRange(pos, pos) } catch { /* ignore */ } } })
       if (sendIt) pendingModSend.current = true
     }
     const onPrefill = (e: Event): void => apply((e as CustomEvent).detail, false)
     const onSend = (e: Event): void => apply((e as CustomEvent).detail, true)
+    const onSuggest = (e: Event): void => {
+      const detail = (e as CustomEvent).detail
+      if (!detail?.text) return
+      if (detail.convId && detail.convId !== p.convId) return
+      if (textRef.current || streamingRef.current) return
+      setSuggestText(String(detail.text))
+    }
     window.addEventListener('nimbus:mod-prefill', onPrefill)
     window.addEventListener('nimbus:mod-send', onSend)
+    window.addEventListener('nimbus:mod-suggest', onSuggest)
     return () => {
       window.removeEventListener('nimbus:mod-prefill', onPrefill)
       window.removeEventListener('nimbus:mod-send', onSend)
+      window.removeEventListener('nimbus:mod-suggest', onSuggest)
     }
   }, [p.convId])
   useEffect(() => {
     if (pendingModSend.current) { pendingModSend.current = false; void submitRef.current() }
   }, [text])
 
+  useEffect(() => {
+    window.dispatchEvent(new CustomEvent('nimbus:prompt-box', { detail: { text, cursor: area.current?.selectionStart ?? text.length, mounted: true } }))
+  }, [text])
+  useEffect(() => () => { window.dispatchEvent(new CustomEvent('nimbus:prompt-box', { detail: { text: '', cursor: 0, mounted: false } })) }, [])
+
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>): void => {
+    if (e.key === 'Tab' && suggestRef.current && !textRef.current) { e.preventDefault(); setText(suggestRef.current); setSuggestText(''); return }
     if (slashOpen) {
       if (e.key === 'ArrowDown') { e.preventDefault(); setMenuIdx((i) => (i + 1) % slashMatches.length); return }
       if (e.key === 'ArrowUp') { e.preventDefault(); setMenuIdx((i) => (i - 1 + slashMatches.length) % slashMatches.length); return }
@@ -263,10 +291,11 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         data-composer-input
         value={text}
         rows={p.variant === 'home' ? 2 : 1}
-        placeholder={p.placeholder}
+        placeholder={suggestText && !text ? suggestText : p.placeholder}
         spellCheck
         aria-label="Message"
         onChange={(e) => setText(e.target.value)}
+        onSelect={() => { const ta = area.current; if (ta) window.dispatchEvent(new CustomEvent('nimbus:prompt-box', { detail: { text: ta.value, cursor: ta.selectionStart ?? ta.value.length, mounted: true } })) }}
         onKeyDown={onKeyDown}
         onPaste={onPaste}
       />

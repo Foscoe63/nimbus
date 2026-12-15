@@ -139,29 +139,57 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const submitRef = useRef(submit)
   submitRef.current = submit
   const pendingModSend = useRef(false)
+  const textRef = useRef(text)
+  textRef.current = text
+  const runningRef = useRef(!!p.running)
+  runningRef.current = !!p.running
+  const [suggestText, setSuggestText] = useState('')
+  const suggestRef = useRef('')
+  suggestRef.current = suggestText
   useEffect(() => {
     const apply = (detail: any, sendIt: boolean): void => {
       if (!detail?.text) return
       if (detail.convId && detail.convId !== p.convId) return
-      setText(String(detail.text))
-      ta.current?.focus()
+      const incoming = String(detail.text)
+      const cur = textRef.current
+      const cursor = ta.current?.selectionStart ?? cur.length
+      const mode = String(detail.mode || 'replace')
+      const next = mode === 'append' ? cur + incoming : mode === 'insert' ? cur.slice(0, cursor) + incoming + cur.slice(cursor) : incoming
+      setText(next)
+      setSuggestText('')
+      requestAnimationFrame(() => { const el = ta.current; if (el) { el.focus(); const pos = mode === 'insert' ? cursor + incoming.length : next.length; try { el.setSelectionRange(pos, pos) } catch { /* ignore */ } } })
       if (sendIt) pendingModSend.current = true
     }
     const onPrefill = (e: Event): void => apply((e as CustomEvent).detail, false)
     const onSend = (e: Event): void => apply((e as CustomEvent).detail, true)
+    const onSuggest = (e: Event): void => {
+      const detail = (e as CustomEvent).detail
+      if (!detail?.text) return
+      if (detail.convId && detail.convId !== p.convId) return
+      if (textRef.current || runningRef.current) return
+      setSuggestText(String(detail.text))
+    }
     window.addEventListener('nimbus:mod-prefill', onPrefill)
     window.addEventListener('nimbus:mod-send', onSend)
+    window.addEventListener('nimbus:mod-suggest', onSuggest)
     return () => {
       window.removeEventListener('nimbus:mod-prefill', onPrefill)
       window.removeEventListener('nimbus:mod-send', onSend)
+      window.removeEventListener('nimbus:mod-suggest', onSuggest)
     }
   }, [p.convId])
   useEffect(() => {
     if (pendingModSend.current) { pendingModSend.current = false; submitRef.current() }
   }, [text])
 
+  useEffect(() => {
+    window.dispatchEvent(new CustomEvent('nimbus:prompt-box', { detail: { text, cursor: ta.current?.selectionStart ?? text.length, mounted: true } }))
+  }, [text])
+  useEffect(() => () => { window.dispatchEvent(new CustomEvent('nimbus:prompt-box', { detail: { text: '', cursor: 0, mounted: false } })) }, [])
+
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>): void => {
     if (comp.current || e.nativeEvent.isComposing) return
+    if (e.key === 'Tab' && suggestRef.current && !textRef.current) { e.preventDefault(); setText(suggestRef.current); setSuggestText(''); return }
     if (slashOpen) {
       if (e.key === 'ArrowDown') { e.preventDefault(); setMenuIdx((i) => (i + 1) % matches.length); return }
       if (e.key === 'ArrowUp') { e.preventDefault(); setMenuIdx((i) => (i - 1 + matches.length) % matches.length); return }
@@ -312,10 +340,11 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             className="cd-textarea"
             rows={1}
             value={text}
-            placeholder={disabled && p.disabledReason ? p.disabledReason : p.placeholder}
+            placeholder={disabled && p.disabledReason ? p.disabledReason : suggestText && !text ? suggestText : p.placeholder}
             aria-label={p.placeholder}
             disabled={false}
             onChange={(e) => setText(e.target.value)}
+            onSelect={() => { const el = ta.current; if (el) window.dispatchEvent(new CustomEvent('nimbus:prompt-box', { detail: { text: el.value, cursor: el.selectionStart ?? el.value.length, mounted: true } })) }}
             onKeyDown={onKeyDown}
             onPaste={onPaste}
             onCompositionStart={() => { comp.current = true }}
