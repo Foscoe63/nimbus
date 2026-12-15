@@ -266,6 +266,14 @@ export class ModHost {
     const input = { command, args: args || '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 100 } }
     try { return await this.raise('command.run', input, async () => ({ text: `No mod handled /${command}.` }), { timeoutMs: 60000 }) } catch (e) { return { text: `/${command} failed: ${e instanceof Error ? e.message : String(e)}` } }
   }
+  // tool.call results may carry `context`: what the model reads after the tool's result
+  // (the mod contract) — e.g. helper-desk's "update your plan" nudges. Append it to the text.
+  private appendCtx(text: string, r: any): string {
+    const ctx = r?.context
+    const notes = Array.isArray(ctx) ? ctx.filter((x: any) => typeof x === 'string' && x) : typeof ctx === 'string' && ctx ? [ctx] : []
+    if (!notes.length) return text
+    return text ? text + '\n' + notes.join('\n') : notes.join('\n')
+  }
   // Wrap a tool execution so mods see (and may rewrite or refuse) the call. exec() performs it; returns the tool's text.
   async toolCall(name: string, input: any, toolUseId: string, exec: (input: any) => Promise<string>, agentId?: string, exclude?: string): Promise<string> {
     if (!this.hasHook('tool.call')) return exec(input)
@@ -277,8 +285,9 @@ export class ModHost {
     }, { timeoutMs: 20000, exclude })
     if (r && r.deny) throw new Error(String(r.deny))
     if (ranBox.current?.error) throw ranBox.current.error
-    if (ranBox.current) return ranBox.current.text as string
-    return r?.text ?? (r?.result !== undefined ? JSON.stringify(r.result) : '')
+    if (ranBox.current) return this.appendCtx(ranBox.current.text as string, r)
+    const base = r?.text ?? (typeof r?.result === 'string' ? r.result : r?.result !== undefined ? JSON.stringify(r.result) : '')
+    return this.appendCtx(String(base), r)
   }
   async turnStart(info: any): Promise<void> { this.working = true; this.currentTurnId = String(info.turnId || ''); await Promise.race([this.raiseAll('turn.start', info), new Promise((r) => setTimeout(r, 2000))]); this.dirty() }
   setPromptBox(detail: any): void {
@@ -407,7 +416,7 @@ export class ModHost {
   async callModTool(full: string, input: any, toolUseId: string, agentId?: string): Promise<string> {
     const r = await this.raise('tool.call', { tool: full, tool_use_id: toolUseId, ...input, ...(agentId ? { agentId } : {}) }, async () => ({ isError: true, result: 'This tool has no handler.', text: 'This tool has no handler.' }), { timeoutMs: 30000 })
     if (r?.deny) throw new Error(String(r.deny))
-    const text = r?.text ?? (typeof r?.result === 'string' ? r.result : JSON.stringify(r?.result ?? ''))
+    const text = this.appendCtx(String(r?.text ?? (typeof r?.result === 'string' ? r.result : JSON.stringify(r?.result ?? ''))), r)
     return r?.isError ? 'ERROR: ' + text : text
   }
 
