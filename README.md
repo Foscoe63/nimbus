@@ -73,7 +73,7 @@ Point it at a local model server and it runs fully offline. Point it at Anthropi
 
 - 44+ built-in tools: files, shell, search, web, browser, computer control, screen capture, LSP, tasks, memory, goals, workflows, iOS Simulator, and more.
 - Full MCP client: stdio, Streamable HTTP, and legacy SSE servers; per-tool policies (allow / ask / deny); resources, prompts, elicitation, and sampling.
-- Built-in Google connectors — Gmail, Google Calendar, and Drive — as internal MCP servers, using **your own** Google OAuth client (Desktop app type) from Settings → Plugins. Tokens stay on disk with owner-only permissions.
+- Built-in Google connectors — Gmail, Google Calendar, Sheets, Docs, and Drive — as internal MCP servers, using **your own** Google OAuth client (Desktop app type) from Settings → Plugins. One sign-in (fixed redirect `http://127.0.0.1:8765`) unlocks all five, so a client already registered with that redirect URI (e.g. for GrizzyBot) works here unchanged; tokens stay on disk with owner-only permissions. Gmail search/read/send/drafts (cc/bcc/html), Calendar reads by natural time window (“today”, “this week”, a date range) or text search, timed/all-day/recurring events (including day-of-month repeats like `{day: 5, repeat: monthly}`), Sheets read/append by id, URL or range, Docs create/find/read, and Drive search/upload/read.
 
 ### 🧩 Plugins, Skills & Agents
 
