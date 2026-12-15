@@ -3,7 +3,7 @@ import { app } from 'electron'
 import path from 'path'
 import type { RoutineInfo } from '../../shared/types'
 import { getConfigSync, upsertConversation } from '../store'
-import { computeNextFire, loadRoutines, routineUid, saveRoutines, validateSchedule } from '../agent/routines'
+import { computeNextFire, loadRoutines, reconcileInterrupted, routineUid, saveRoutines, validateSchedule } from '../agent/routines'
 import { executeRoutine } from '../agent/routineRunner'
 import { agentHost } from './agentHost'
 import { broadcast } from './windows'
@@ -15,6 +15,8 @@ function routinesFile(): string { return path.join(app.getPath('userData'), 'rou
 let routines: RoutineInfo[] = []
 let timer: NodeJS.Timeout | null = null
 const running = new Set<string>()
+// Safety net against a hung run (a tool or stream that never settles): generous, because research routines legitimately run long.
+const ROUTINE_TIMEOUT_MS = 2 * 60 * 60 * 1000
 
 export function routinesList(): RoutineInfo[] { return routines.map((r) => ({ ...r })) }
 function persist(): void { try { saveRoutines(routinesFile(), routines) } catch (e) { log.warn('routines save failed', e) } }
@@ -55,6 +57,8 @@ export async function runRoutineById(id: string): Promise<{ conversationId: stri
     const cfg = getConfigSync()
     const res = await executeRoutine(r, {
       startRun: (req, emit) => agentHost.start(req, emit),
+      abortRun: (runId) => agentHost.abort(runId),
+      timeoutMs: ROUTINE_TIMEOUT_MS,
       upsertConversation: (c) => upsertConversation(c),
       notify: (title, body, opts) => notify(title, body, opts),
       broadcastConversationsChanged: () => broadcast('conversations:changed'),
@@ -130,6 +134,10 @@ export const routinesHost = {
 
 export function initRoutines(): void {
   routines = loadRoutines(routinesFile())
+  if (reconcileInterrupted(routines)) {
+    for (const r of routines) if (r.lastStatus === 'interrupted') log.warn('Routine interrupted (previous run never finished):', r.title)
+    persist()
+  }
   arm()
   log.info('Routines loaded:', routines.length)
 }

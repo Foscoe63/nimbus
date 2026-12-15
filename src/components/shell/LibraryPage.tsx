@@ -216,6 +216,7 @@ function ScheduledSection(p: {
                     {r.lastRunAt ? ' · Last run ' + formatRelativeTime(r.lastRunAt) : ''}
                     {r.lastStatus === 'error' ? ' · Last run failed' : ''}
                     {r.lastStatus === 'running' ? ' · Running…' : ''}
+                    {r.lastStatus === 'interrupted' ? ' · Interrupted' : ''}
                   </span>
                 </span>
                 <Toggle checked={r.enabled} onChange={(v) => p.onToggle(r, v)} label={'Enable ' + r.title} />

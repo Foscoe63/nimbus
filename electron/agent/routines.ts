@@ -72,6 +72,20 @@ export function saveRoutines(file: string, list: RoutineInfo[]): void {
   fs.renameSync(tmp, file)
 }
 
+/**
+ * A persisted 'running' status can never be live after a restart: the running
+ * set is in-memory and runs are not resumed. It means the previous process
+ * quit or died mid-run. Mark such routines 'interrupted' instead of leaving
+ * them showing "Running…" forever. Returns true when anything changed.
+ */
+export function reconcileInterrupted(routines: RoutineInfo[]): boolean {
+  let changed = false
+  for (const r of routines) {
+    if (r.lastStatus === 'running') { r.lastStatus = 'interrupted'; changed = true }
+  }
+  return changed
+}
+
 export function routineUid(): string {
   return 'rt' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8)
 }

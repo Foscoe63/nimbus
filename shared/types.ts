@@ -167,7 +167,7 @@ export interface RoutineInfo {
   enabled: boolean
   createdAt: number
   lastRunAt?: number
-  lastStatus?: 'ok' | 'error' | 'running'
+  lastStatus?: 'ok' | 'error' | 'running' | 'interrupted'
   lastConversationId?: string
 }
 

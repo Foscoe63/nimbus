@@ -6,6 +6,10 @@ import type { CoreConfig } from './types'
 
 export interface RoutineRunDeps {
   startRun(req: AgentRunRequest, emit: (e: AgentEvent) => void): Promise<void>
+  /** Abort a live run by runId (used when the timeout fires). */
+  abortRun?: (runId: string) => void
+  /** Give up (and abort) after this many ms; 0/unset = no timeout. */
+  timeoutMs?: number
   upsertConversation(conv: Conversation): Promise<Conversation[]>
   notify(title: string, body: string, opts?: { silent?: boolean; bounce?: boolean }): void
   broadcastConversationsChanged(): void
@@ -52,14 +56,26 @@ export async function executeRoutine(routine: RoutineInfo, deps: RoutineRunDeps)
     bypassPermissions: false,
     chatMode: false
   }
+  const timeoutMs = deps.timeoutMs && deps.timeoutMs > 0 ? deps.timeoutMs : 0
+  let timedOut = false
+  let timer: ReturnType<typeof setTimeout> | undefined
   try {
+    if (timeoutMs > 0) {
+      timer = setTimeout(() => {
+        timedOut = true
+        try { deps.abortRun?.(req.runId) } catch { /* the run may already be gone */ }
+      }, timeoutMs)
+    }
     await deps.startRun(req, (e) => {
       if (e.type === 'text') text += e.content
       else if (e.type === 'error') failure = e.error
       else if (e.type === 'done' && e.reason === 'error' && !failure) failure = 'Run ended with an error'
     })
+    if (timedOut && !failure) failure = `Routine timed out after ${Math.round(timeoutMs / 60000)} minutes`
   } catch (e) {
-    failure = e instanceof Error ? e.message : String(e)
+    failure = timedOut ? `Routine timed out after ${Math.round(timeoutMs / 60000)} minutes` : e instanceof Error ? e.message : String(e)
+  } finally {
+    if (timer) clearTimeout(timer)
   }
   const status: 'ok' | 'error' = failure ? 'error' : 'ok'
   const finalText = failure ? 'Routine failed: ' + failure : text.trim() || '(routine finished with no reply)'
