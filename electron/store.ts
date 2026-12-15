@@ -79,8 +79,21 @@ async function readJsonList<T>(p: string): Promise<T[]> {
   }
 }
 
+// When the storage folder changes (or points at a fresh folder), the primary file is absent/empty while the
+// previous list still sits under userData. Carry it over instead of starting empty and orphaning the old data.
+async function readListWithFallback<T>(primary: string, fallbackName: string): Promise<T[]> {
+  const list = await readJsonList<T>(primary)
+  if (list.length) return list
+  const fallback = path.join(app.getPath('userData'), fallbackName)
+  if (path.resolve(fallback) === path.resolve(primary)) return list
+  const orphaned = await readJsonList<T>(fallback)
+  if (!orphaned.length) return list
+  try { await fs.mkdir(path.dirname(primary), { recursive: true }); await fs.writeFile(primary, JSON.stringify(orphaned, null, 2), 'utf8') } catch { /* the fallback list stays usable in memory */ }
+  return orphaned
+}
+
 export async function loadConversations(): Promise<Conversation[]> {
-  if (!convosCache) convosCache = await readJsonList<Conversation>(convoPath())
+  if (!convosCache) convosCache = await readListWithFallback<Conversation>(convoPath(), 'nimbus-conversations.json')
   return convosCache
 }
 /** The in-memory conversation list (kept current by every upsert, even when history-saving is off and nothing reaches disk). */
@@ -89,7 +102,7 @@ export function getConversationsSync(): Conversation[] {
 }
 export async function saveConversations(list: Conversation[]): Promise<void> {
   convosCache = list
-  if (persist) await fs.writeFile(convoPath(), JSON.stringify(list, null, 2), 'utf8')
+  if (persist) { await fs.mkdir(path.dirname(convoPath()), { recursive: true }); await fs.writeFile(convoPath(), JSON.stringify(list, null, 2), 'utf8') }
 }
 export async function upsertConversation(conv: Conversation): Promise<Conversation[]> {
   const list = await loadConversations()
@@ -111,12 +124,12 @@ export async function clearConversations(): Promise<Conversation[]> {
 }
 
 export async function loadProjects(): Promise<Project[]> {
-  if (!projectsCache) projectsCache = await readJsonList<Project>(projectsPath())
+  if (!projectsCache) projectsCache = await readListWithFallback<Project>(projectsPath(), 'nimbus-projects.json')
   return projectsCache
 }
 async function saveProjects(list: Project[]): Promise<void> {
   projectsCache = list
-  if (persist) await fs.writeFile(projectsPath(), JSON.stringify(list, null, 2), 'utf8')
+  if (persist) { await fs.mkdir(path.dirname(projectsPath()), { recursive: true }); await fs.writeFile(projectsPath(), JSON.stringify(list, null, 2), 'utf8') }
 }
 export async function upsertProject(p: Project): Promise<Project[]> {
   const list = await loadProjects()
