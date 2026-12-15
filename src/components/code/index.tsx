@@ -83,6 +83,14 @@ export function CodeMode(props: CodeModeProps) {
       if (!props.sidePanelOpen) props.onSidePanelOpenChange(true)
       return
     }
+    if (path && r.tab === 'browser') {
+      const ex = cur.tabs.find((t) => t.kind === 'browser' && t.url === path)
+      if (ex) panels.current.set(key, { ...cur, active: ex.id })
+      else { const t = makeTab('browser', { url: path }); panels.current.set(key, { tabs: [...cur.tabs, t], active: t.id }) }
+      bump((n) => n + 1)
+      if (!props.sidePanelOpen) props.onSidePanelOpenChange(true)
+      return
+    }
     const next = applyPaneRequest(cur, r.tab, props.sidePanelOpen, !!session)
     if (next === null) props.onSidePanelOpenChange(false)
     else {

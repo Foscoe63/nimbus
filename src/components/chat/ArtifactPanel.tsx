@@ -11,6 +11,8 @@ export interface ChatArtifactsCtx {
   enabled: boolean
   registry: Map<string, ArtifactEntry>
   open(id: string, versionIdx: number): void
+  /** On-disk entry (index.html) once the artifact has been persisted. */
+  entryPath(id: string): string | undefined
 }
 export const ChatArtifactsContext = createContext<ChatArtifactsCtx | null>(null)
 
@@ -87,12 +89,13 @@ function ArtifactBody({ entry, content, mode }: { entry: ArtifactEntry; content:
   return <pre className="ch-artifact-code">{content}</pre>
 }
 
-export function ArtifactPanel({ entry, versionIdx, onVersion, onClose, canDownload }: {
+export function ArtifactPanel({ entry, versionIdx, onVersion, onClose, canDownload, entryPath }: {
   entry: ArtifactEntry
   versionIdx: number
   onVersion(v: number): void
   onClose(): void
   canDownload: boolean
+  entryPath?: string
 }) {
   const version = entry.versions[Math.min(versionIdx, entry.versions.length - 1)]
   const idx = Math.min(versionIdx, entry.versions.length - 1)
@@ -126,6 +129,13 @@ export function ArtifactPanel({ entry, versionIdx, onVersion, onClose, canDownlo
         <Tabs size="sm" value={tab} onChange={setTab} tabs={[{ id: 'preview', label: 'Preview' }, { id: 'code', label: 'Code' }]} aria-label="Artifact view" />
       )}
       <IconButton label={copied ? 'Copied' : 'Copy'} icon={copied ? <Check size={15} /> : <Copy size={15} />} onClick={() => void doCopy()} />
+      {entryPath && (
+        <IconButton
+          label="Open in Browser"
+          icon={<Globe size={15} />}
+          onClick={() => window.dispatchEvent(new CustomEvent('nimbus:open-browser-url', { detail: { url: 'file://' + entryPath } }))}
+        />
+      )}
       {canDownload && <IconButton label="Download file" icon={<Download size={15} />} onClick={() => void doDownload()} />}
       <IconButton label="Present full screen" icon={<Maximize2 size={15} />} onClick={() => setPresent(true)} />
     </>

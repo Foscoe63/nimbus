@@ -752,6 +752,19 @@ function MainWindow() {
     if (modPaneOpenedFor.current !== effective) { modPaneOpenedFor.current = effective; requestPane('mod') }
   }, [loc.mode, loc.page, modInfo.panes, activeModPaneId, requestPane])
 
+  // Artifact pane "Open in Browser": route file:// artifact pages into a Code-mode Browser tab.
+  useEffect(() => {
+    const h = (e: Event): void => {
+      const url = (e as CustomEvent).detail?.url as string | undefined
+      if (!url) return
+      go({ mode: 'code', page: null })
+      setSidePanelOpen(true)
+      setPaneRequest({ tab: 'browser', nonce: ++counters.current.pane, path: url })
+    }
+    window.addEventListener('nimbus:open-browser-url', h)
+    return () => window.removeEventListener('nimbus:open-browser-url', h)
+  }, [go, setSidePanelOpen])
+
   const gotoSession = useCallback(
     (id: string) => {
       const c = convsRef.current.find((x) => x.id === id)

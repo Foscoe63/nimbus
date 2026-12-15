@@ -163,6 +163,7 @@ export const ChatView = forwardRef<ComposerHandle, ChatViewProps>(function ChatV
   const dismissedArt = useRef<Map<string, number>>(new Map())
   const seenArt = useRef<Set<string>>(new Set())
   const savedArt = useRef<Set<string>>(new Set())
+  const [entryPaths, setEntryPaths] = useState<Record<string, string>>({})
   useEffect(() => {
     setOpenArt(null)
     dismissedArt.current.clear()
@@ -189,6 +190,7 @@ export const ChatView = forwardRef<ComposerHandle, ChatViewProps>(function ChatV
         if (savedArt.current.has(key)) return
         savedArt.current.add(key)
         void api.artifactSaveChat({ identifier: entry.id, title: entry.title, type: entry.type, language: entry.language, content: v.content })
+          .then((info) => setEntryPaths((m) => (m[entry.id] === info.entry ? m : { ...m, [entry.id]: info.entry })))
           .catch(() => { savedArt.current.delete(key) })
       })
     }
@@ -196,8 +198,9 @@ export const ChatView = forwardRef<ComposerHandle, ChatViewProps>(function ChatV
   const artifactsCtx = useMemo(() => ({
     enabled: config.capabilities.artifacts,
     registry: artifactRegistry,
-    open: (id: string, version: number) => setOpenArt({ id, version })
-  }), [config.capabilities.artifacts, artifactRegistry])
+    open: (id: string, version: number) => setOpenArt({ id, version }),
+    entryPath: (id: string) => entryPaths[id]
+  }), [config.capabilities.artifacts, artifactRegistry, entryPaths])
   const openEntry: ArtifactEntry | null = openArt ? artifactRegistry.get(openArt.id) || null : null
   const closeArtifact = (): void => {
     if (openArt) dismissedArt.current.set(openArt.id, openArt.version)
@@ -353,6 +356,7 @@ export const ChatView = forwardRef<ComposerHandle, ChatViewProps>(function ChatV
           onVersion={(v) => setOpenArt({ id: openArt.id, version: v })}
           onClose={closeArtifact}
           canDownload={config.capabilities.createFiles}
+          entryPath={entryPaths[openEntry.id]}
         />
       )}
     </div>

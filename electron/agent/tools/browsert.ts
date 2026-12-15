@@ -1,4 +1,15 @@
+import path from 'path'
 import type { Tool } from '../instance'
+import { isInsideDir } from '../artifacts'
+
+function fileUrlInside(url: string, inst: import('../instance').AgentInstance): boolean {
+  try {
+    const pathname = decodeURIComponent(new URL(url).pathname)
+    const target = path.resolve(pathname)
+    const roots = [inst.ctx.artifactsDir, inst.ctx.appDataDir].filter(Boolean) as string[]
+    return roots.some((r) => isInsideDir(target, path.resolve(r)))
+  } catch { return false }
+}
 
 const noDriver = (what: string): { output: string; isError: boolean } => ({ output: 'The in-app browser is unavailable right now (' + what + '), so ' + what + ' cannot run. Use WebFetch instead.', isError: true })
 
@@ -7,11 +18,11 @@ export const BrowserOpen: Tool = {
   group: 'browser',
   readOnly: false,
   parallel: false,
-  description: () => 'Open a URL in the built-in browser pane (hidden page state kept for browser_text/browser_screenshot). Loads for up to 30s and does not execute clicks. Asks for permission when the site is not on the allowed list (auto mode).',
+  description: () => 'Open a URL in the built-in browser pane (hidden page state kept for browser_text/browser_screenshot). Loads for up to 30s and does not execute clicks. Asks for permission when the site is not on the allowed list (auto mode). Local artifact pages can be opened with a file: URL inside the artifacts folder (e.g. file:///…/artifacts/morning-brief/index.html).',
   schema: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'] },
   async run(inst, input) {
     const url = String(input.url || '')
-    if (!/^https?:\/\//i.test(url) && !url.startsWith('data:')) return { output: 'Only http(s) (or data:) URLs can be opened.', isError: true }
+    if (!/^https?:\/\//i.test(url) && !url.startsWith('data:') && !(url.startsWith('file://') && fileUrlInside(url, inst))) return { output: 'Only http(s), data:, or file: URLs inside the artifacts folder can be opened.', isError: true }
     const d = inst.ctx.deps.browser
     if (!d) return noDriver('browser_open')
     try {
