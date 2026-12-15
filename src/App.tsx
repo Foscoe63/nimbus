@@ -756,6 +756,10 @@ function MainWindow() {
     (id: string) => {
       const c = convsRef.current.find((x) => x.id === id)
       if (!c) return
+      if (c.mode !== 'code' && locRef.current.mode === 'chat' && !locRef.current.page && locRef.current.chatId === id) {
+        window.dispatchEvent(new CustomEvent('nimbus:chat-scroll-bottom'))
+        return
+      }
       if (c.mode === 'code') go({ mode: 'code', page: null, codeId: id })
       else go({ mode: 'chat', page: null, chatId: id })
     },

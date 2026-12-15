@@ -91,6 +91,28 @@ export const ChatView = forwardRef<ComposerHandle, ChatViewProps>(function ChatV
     setAway((a) => (a === !near ? a : !near))
   }
 
+  // Keep the viewport pinned to the latest message while content settles
+  // (mod masks/fonts re-render asynchronously and can strand the scroll
+  // position past the end of the thread, showing a blank panel).
+  useEffect(() => {
+    const el = scroller.current
+    const target = el?.firstElementChild
+    if (!target) return undefined
+    let raf = 0
+    const pin = (): void => { if (stick.current) toBottom() }
+    const ro = new ResizeObserver(() => { cancelAnimationFrame(raf); raf = requestAnimationFrame(pin) })
+    ro.observe(target)
+    const timer = setTimeout(pin, 350)
+    return () => { ro.disconnect(); cancelAnimationFrame(raf); clearTimeout(timer) }
+  }, [conv.id, toBottom])
+
+  // Re-clicking the already-open chat in the sidebar recalls the thread.
+  useEffect(() => {
+    const h = (): void => { stick.current = true; setAway(false); toBottom(true) }
+    window.addEventListener('nimbus:chat-scroll-bottom', h)
+    return () => window.removeEventListener('nimbus:chat-scroll-bottom', h)
+  }, [toBottom])
+
   const send = (text: string, atts: Attachment[]): boolean => {
     // A mod's slash command runs in the host instead of going to the model.
     if (!atts.length) {
