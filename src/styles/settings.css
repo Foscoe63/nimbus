@@ -280,6 +280,7 @@ html[data-theme="light"] .st-times input[type="time"] { color-scheme: light; }
 .st-plug-pathmono .st-mono { display: inline-block; max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; }
 .st-google-creds { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 10px 0 2px; }
 .st-google-note { margin-top: 10px; font-size: var(--fs-sm); color: var(--c-muted); line-height: 1.5; }
+.st-google-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 8px 0 10px; }
 @media (max-width: 900px) { .st-google-creds { grid-template-columns: 1fr; } }
 
 /* Mods page */

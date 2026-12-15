@@ -156,9 +156,9 @@ export interface NimbusApi {
   sshTest(host: string): Promise<{ ok: boolean; error?: string }>
   osPermissions(): Promise<{ accessibility: 'granted' | 'denied' | 'unknown'; screenRecording: 'granted' | 'denied' | 'unknown' }>
 coworkApply(sessionId: string): Promise<{ applied: string[]; skipped: string[]; error?: string }>
-  googleStatus(): Promise<{ gmail: { connected: boolean; email?: string }; calendar: { connected: boolean; email?: string }; drive: { connected: boolean; email?: string } }>
-  googleConnect(kind: 'gmail' | 'calendar' | 'drive'): Promise<{ ok: boolean; email?: string; error?: string }>
-  googleDisconnect(kind: 'gmail' | 'calendar' | 'drive'): Promise<void>
+  googleStatus(): Promise<Record<'gmail' | 'calendar' | 'sheets' | 'docs' | 'drive', { connected: boolean; email?: string }>>
+  googleConnect(kind?: 'gmail' | 'calendar' | 'sheets' | 'docs' | 'drive'): Promise<{ ok: boolean; email?: string; error?: string }>
+  googleDisconnect(): Promise<void>
   artifactsList(): Promise<ArtifactInfo[]>
   artifactCreate(kind: ArtifactKind, title?: string, templateId?: string): Promise<ArtifactInfo>
   templatesList(): Promise<ArtifactTemplateInfo[]>

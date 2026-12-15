@@ -1,28 +1,45 @@
-// Google OAuth services: loopback PKCE flow, token file persistence (0600), status/disconnect.
+// Google OAuth services: one unified credential for Gmail / Calendar / Sheets /
+// Docs / Drive (the GrizzyBot model), fixed loopback redirect on 127.0.0.1:8765,
+// token file persistence (0600), status/disconnect. Old per-kind token files are
+// migrated to the unified shape on load.
 import { app, shell } from 'electron'
 import fs from 'fs'
 import http from 'http'
 import path from 'path'
 import { randomBytes } from 'crypto'
 import type { GoogleKind as Kind } from '../agent/google'
-import { buildAuthUrl, exchangeCode, fetchUserEmail, GOOGLE_KINDS as KINDS, GOOGLE_SCOPES, pkcePair, revokeToken, type GoogleTokenStore } from '../agent/google'
+import {
+  buildAuthUrl, coversScopes, credentialOf, exchangeCode, fetchUserEmail, GOOGLE_KINDS as KINDS,
+  LOOPBACK_PORT, LOOPBACK_REDIRECT_URI, migrateLegacyTokenStore, pkcePair, revokeToken, scopesFor,
+  setCredential, type GoogleTokenStore
+} from '../agent/google'
 import { getConfigSync } from '../store'
 import { log } from './log'
+
+export { LOOPBACK_PORT, LOOPBACK_REDIRECT_URI }
 
 function tokensFile(): string { return path.join(app.getPath('userData'), 'google-tokens.json') }
 
 export function loadGoogleTokens(): GoogleTokenStore {
   try {
-    const v = JSON.parse(fs.readFileSync(tokensFile(), 'utf8'))
-    return v && typeof v === 'object' ? v : {}
+    const raw = JSON.parse(fs.readFileSync(tokensFile(), 'utf8'))
+    const migrated = migrateLegacyTokenStore(raw)
+    // Persist the migration once so later loads (and getAccessToken's scope
+    // checks) see the unified credential, not a stale per-kind entry.
+    if (raw && typeof raw === 'object' && !('credential' in raw) && migrated.credential) {
+      try { saveGoogleTokens(migrated) } catch { /* next save will persist it */ }
+    }
+    return migrated
   } catch { return {} }
 }
 
 export function saveGoogleTokens(store: GoogleTokenStore): void {
   const file = tokensFile()
   fs.mkdirSync(path.dirname(file), { recursive: true })
+  const cred = credentialOf(store)
+  const clean: GoogleTokenStore = cred ? { credential: cred } : {}
   const tmp = file + '.tmp'
-  fs.writeFileSync(tmp, JSON.stringify(store, null, 1), { mode: 0o600 })
+  fs.writeFileSync(tmp, JSON.stringify(clean, null, 1), { mode: 0o600 })
   fs.renameSync(tmp, file)
   try { fs.chmodSync(file, 0o600) } catch { /* ignore */ }
 }
@@ -32,61 +49,108 @@ export function googleCreds(): { clientId: string; clientSecret: string } {
   return { clientId: c.clientId || '', clientSecret: c.clientSecret || '' }
 }
 
-export function googleStatus(): { gmail: { connected: boolean; email?: string }; calendar: { connected: boolean; email?: string }; drive: { connected: boolean; email?: string } } {
-  const store = loadGoogleTokens()
-  const out = {} as any
+export type GoogleStatus = Record<Kind, { connected: boolean; email?: string }>
+
+export function googleStatus(): GoogleStatus {
+  const cred = credentialOf(loadGoogleTokens())
+  const out = {} as GoogleStatus
   for (const kind of KINDS) {
-    const t = store[kind]
-    out[kind] = { connected: Boolean(t && t.refreshToken), email: t && t.email ? t.email : undefined }
+    const connected = Boolean(cred && cred.refreshToken && coversScopes(cred, scopesFor([kind])))
+    out[kind] = { connected, email: connected && cred?.email ? cred.email : undefined }
   }
   return out
 }
 
-export async function googleDisconnect(kind: Kind): Promise<void> {
+/** Revoke the shared Google credential (all five services sign out together — it is one grant). */
+export async function googleDisconnect(): Promise<void> {
   const store = loadGoogleTokens()
-  const tok = store[kind]
-  if (tok) {
-    void revokeToken(tok.refreshToken || tok.accessToken)
-    delete store[kind]
-    saveGoogleTokens(store)
+  const cred = credentialOf(store)
+  if (cred) {
+    void revokeToken(cred.refreshToken || cred.accessToken)
+    saveGoogleTokens({})
   }
 }
 
-export function googleConnect(kind: Kind): Promise<{ ok: boolean; email?: string; error?: string }> {
+let connectInFlight = false
+
+function simpleHtml(msg: string): string {
+  return '<!doctype html><html><body style="font-family:-apple-system,sans-serif;padding:48px;text-align:center"><h1>' + msg + '</h1><p>You can close this tab and return to the app.</p></body></html>'
+}
+function errorHtml(msg: string): string {
+  return '<!doctype html><html><body style="font-family:-apple-system,sans-serif;padding:48px;text-align:center;color:#b3261e"><h1>Sign-in failed</h1><p>' + msg.replace(/</g, '&lt;') + '</p><p style="color:#5f6368">Add exactly <b>' + LOOPBACK_REDIRECT_URI + '</b> (no trailing slash) under Authorized redirect URIs for this Client ID, Save, then try again.</p></body></html>'
+}
+
+/**
+ * One Google sign-in for Gmail + Calendar + Sheets + Docs + Drive (or, when a
+ * kind is given, just that service — previously granted scopes are preserved
+ * in the request, as in GrizzyBot). Fixed loopback port 8765 so the redirect
+ * URI registered in Google Cloud Console never changes.
+ */
+export function googleConnect(kind?: Kind): Promise<{ ok: boolean; email?: string; error?: string }> {
   const creds = googleCreds()
   if (!creds.clientId || !creds.clientSecret) {
-    return Promise.resolve({ ok: false, error: 'Add your Google Client ID and Client Secret in Settings \u2192 Plugins \u2192 Google connectors first' })
+    return Promise.resolve({ ok: false, error: 'Add your Google Client ID and Client Secret in Settings → Plugins → Google connectors first' })
   }
+  if (connectInFlight) {
+    return Promise.resolve({ ok: false, error: 'A Google sign-in is already in progress — finish it in the browser, then try again.' })
+  }
+  const targets: Kind[] = kind ? [kind] : [...KINDS]
+  connectInFlight = true
   return new Promise((resolve) => {
     const { verifier, challenge } = pkcePair()
     const state = randomBytes(16).toString('hex')
     let settled = false
+    const finish = (result: { ok: boolean; email?: string; error?: string }): void => {
+      if (settled) return
+      settled = true
+      connectInFlight = false
+      cleanup()
+      resolve(result)
+    }
+    const fail = (error: string): void => finish({ ok: false, error })
+    const succeed = (email?: string): void => finish({ ok: true, email })
+
     const server = http.createServer((req, res) => {
       try {
         const reqUrl = new URL(req.url || '/', 'http://127.0.0.1')
-        if (reqUrl.pathname !== '/oauth2/callback') { res.writeHead(404); res.end('not found'); return }
+        if (reqUrl.pathname === '/favicon.ico') { res.writeHead(404); res.end(); return }
         const done = (html: string, status: number): void => {
-          cleanup()
           res.writeHead(status, { 'content-type': 'text/html; charset=utf-8' })
           res.end(html)
         }
         const err = reqUrl.searchParams.get('error')
-        if (err) { const desc = reqUrl.searchParams.get('error_description') || err; done(errorHtml(desc), 400); fail(desc); return }
-        if (reqUrl.searchParams.get('state') !== state) { done(errorHtml('State mismatch \u2014 please retry the sign-in.'), 400); fail('OAuth state mismatch'); return }
+        if (err) {
+          const desc = reqUrl.searchParams.get('error_description') || err
+          done(errorHtml(/redirect_uri/.test(desc) ? desc : `Google sign-in denied (${desc}).`), 400)
+          fail(/redirect_uri/.test(desc)
+            ? `Google rejected the redirect URI. In Cloud Console → your OAuth client → Authorized redirect URIs, add exactly ${LOOPBACK_REDIRECT_URI} (no trailing slash), Save, wait ~1 minute, try again. (${desc})`
+            : `Google sign-in denied (${desc}).`)
+          return
+        }
+        if (reqUrl.searchParams.get('state') !== state) { done(errorHtml('State mismatch — please retry the sign-in.'), 400); fail('OAuth state mismatch'); return }
         const code = reqUrl.searchParams.get('code')
         if (!code) { done(errorHtml('No authorization code returned.'), 400); fail('No authorization code returned'); return }
         void (async () => {
           try {
-            const tokens = await exchangeCode({ code, clientId: creds.clientId, clientSecret: creds.clientSecret, redirectUri, codeVerifier: verifier })
+            const tokens = await exchangeCode({ code, clientId: creds.clientId, clientSecret: creds.clientSecret, redirectUri: LOOPBACK_REDIRECT_URI, codeVerifier: verifier })
             const email = await fetchUserEmail(tokens.accessToken)
+            // Preserve previously granted scopes in the request (done at auth-url
+            // build time); the granted scope string from Google is what we store.
+            const cred = {
+              accessToken: tokens.accessToken,
+              refreshToken: tokens.refreshToken,
+              expiresAt: tokens.expiresAt,
+              email,
+              scope: tokens.scope || scopes.join(' ')
+            }
             const store = loadGoogleTokens()
-            store[kind] = { accessToken: tokens.accessToken, refreshToken: tokens.refreshToken, expiresAt: tokens.expiresAt, email, scope: tokens.scope }
+            setCredential(store, cred)
             saveGoogleTokens(store)
-            done(simpleHtml('Nimbus is connected \u2014 you can close this tab.'), 200)
+            done(simpleHtml('Nimbus is signed in'), 200)
             succeed(email)
           } catch (e) {
             const msg = e instanceof Error ? e.message : String(e)
-            done(errorHtml(msg), 500)
+            done(errorHtml(msg), 400)
             fail(msg)
           }
         })()
@@ -94,24 +158,25 @@ export function googleConnect(kind: Kind): Promise<{ ok: boolean; email?: string
         res.writeHead(500, { 'content-type': 'text/plain' }); res.end('error')
       }
     })
-    let redirectUri = ''
+    const timer = setTimeout(() => fail(`Timed out waiting for Google sign-in. If the browser showed redirect_uri_mismatch, add exactly ${LOOPBACK_REDIRECT_URI} under Authorized redirect URIs for this Client ID, Save, then try again.`), 180000)
     const cleanup = (): void => { try { server.close() } catch { /* ignore */ } clearTimeout(timer) }
-    const fail = (error: string): void => { if (settled) return; settled = true; cleanup(); resolve({ ok: false, error }) }
-    const succeed = (email?: string): void => { if (settled) return; settled = true; cleanup(); resolve({ ok: true, email }) }
-    const timer = setTimeout(() => fail('Sign-in timed out after 5 minutes \u2014 try again from Settings.'), 5 * 60 * 1000)
-    server.listen(0, '127.0.0.1', () => {
-      const addr = server.address() as any
-      redirectUri = 'http://127.0.0.1:' + addr.port + '/oauth2/callback'
-      const authUrl = buildAuthUrl({ clientId: creds.clientId, redirectUri, scope: GOOGLE_SCOPES[kind].join(' '), state, codeChallenge: challenge })
+    // Requested scopes: the target services, unioned with whatever a previous
+    // sign-in granted so re-consenting for one service never drops the others.
+    const existing = credentialOf(loadGoogleTokens())
+    const scopes = scopesFor(targets)
+    for (const scope of String(existing?.scope || '').split(/\s+/).filter(Boolean)) {
+      if (!scopes.includes(scope)) scopes.push(scope)
+    }
+    server.on('error', (e: NodeJS.ErrnoException) => {
+      if (e.code === 'EADDRINUSE') {
+        fail(`Port ${LOOPBACK_PORT} is in use. Quit whatever is using it (another app may be signed in to Google right now), then try Sign in with Google again.`)
+      } else {
+        fail('Could not start the local Google redirect listener on this Mac: ' + e.message)
+      }
+    })
+    server.listen(LOOPBACK_PORT, '127.0.0.1', () => {
+      const authUrl = buildAuthUrl({ clientId: creds.clientId, redirectUri: LOOPBACK_REDIRECT_URI, scope: scopes.join(' '), state, codeChallenge: challenge })
       void shell.openExternal(authUrl).catch((e) => log.warn('openExternal auth url failed', e))
     })
-    server.on('error', (e) => fail('Could not start the OAuth callback server: ' + e.message))
   })
-}
-
-function simpleHtml(msg: string): string {
-  return '<!doctype html><html><body style="font-family:-apple-system,sans-serif;padding:48px;text-align:center"><h1>' + msg + '</h1></body></html>'
-}
-function errorHtml(msg: string): string {
-  return '<!doctype html><html><body style="font-family:-apple-system,sans-serif;padding:48px;text-align:center;color:#b3261e"><h1>Sign-in failed</h1><p>' + msg.replace(/</g, '&lt;') + '</p></body></html>'
 }

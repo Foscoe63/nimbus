@@ -205,7 +205,7 @@ export function registerIpc(): void {
   h('os:permissions', () => electronComputerDriver.permissions())
   h('google:status', () => googleStatus())
   h('google:connect', (_e, kind: any) => googleConnect(kind))
-  h('google:disconnect', (_e, kind: any) => googleDisconnect(kind))
+  h('google:disconnect', () => googleDisconnect())
   h('cowork:apply', (_e, sessionId: string) => coworkApply(sessionId))
   h('artifacts:list', () => artifactsList())
   h('artifact:create', (_e, kind: any, title?: string, templateId?: string) => artifactCreate(kind, title, templateId))

@@ -192,8 +192,8 @@ const api: NimbusApi = {
   simLaunch: (udid, bundleId) => invoke('sim:launch', udid, bundleId),
   simOpenUrl: (udid, url) => invoke('sim:open-url', udid, url),
   googleStatus: () => invoke('google:status'),
-  googleConnect: (kind) => invoke('google:connect', kind),
-  googleDisconnect: (kind) => invoke('google:disconnect', kind)
+  googleConnect: (kind?: string) => invoke('google:connect', kind),
+  googleDisconnect: () => invoke('google:disconnect')
 }
 
 contextBridge.exposeInMainWorld('nimbus', api)

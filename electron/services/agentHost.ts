@@ -326,6 +326,8 @@ export function googleServerConfigs(): McpServerConfig[] {
   return [
     { id: 'google-gmail', name: 'Gmail', command: '', args: [], env: {}, enabled: true },
     { id: 'google-calendar', name: 'Google Calendar', command: '', args: [], env: {}, enabled: true },
+    { id: 'google-sheets', name: 'Google Sheets', command: '', args: [], env: {}, enabled: true },
+    { id: 'google-docs', name: 'Google Docs', command: '', args: [], env: {}, enabled: true },
     { id: 'google-drive', name: 'Google Drive', command: '', args: [], env: {}, enabled: true }
   ]
 }

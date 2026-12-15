@@ -627,7 +627,7 @@ export function Sidebar(p: SidebarProps) {
           <ul style={{ margin: '0 0 12px', paddingLeft: 20 }}>
             <li>Model picker provider sections are now collapsible in Chat and Code — click a heading to fold it away; your choice is remembered.</li>
             <li>Account menu rebuilt: Settings, live 7-day Usage, Help (shortcuts, changelog, logs, support), feedback, the New look (Beta) toggle, and log out.</li>
-            <li>Google connectors: sign in with Gmail, Google Calendar, and Drive from Settings → Plugins → Google connectors.</li>
+            <li>Google connectors: sign in with Google (Gmail, Calendar, Sheets, Docs and Drive) from Settings → Plugins → Google connectors.</li>
             <li>Providers: LM Studio, Ollama, oMLX, OpenCode, OpenRouter, Custom, and Anthropic — with prompt caching where supported.</li>
             <li>Plugins page: colored tiles and icons for Local plugins, Connectors, Skills, and Agents.</li>
           </ul>

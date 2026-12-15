@@ -5,7 +5,7 @@ import os from 'os'
 import { spawn, type ChildProcess } from 'child_process'
 import type { McpServerConfig, McpServerState } from '../../shared/types'
 import type { McpEventRecord, McpHost, McpTaskInfo, ToolDef } from './types'
-import { CalendarClient, DriveClient, GmailClient, type GoogleCreds, type GoogleEndpoints, type GoogleKind, type GoogleTokenStore } from './google'
+import { CalendarClient, DocsClient, DriveClient, GmailClient, SheetsClient, credentialOf, type GoogleCreds, type GoogleEndpoints, type GoogleKind, type GoogleTokenStore } from './google'
 import { childEnv } from './env'
 
 const PROTOCOL = '2024-11-05'
@@ -357,26 +357,37 @@ export class McpClient {
 
 
 // ---- built-in Google connectors (in-process MCP servers) ----
-export const GOOGLE_SERVER_IDS: Record<string, GoogleKind> = { 'google-gmail': 'gmail', 'google-calendar': 'calendar', 'google-drive': 'drive' }
+export const GOOGLE_SERVER_IDS: Record<string, GoogleKind> = { 'google-gmail': 'gmail', 'google-calendar': 'calendar', 'google-sheets': 'sheets', 'google-docs': 'docs', 'google-drive': 'drive' }
 export function isGoogleServerId(id: string): boolean { return id in GOOGLE_SERVER_IDS }
 
 export interface GoogleProvider { store(): GoogleTokenStore; save(s: GoogleTokenStore): void; creds(): GoogleCreds; endpoints?: GoogleEndpoints }
 
 const GOOGLE_TOOL_DEFS: Record<GoogleKind, Array<{ name: string; description: string; inputSchema: Record<string, unknown> }>> = {
   gmail: [
-    { name: 'search_messages', description: 'Search Gmail messages. q is a Gmail search query (e.g. from:bob newer_than:7d). Returns id/thread/from/subject/date/snippet.', inputSchema: { type: 'object', properties: { q: { type: 'string' }, maxResults: { type: 'number' } }, required: ['q'] } },
+    { name: 'search_messages', description: 'Search Gmail messages. q is a Gmail search query (e.g. from:bob newer_than:7d); leave empty for the inbox. Returns id/thread/from/subject/date/snippet.', inputSchema: { type: 'object', properties: { q: { type: 'string' }, maxResults: { type: 'number' } } } },
     { name: 'read_message', description: 'Read one Gmail message by id: headers plus decoded text body.', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
-    { name: 'create_draft', description: 'Create a Gmail draft (to, subject, body).', inputSchema: { type: 'object', properties: { to: { type: 'string' }, subject: { type: 'string' }, body: { type: 'string' } }, required: ['to', 'subject', 'body'] } },
-    { name: 'send_message', description: 'Send an email via Gmail (to, subject, body).', inputSchema: { type: 'object', properties: { to: { type: 'string' }, subject: { type: 'string' }, body: { type: 'string' } }, required: ['to', 'subject', 'body'] } }
+    { name: 'create_draft', description: 'Create a Gmail draft. to is required and must be a real address; cc/bcc/html optional. A missing recipient or body is refused, nothing is drafted.', inputSchema: { type: 'object', properties: { to: { anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }] }, cc: { anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }] }, bcc: { anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }] }, subject: { type: 'string' }, body: { type: 'string' }, html: { type: 'boolean' } }, required: ['to', 'body'] } },
+    { name: 'send_message', description: 'Send an email via Gmail (to, subject, body; cc/bcc/html optional). Returns the real message id, so if you do not see one it was not sent.', inputSchema: { type: 'object', properties: { to: { anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }] }, cc: { anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }] }, bcc: { anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }] }, subject: { type: 'string' }, body: { type: 'string' }, html: { type: 'boolean' } }, required: ['to', 'body'] } }
   ],
   calendar: [
-    { name: 'list_events', description: 'List calendar events in a time range (defaults: from now, primary calendar).', inputSchema: { type: 'object', properties: { calendarId: { type: 'string' }, timeMin: { type: 'string' }, timeMax: { type: 'string' }, maxResults: { type: 'number' } } } },
+    { name: 'list_events', description: 'List calendar events. Pass query as a time window (today, tomorrow, this week, 2026-09-12, 2026-09-01..2026-09-30) or a full-text search term (“Verizon bill”) or JSON {calendarId,timeMin,timeMax,q,maxResults}; empty defaults to upcoming 30 days on primary. calendarId may be a display name, resolved against the account calendar list.', inputSchema: { type: 'object', properties: { calendarId: { type: 'string' }, query: { type: 'string' }, q: { type: 'string' }, timeMin: { type: 'string' }, timeMax: { type: 'string' }, maxResults: { type: 'number' } } } },
     { name: 'get_event', description: 'Get one calendar event by id.', inputSchema: { type: 'object', properties: { calendarId: { type: 'string' }, eventId: { type: 'string' } }, required: ['eventId'] } },
-    { name: 'create_event', description: 'Create a calendar event with ISO start/end dateTimes.', inputSchema: { type: 'object', properties: { calendarId: { type: 'string' }, summary: { type: 'string' }, description: { type: 'string' }, start: { type: 'string' }, end: { type: 'string' }, location: { type: 'string' } }, required: ['summary', 'start', 'end'] } },
-    { name: 'delete_event', description: 'Delete a calendar event by id.', inputSchema: { type: 'object', properties: { calendarId: { type: 'string' }, eventId: { type: 'string' } }, required: ['eventId'] } }
+    { name: 'create_event', description: 'Create a calendar event. Timed: summary + start/end ISO datetimes (end defaults +1h). All-day: start yyyy-MM-dd with allDay true (end defaults to next day, exclusive). Day-of-month bills: day + repeat monthly pins BYMONTHDAY. repeat accepts daily/weekly/monthly/yearly or an RRULE. Returns the Google event link — if there is none, it was not created.', inputSchema: { type: 'object', properties: { calendarId: { type: 'string' }, summary: { type: 'string' }, title: { type: 'string' }, description: { type: 'string' }, location: { type: 'string' }, start: { type: 'string' }, end: { type: 'string' }, date: { type: 'string' }, allDay: { type: 'boolean' }, day: { type: 'number' }, repeat: { type: 'string' }, recurrence: { anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }] }, timeZone: { type: 'string' }, body: { type: 'string', description: 'Optional free-form JSON / key: value event body, e.g. {"day":5,"repeat":"monthly"}' } }, required: ['summary'] } },
+    { name: 'delete_event', description: 'Delete a calendar event by id (bare id or JSON {"eventId":…}). Each list result carries its [eventId].', inputSchema: { type: 'object', properties: { calendarId: { type: 'string' }, eventId: { type: 'string' } }, required: ['eventId'] } }
+  ],
+  sheets: [
+    { name: 'read_values', description: 'Read cell values from a Google Sheet. spreadsheetId may be a bare id, a full Sheets URL, or id!Range; range defaults to A1:Z200.', inputSchema: { type: 'object', properties: { spreadsheetId: { type: 'string' }, url: { type: 'string' }, range: { type: 'string' } }, required: ['spreadsheetId'] } },
+    { name: 'append_values', description: 'Append rows to a Google Sheet. Pass values as JSON string[][] or rows as TSV/CSV text.', inputSchema: { type: 'object', properties: { spreadsheetId: { type: 'string' }, url: { type: 'string' }, range: { type: 'string' }, values: { type: 'array', items: { type: 'array', items: { type: 'string' } } }, rows: { type: 'string' } }, required: ['spreadsheetId'] } }
+  ],
+  docs: [
+    { name: 'create_document', description: 'Create a Google Doc (title + optional body text inserted at the top). Returns the document edit link.', inputSchema: { type: 'object', properties: { title: { type: 'string' }, body: { type: 'string' } } } },
+    { name: 'find_documents', description: 'Find Google Docs by full-text query (empty lists recent ones).', inputSchema: { type: 'object', properties: { q: { type: 'string' }, pageSize: { type: 'number' } } } },
+    { name: 'read_document', description: 'Read one Google Doc by id as plain text.', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } }
   ],
   drive: [
     { name: 'list_files', description: 'List Google Drive files, optionally filtered by a Drive query (q).', inputSchema: { type: 'object', properties: { q: { type: 'string' }, pageSize: { type: 'number' } } } },
+    { name: 'search_files', description: 'Full-text search Drive for a term. Returns id/name/mimeType.', inputSchema: { type: 'object', properties: { q: { type: 'string' }, pageSize: { type: 'number' } }, required: ['q'] } },
+    { name: 'upload_file', description: 'Upload text content to Drive as a new file (name + content; mimeType guessed from extension, parent folder id optional). Returns the webViewLink.', inputSchema: { type: 'object', properties: { name: { type: 'string' }, title: { type: 'string' }, content: { type: 'string' }, body: { type: 'string' }, mimeType: { type: 'string' }, parent: { type: 'string' } }, required: ['content'] } },
     { name: 'get_file_metadata', description: 'Get Drive file metadata (name, mimeType, size, links).', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
     { name: 'read_file_text', description: 'Read a Drive file as text (Google Docs exported as text; small text files inline; binary files error).', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } }
   ]
@@ -391,17 +402,28 @@ async function dispatchGoogleTool(kind: GoogleKind, tool: string, args: Record<s
     const c = new GmailClient(store, save, creds, ep)
     if (tool === 'search_messages') return c.searchMessages(String(args.q || ''), Number(args.maxResults || 10))
     if (tool === 'read_message') return c.readMessage(String(args.id || ''))
-    if (tool === 'create_draft') return c.createDraft({ to: String(args.to || ''), subject: String(args.subject || ''), body: String(args.body || '') })
-    if (tool === 'send_message') return c.sendMessage({ to: String(args.to || ''), subject: String(args.subject || ''), body: String(args.body || '') })
+    if (tool === 'create_draft') return c.createDraft({ to: args.to, cc: args.cc, bcc: args.bcc, subject: args.subject ? String(args.subject) : undefined, body: args.body ? String(args.body) : undefined, html: args.html })
+    if (tool === 'send_message') return c.sendMessage({ to: args.to, cc: args.cc, bcc: args.bcc, subject: args.subject ? String(args.subject) : undefined, body: args.body ? String(args.body) : undefined, html: args.html })
   } else if (kind === 'calendar') {
     const c = new CalendarClient(store, save, creds, ep)
-    if (tool === 'list_events') return c.listEvents({ calendarId: args.calendarId ? String(args.calendarId) : undefined, timeMin: args.timeMin ? String(args.timeMin) : undefined, timeMax: args.timeMax ? String(args.timeMax) : undefined, maxResults: args.maxResults ? Number(args.maxResults) : undefined })
+    if (tool === 'list_events') return c.listEvents({ calendarId: args.calendarId ? String(args.calendarId) : undefined, query: args.query ? String(args.query) : undefined, q: args.q ? String(args.q) : undefined, timeMin: args.timeMin ? String(args.timeMin) : undefined, timeMax: args.timeMax ? String(args.timeMax) : undefined, maxResults: args.maxResults ? Number(args.maxResults) : undefined })
     if (tool === 'get_event') return c.getEvent(String(args.calendarId || 'primary'), String(args.eventId || ''))
-    if (tool === 'create_event') return c.createEvent({ calendarId: args.calendarId ? String(args.calendarId) : undefined, summary: String(args.summary || ''), description: args.description ? String(args.description) : undefined, start: String(args.start || ''), end: String(args.end || ''), location: args.location ? String(args.location) : undefined })
+    if (tool === 'create_event') return c.createEvent({ calendarId: args.calendarId ? String(args.calendarId) : undefined, summary: args.summary ? String(args.summary) : undefined, title: args.title ? String(args.title) : undefined, description: args.description ? String(args.description) : undefined, location: args.location ? String(args.location) : undefined, start: args.start ? String(args.start) : undefined, end: args.end ? String(args.end) : undefined, date: args.date ? String(args.date) : undefined, allDay: args.allDay, day: args.day, repeat: args.repeat ? String(args.repeat) : undefined, recurrence: args.recurrence, timeZone: args.timeZone ? String(args.timeZone) : undefined, body: args.body ? String(args.body) : undefined })
     if (tool === 'delete_event') { await c.deleteEvent(String(args.calendarId || 'primary'), String(args.eventId || '')); return { deleted: String(args.eventId || '') } }
+  } else if (kind === 'sheets') {
+    const c = new SheetsClient(store, save, creds, ep)
+    if (tool === 'read_values') return c.readValues({ spreadsheetId: args.spreadsheetId ? String(args.spreadsheetId) : undefined, url: args.url ? String(args.url) : undefined, range: args.range ? String(args.range) : undefined })
+    if (tool === 'append_values') return c.appendValues({ spreadsheetId: args.spreadsheetId ? String(args.spreadsheetId) : undefined, url: args.url ? String(args.url) : undefined, range: args.range ? String(args.range) : undefined, values: Array.isArray(args.values) ? args.values : undefined, rows: args.rows ? String(args.rows) : undefined })
+  } else if (kind === 'docs') {
+    const c = new DocsClient(store, save, creds, ep)
+    if (tool === 'create_document') return c.createDocument({ title: args.title ? String(args.title) : undefined, body: args.body ? String(args.body) : undefined })
+    if (tool === 'find_documents') return c.findDocuments(String(args.q || ''), args.pageSize ? Number(args.pageSize) : undefined)
+    if (tool === 'read_document') return c.readDocument(String(args.id || ''))
   } else if (kind === 'drive') {
     const c = new DriveClient(store, save, creds, ep)
     if (tool === 'list_files') return c.listFiles({ q: args.q ? String(args.q) : undefined, pageSize: args.pageSize ? Number(args.pageSize) : undefined })
+    if (tool === 'search_files') return c.searchFiles(String(args.q || ''), args.pageSize ? Number(args.pageSize) : undefined)
+    if (tool === 'upload_file') return c.uploadFile({ name: args.name ? String(args.name) : undefined, title: args.title ? String(args.title) : undefined, content: args.content ? String(args.content) : undefined, body: args.body ? String(args.body) : undefined, mimeType: args.mimeType ? String(args.mimeType) : undefined, parent: args.parent ? String(args.parent) : undefined })
     if (tool === 'get_file_metadata') return c.getFileMetadata(String(args.id || ''))
     if (tool === 'read_file_text') return { text: await c.readFileText(String(args.id || '')) }
   }
@@ -451,7 +473,7 @@ export class McpManager implements McpHost {
   private refreshGoogleClient(client: McpClient): void {
     const kind = GOOGLE_SERVER_IDS[client.cfg.id]
     const provider = this.googleProvider
-    const tok = provider ? provider.store()[kind] : undefined
+    const tok = provider ? credentialOf(provider.store()) : undefined
     const connected = Boolean(provider && tok && tok.refreshToken)
     client.rawTools = connected ? (GOOGLE_TOOL_DEFS[kind] as any) : []
     client.status = connected ? 'ready' : 'stopped'

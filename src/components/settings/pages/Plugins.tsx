@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { ArrowUpRight, Bot, CalendarDays, ChevronDown, Copy, Ellipsis, FolderOpen, Globe, HardDrive, LayoutGrid, ListFilter, Mail, Plug, Plus, Puzzle, RotateCw, Sparkles, Trash2, Pencil, Power, Upload } from 'lucide-react'
+import { ArrowUpRight, Bot, CalendarDays, ChevronDown, Copy, Ellipsis, FileText, FolderOpen, Globe, HardDrive, LayoutGrid, ListFilter, Mail, Plug, Plus, Puzzle, RotateCw, Sheet, Sparkles, Trash2, Pencil, Power, Upload } from 'lucide-react'
 import {
   Badge, Button, ConfirmDialog, EmptyState, IconButton, Menu, Modal, SearchInput, Segmented, Select, Spinner, TextArea, TextField, Toggle, toast,
   type MenuItem
@@ -247,12 +247,14 @@ function pluginKind(path: string): { label: string; color: string } {
   return { label: 'Project', color: C_AGENT }
 }
 
-type GoogleKind = 'gmail' | 'calendar' | 'drive'
+type GoogleKind = 'gmail' | 'calendar' | 'sheets' | 'docs' | 'drive'
 type GoogleStatus = Awaited<ReturnType<typeof api.googleStatus>>
 const GOOGLE_KINDS: { kind: GoogleKind; name: string; icon: ReactNode; color: string; blurb: string }[] = [
   { kind: 'gmail', name: 'Gmail', icon: <Mail size={17} />, color: '#d93025', blurb: 'Read and send Gmail messages' },
   { kind: 'calendar', name: 'Google Calendar', icon: <CalendarDays size={17} />, color: '#2f7fc1', blurb: 'Read and create calendar events' },
-  { kind: 'drive', name: 'Google Drive', icon: <HardDrive size={17} />, color: '#1d9e75', blurb: 'Browse and share Drive files' }
+  { kind: 'sheets', name: 'Google Sheets', icon: <Sheet size={17} />, color: '#188038', blurb: 'Read and append spreadsheet rows' },
+  { kind: 'docs', name: 'Google Docs', icon: <FileText size={17} />, color: '#1a73e8', blurb: 'Create and find documents' },
+  { kind: 'drive', name: 'Google Drive', icon: <HardDrive size={17} />, color: '#1d9e75', blurb: 'Browse, search and upload files' }
 ]
 
 function PluginRow({ icon, name, badges, sub, active, onEnable, toggle, menu, onClick }: {
@@ -407,9 +409,9 @@ export function PluginsPage({ ctx }: { ctx: PageCtx }) {
   const [expandedServers, setExpandedServers] = useState<Set<string>>(() => loadExpanded('nimbus.settings.mcpExpanded'))
   const [expandedPlugins, setExpandedPlugins] = useState<Set<string>>(new Set())
   const [gStatus, setGStatus] = useState<GoogleStatus | null>(null)
-  const [gBusy, setGBusy] = useState<Partial<Record<GoogleKind, boolean>>>({})
+  const [gBusy, setGBusy] = useState(false)
   const [gErr, setGErr] = useState('')
-  const [gDisconnect, setGDisconnect] = useState<GoogleKind | null>(null)
+  const [gDisconnect, setGDisconnect] = useState(false)
   const toggleExpanded = (set: Set<string>, apply: (n: Set<string>) => void, id: string, persistKey?: string) => {
     const next = new Set(set)
     if (next.has(id)) next.delete(id); else next.add(id)
@@ -513,12 +515,12 @@ export function PluginsPage({ ctx }: { ctx: PageCtx }) {
     try { setGStatus(await api.googleStatus()); setGErr('') } catch (e) { setGErr(errMsg(e)) }
   }, [])
   useEffect(() => { void loadGoogle() }, [loadGoogle])
-  const googleConnectFlow = async (kind: GoogleKind) => {
-    setGBusy((b) => ({ ...b, [kind]: true }))
+  const googleConnectFlow = async () => {
+    setGBusy(true)
     try {
-      const r = await api.googleConnect(kind)
+      const r = await api.googleConnect()
       if (r.ok) {
-        toast({ title: 'Connected to ' + GOOGLE_KINDS.find((g) => g.kind === kind)?.name, body: r.email, kind: 'success' })
+        toast({ title: 'Signed in to Google', body: r.email, kind: 'success' })
         await loadGoogle()
         void loadMcp()
       } else {
@@ -527,20 +529,22 @@ export function PluginsPage({ ctx }: { ctx: PageCtx }) {
     } catch (e) {
       toast({ title: 'Couldn’t connect', body: errMsg(e), kind: 'error' })
     } finally {
-      setGBusy((b) => ({ ...b, [kind]: false }))
+      setGBusy(false)
     }
   }
   const googleDisconnectFlow = async () => {
-    const kind = gDisconnect
-    if (!kind) return
-    setGDisconnect(null)
+    if (!gDisconnect) return
+    setGDisconnect(false)
+    setGBusy(true)
     try {
-      await api.googleDisconnect(kind)
+      await api.googleDisconnect()
       toast({ title: 'Disconnected', kind: 'success' })
       await loadGoogle()
       void loadMcp()
     } catch (e) {
       toast({ title: 'Couldn’t disconnect', body: errMsg(e), kind: 'error' })
+    } finally {
+      setGBusy(false)
     }
   }
   const toggleSkill = (id: string, on: boolean) => {
@@ -974,17 +978,31 @@ export function PluginsPage({ ctx }: { ctx: PageCtx }) {
             />
           </div>
           <p className="st-hint">
-            Create an OAuth &ldquo;Desktop app&rdquo; client in Google Cloud Console (APIs &amp; Services → Credentials) and enable the Gmail, Calendar and Drive APIs.
-            Redirect URI used: <Mono>http://127.0.0.1:&lt;port&gt;/oauth2/callback</Mono> (port auto-assigned — add <Mono>http://127.0.0.1</Mono> as an authorized redirect in Google&rsquo;s console if it asks).{' '}
+            One sign-in unlocks Gmail, Calendar, Sheets, Docs and Drive. Create an OAuth &ldquo;Desktop app&rdquo; client in Google Cloud Console, enable those five APIs, and add this exact redirect URI (no trailing slash) under Authorized redirect URIs:{' '}
+            <Mono>http://127.0.0.1:8765</Mono>{' '}
+            <Link onClick={() => { void navigator.clipboard?.writeText('http://127.0.0.1:8765').catch(() => undefined); toast({ title: 'Redirect URI copied' }) }}>Copy</Link>{' · '}
             <Link onClick={() => void api.openExternal('https://console.cloud.google.com/apis/credentials')}>Open Google Cloud Console <ArrowUpRight size={12} className="st-inline-icon" /></Link>
           </p>
           {gErr && <Notice tone="warn">Couldn’t read Google connection status: {gErr}</Notice>}
+          {(() => {
+            const credsMissing = !config.capabilities.googleConnectors.clientId.trim() || !config.capabilities.googleConnectors.clientSecret.trim()
+            const anyConnected = GOOGLE_KINDS.some((g) => gStatus?.[g.kind]?.connected)
+            const allConnected = GOOGLE_KINDS.every((g) => gStatus?.[g.kind]?.connected)
+            return (
+              <div className="st-google-actions">
+                {!allConnected && (
+                  <Button variant="primary" loading={gBusy} disabled={credsMissing || gBusy} title={credsMissing ? 'Enter your Client ID and Client Secret above first' : undefined} onClick={() => void googleConnectFlow()}>Sign in with Google</Button>
+                )}
+                {anyConnected && (
+                  <Button variant="danger" disabled={gBusy} onClick={() => setGDisconnect(true)}>Disconnect Google</Button>
+                )}
+                {anyConnected && !allConnected && <span className="st-faint">Some services are missing from this sign-in — sign in again to grant them all.</span>}
+              </div>
+            )
+          })()}
           {GOOGLE_KINDS.map((g) => {
             const st = gStatus?.[g.kind]
             const connected = !!st?.connected
-            const busy = !!gBusy[g.kind]
-            const anyBusy = Object.values(gBusy).some(Boolean)
-            const credsMissing = !config.capabilities.googleConnectors.clientId.trim() || !config.capabilities.googleConnectors.clientSecret.trim()
             return (
               <div key={g.kind} className="st-plug">
                 <Tile glyph={g.icon} color={g.color} />
@@ -994,13 +1012,6 @@ export function PluginsPage({ ctx }: { ctx: PageCtx }) {
                     <span className="st-inline"><Dot tone={connected ? 'ok' : 'idle'} />{st ? connected ? 'Connected as ' + (st.email || 'your Google account') : 'Not connected' : 'Checking…'}</span>
                     <span className="st-faint"> · {g.blurb}</span>
                   </div>
-                </div>
-                <div className="st-plug-side">
-                  {connected ? (
-                    <Button size="sm" variant="danger" disabled={busy} onClick={() => setGDisconnect(g.kind)}>Disconnect</Button>
-                  ) : (
-                    <Button size="sm" variant="primary" loading={busy} disabled={credsMissing || anyBusy} title={credsMissing ? 'Enter your Client ID and Client Secret above first' : undefined} onClick={() => void googleConnectFlow(g.kind)}>Connect</Button>
-                  )}
                 </div>
               </div>
             )
@@ -1135,12 +1146,12 @@ export function PluginsPage({ ctx }: { ctx: PageCtx }) {
       </Modal>
       <SkillCreateModal open={creatingSkill} busy={skillBusy} onClose={() => setCreatingSkill(false)} onCreate={createSkillFlow} />
       <ConfirmDialog
-        open={!!gDisconnect}
+        open={gDisconnect}
         danger
-        title={'Disconnect ' + (GOOGLE_KINDS.find((g) => g.kind === gDisconnect)?.name ?? 'Google service') + '?'}
-        description="Nimbus forgets this Google connection and its tools disappear. Your Google account and data are untouched — reconnect any time."
+        title="Disconnect Google?"
+        description="Nimbus forgets your Google sign-in (Gmail, Calendar, Sheets, Docs and Drive all share it) and revokes it; the Google tools disappear. Your Google account and data are untouched — reconnect any time."
         confirmLabel="Disconnect"
-        onCancel={() => setGDisconnect(null)}
+        onCancel={() => setGDisconnect(false)}
         onConfirm={() => void googleDisconnectFlow()}
       />
       <ConfirmDialog
