@@ -46,7 +46,7 @@ export function saveGoogleTokens(store: GoogleTokenStore): void {
 
 export function googleCreds(): { clientId: string; clientSecret: string } {
   const c = getConfigSync().capabilities.googleConnectors || { clientId: '', clientSecret: '' }
-  return { clientId: c.clientId || '', clientSecret: c.clientSecret || '' }
+  return { clientId: (c.clientId || '').trim(), clientSecret: (c.clientSecret || '').trim() }
 }
 
 export type GoogleStatus = Record<Kind, { connected: boolean; email?: string }>
@@ -77,7 +77,12 @@ function simpleHtml(msg: string): string {
   return '<!doctype html><html><body style="font-family:-apple-system,sans-serif;padding:48px;text-align:center"><h1>' + msg + '</h1><p>You can close this tab and return to the app.</p></body></html>'
 }
 function errorHtml(msg: string): string {
-  return '<!doctype html><html><body style="font-family:-apple-system,sans-serif;padding:48px;text-align:center;color:#b3261e"><h1>Sign-in failed</h1><p>' + msg.replace(/</g, '&lt;') + '</p><p style="color:#5f6368">Add exactly <b>' + LOOPBACK_REDIRECT_URI + '</b> (no trailing slash) under Authorized redirect URIs for this Client ID, Save, then try again.</p></body></html>'
+  const hint = /redirect_uri/.test(msg)
+    ? 'Add exactly <b>' + LOOPBACK_REDIRECT_URI + '</b> (no trailing slash) under Authorized redirect URIs for this Client ID, Save, then try again.'
+    : /client secret|Client ID \/ Client Secret pair/i.test(msg)
+      ? 'In Google Cloud Console → Credentials, re-copy the Client ID <b>and</b> Client Secret from the same OAuth client, paste both in Nimbus Settings → Plugins → Google connectors, then try again.'
+      : 'Return to Nimbus and try again. If it keeps failing, re-check the Client ID and Client Secret in Settings → Plugins → Google connectors.'
+  return '<!doctype html><html><body style="font-family:-apple-system,sans-serif;padding:48px;text-align:center;color:#b3261e"><h1>Sign-in failed</h1><p>' + msg.replace(/</g, '&lt;') + '</p><p style="color:#5f6368">' + hint + '</p></body></html>'
 }
 
 /**

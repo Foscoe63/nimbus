@@ -183,9 +183,13 @@ async function postToken(url: string, form: Record<string, string>): Promise<Tok
   const json = (await res.json().catch(() => ({}))) as TokenResponse
   if (!res.ok || json.error) {
     const detail = json.error_description || json.error || ('HTTP ' + res.status)
-    throw new Error(/redirect_uri/.test(detail)
-      ? `Google rejected the redirect URI. In Cloud Console → your OAuth client → Authorized redirect URIs, add exactly ${LOOPBACK_REDIRECT_URI} (no trailing slash), Save, wait ~1 minute, try again. (${detail})`
-      : 'Google token request failed: ' + detail)
+    if (/redirect_uri/.test(detail)) {
+      throw new Error(`Google rejected the redirect URI. In Cloud Console → your OAuth client → Authorized redirect URIs, add exactly ${LOOPBACK_REDIRECT_URI} (no trailing slash), Save, wait ~1 minute, try again. (${detail})`)
+    }
+    if (json.error === 'invalid_client' || /client secret is invalid/i.test(detail)) {
+      throw new Error('Google rejected the Client ID / Client Secret pair — the provided client secret is invalid for this Client ID. In Cloud Console → Credentials, open the SAME OAuth client and re-copy both its Client ID and Client Secret exactly (an old or regenerated secret stops working), paste them in Settings → Plugins → Google connectors, then try again.')
+    }
+    throw new Error('Google token request failed: ' + detail)
   }
   return json
 }
