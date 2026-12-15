@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
-  ArrowUpRight, Bell, CodeXml, ConciergeBell, Gauge, HeartPulse, Layers, Monitor, Palette, Plug, Briefcase, Server, ShieldCheck, User
+  ArrowUpRight, Bell, CodeXml, ConciergeBell, Gauge, HeartPulse, KeyRound, Layers, Monitor, Palette, Plug, Briefcase, Server, ShieldCheck, User
 } from 'lucide-react'
 import { Modal, SearchInput, useEscape } from '../common'
 import type { AppConfig } from '../../lib/types'
@@ -18,6 +18,7 @@ import { WellbeingPage } from './pages/Wellbeing'
 import { PluginsPage } from './pages/Plugins'
 import { ModsPage } from './pages/Mods'
 import { CodePage } from './pages/Code'
+import { AlwaysAllowPage } from './pages/AlwaysAllow'
 import { DesktopPage } from './pages/Desktop'
 import { ShortcutsPage } from './pages/Shortcuts'
 
@@ -55,13 +56,14 @@ const PAGES: PageDef[] = [
   { id: 'mods', label: 'Mods', icon: <Layers size={16} />, group: 2, index: 'mods panels status bar above prompt command switchboard new mod install zip export publish port claude code mods folder delete reload hooks' },
   { id: 'plugins', label: 'Plugins', icon: <Plug size={16} />, group: 2, index: 'mcp servers connectors skills agents subagents add server enable disable restart remove skills folder local plugins manifest plugins folder' },
   { id: 'code', label: 'Code', icon: <CodeXml size={16} />, group: 2, index: 'personal instructions auto memory project memory agents.md claude.md auto-best model strongest auto-approve classifier output style settings file config branch prefix label sessions transcript view dynamic workflows prompt suggestions summary next steps unrelated task max agent steps pull requests import claude merge migrate claude desktop code configs draft tools ios simulator iphone simctl bypass permissions archive inactive worktree trusted folders sandbox strict seatbelt network dangerouslyDisableSandbox ssh hosts remote environments buddy webhook desk notifier hooks lifecycle PreToolUse PostToolUse command matcher sleep keep awake battery' },
+  { id: 'always-allow', label: 'Always Allow', icon: <KeyRound size={16} />, group: 2, index: 'always allow remembered permissions rules bash prefixes file access network host approvals allowlist delete remove' },
   { id: 'desktop', label: 'Desktop app', icon: <Monitor size={16} />, group: 3, index: 'version release channel run on startup login quick access shortcut keyboard shortcuts menu bar downloads enter sends message storage storage folder trusted folders broadcast mode links built-in browser hardware acceleration restart' }
 ]
 
 const ALIASES: Record<string, string> = {
   'your-claude': 'your-nimbus', yournimbus: 'your-nimbus', memory: 'your-nimbus',
   mcp: 'plugins', plugin: 'plugins', connectors: 'plugins/connectors', skills: 'plugins/skills', agents: 'plugins/agents', mod: 'mods',
-  shortcuts: 'desktop/shortcuts', 'keyboard-shortcuts': 'desktop/shortcuts', 'api-keys': 'providers', billing: 'usage'
+  shortcuts: 'desktop/shortcuts', 'keyboard-shortcuts': 'desktop/shortcuts', 'api-keys': 'providers', billing: 'usage', permissions: 'always-allow', alwaysallow: 'always-allow', remembered: 'always-allow'
 }
 
 const LS_KEY = 'nimbus.settings.page'
@@ -150,6 +152,7 @@ export function SettingsModal({ open, onClose, config, onConfigChange, initialPa
     case 'mods': body = <ModsPage ctx={ctx} />; break
     case 'plugins': body = <PluginsPage ctx={ctx} />; break
     case 'code': body = <CodePage ctx={ctx} />; break
+    case 'always-allow': body = <AlwaysAllowPage ctx={ctx} />; break
     case 'desktop': body = sub === 'shortcuts' ? <ShortcutsPage ctx={ctx} /> : <DesktopPage ctx={ctx} />; break
   }
 

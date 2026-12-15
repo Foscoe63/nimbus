@@ -40,7 +40,7 @@ export function PermissionCard({ req, onAnswer, autoFocus }: { req: PermissionRe
       <pre className="cd-perm-sum">{clip(req.summary, 1200)}</pre>
       <div className="cd-card-actions">
         <Button ref={ref} variant="primary" size="sm" onClick={() => onAnswer('allow')}>Allow once</Button>
-        <Button size="sm" onClick={() => onAnswer('allow-always')} title="Allow this kind of action for the rest of the run">Always allow</Button>
+        <Button size="sm" onClick={() => onAnswer('allow-always')} title="Allow this kind of action in future sessions (manage in Settings → Always Allow)">Always allow</Button>
         <Button size="sm" variant="ghost" onClick={() => onAnswer('deny')}>Deny</Button>
       </div>
     </div>

@@ -106,7 +106,8 @@ export const DEFAULT_CONFIG: AppConfig = {
     sandbox: 'off',
     sshHosts: [],
     buddyWebhook: '',
-    autoBestModel: false
+    autoBestModel: false,
+    rememberedPermissions: []
   },
   desktop: {
     launchAtLogin: false,

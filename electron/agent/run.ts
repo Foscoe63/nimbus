@@ -106,6 +106,7 @@ export function startAgentRun(reqIn: AgentRunRequest, depsIn: AgentDeps, emit: E
   ctx.sandboxMode = req.sandboxed ? (deps.config().sandbox === 'strict' ? 'strict' : 'sandbox') : deps.config().sandbox
   if (req.sandboxed && req.coworkDir) ctx.envHome = pathJoinHome(req.coworkDir)
   const cfg = deps.config()
+  ctx.remembered = (cfg.rememberedPermissions || []).map((m) => ({ kind: m.kind as never, keys: [...(m.keys || [])], risky: !!m.risky }))
   const def = req.agentType ? findAgent(loadAgents(req.cwd, deps.userAgentsDir), req.agentType) || null : null
   const policy = new PermissionPolicy({
     toolAllow: new Set(deps.mcp.tools().filter((t) => deps.config().mcpToolPolicies?.[t.serverId]?.[t.tool] === 'allow').map((t) => t.name)),
@@ -120,7 +121,8 @@ export function startAgentRun(reqIn: AgentRunRequest, depsIn: AgentDeps, emit: E
     cwd: req.cwd,
     trusted: ctx.trusted,
     allowedSites: () => deps.config().allowedSites,
-    remembered: ctx.remembered
+    remembered: ctx.remembered,
+    onRemember: (memo) => deps.rememberPermission?.(memo)
   })
   const root = new AgentInstance({
     id: 'main',

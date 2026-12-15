@@ -372,6 +372,13 @@ export type AgentEvent =
 export type SoundChoice = 'system' | 'chime' | 'none'
 export type NotifyWhen = 'off' | 'unfocused' | 'always'
 
+/** A persisted "Always allow" rule (see electron/agent/permissions.ts Memo). */
+export interface RememberedPermission {
+  kind: string
+  keys: string[]
+  risky: boolean
+}
+
 export interface AppConfig {
   // --- core ---
   theme: 'system' | 'light' | 'dark'
@@ -492,6 +499,8 @@ export interface AppConfig {
     buddyWebhook: string
     /** pick the strongest available model when the session model is empty */
     autoBestModel: boolean
+    /** Rules saved from "Always allow" permission prompts; applied in every future run until deleted. */
+    rememberedPermissions: RememberedPermission[]
   }
 
   /** Mods (function-hook plugins) the user has switched on, by mod name. */

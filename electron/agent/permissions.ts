@@ -30,6 +30,8 @@ export interface PolicyOptions {
   cwd: string
   trusted: string[]
   allowedSites: () => string[]
+  /** invoked when a memo is newly remembered (services layer persists it to config) */
+  onRemember?: (memo: Memo) => void
 }
 
 export type Verdict =
@@ -357,6 +359,7 @@ export class PermissionPolicy {
   remember(memo: Memo): void {
     if (memo.risky) return
     this.remembered.push(memo)
+    this.opts.onRemember?.(memo)
   }
 
   /** Decide what to do with a tool call. `dontAsk` turns every "ask" into a denial. */

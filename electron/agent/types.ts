@@ -5,6 +5,7 @@ import type {
   Attachment,
   MemoryItem,
   PermissionRequest,
+  RememberedPermission,
   PlanRequest,
   QuestionRequest,
   SubagentStatus
@@ -141,6 +142,7 @@ export interface CoreConfig {
   maxAgentSteps: number
   sandbox: 'off' | 'sandbox' | 'strict'
   autoBestModel: boolean
+  rememberedPermissions: RememberedPermission[]
   computerUse: boolean
   iosSimulator: boolean
   mcpToolPolicies: Record<string, Record<string, 'allow' | 'ask' | 'deny'>>
@@ -214,6 +216,8 @@ export interface AgentDeps {
   tasks: BackgroundRegistry
   /** directory with user agent definitions (~/.nimbus/agents) */
   userAgentsDir: string
+  /** persist an "Always allow" memo to config (services layer supplies) */
+  rememberPermission?(memo: { kind: string; keys: string[]; risky: boolean }): void
   notify?(title: string, body: string): void
   /** push/read notification centre backing (host-owned, in-memory) */
   notifications: { push(title: string, body: string): void; list(): NotificationRecord[] }

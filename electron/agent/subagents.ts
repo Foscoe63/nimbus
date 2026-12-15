@@ -188,7 +188,8 @@ export async function spawnAgent(parent: AgentInstance, input: Record<string, an
     cwd: parent.cwd,
     trusted: ctx.trusted,
     allowedSites: () => ctx.deps.config().allowedSites,
-    remembered: ctx.remembered
+    remembered: ctx.remembered,
+    onRemember: (memo) => ctx.deps.rememberPermission?.(memo)
   })
 
   // working directory (optionally an isolated worktree)

@@ -4,7 +4,8 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import type { MemoryItem, SkillInfo } from '../../shared/types'
-import { getConfigSync } from '../store'
+import { getConfigSync, saveConfig } from '../store'
+import type { Memo } from '../agent/permissions'
 import { AgentHost } from '../agent/host'
 import { McpManager } from '../agent/mcp'
 import { Scheduler } from '../agent/scheduler'
@@ -228,6 +229,19 @@ export function spillOutput(runId: string, callId: string, fullText: string): st
   return file
 }
 
+// Persist "Always allow" memos to config (serialized; deduped; capped). Loaded back at run start (run.ts).
+let rememberChain: Promise<unknown> = Promise.resolve()
+function persistRemembered(memo: Memo): void {
+  rememberChain = rememberChain.then(async () => {
+    const cfg = getConfigSync()
+    const list = [...(cfg.code.rememberedPermissions || [])]
+    const exists = list.some((m) => m.kind === memo.kind && !!m.risky === !!memo.risky && Array.isArray(m.keys) && m.keys.length === memo.keys.length && m.keys.every((k, i) => k === memo.keys[i]))
+    if (exists) return
+    list.push({ kind: memo.kind, keys: [...memo.keys], risky: !!memo.risky })
+    await saveConfig({ ...cfg, code: { ...cfg.code, rememberedPermissions: list.slice(-200) } })
+  }).catch(() => undefined)
+}
+
 export const agentHost: AgentHost = new AgentHost({
   mcp: mcpManager,
   browser: undefined,
@@ -243,6 +257,7 @@ export const agentHost: AgentHost = new AgentHost({
   pluginHooksProvider: () => enabledPluginHooksList(),
   listAgentDefs: (cwd: string) => allAgentsList(cwd),
   buddy: (e) => postBuddy(e),
+  rememberPermission: (memo) => persistRemembered(memo as Memo),
   workflowJournalDir: path.join(app.getPath('userData'), 'workflows'),
   spillOutput,
   toolOutputsDir: toolOutputsDir(),
@@ -277,6 +292,7 @@ export const agentHost: AgentHost = new AgentHost({
       hooks: c.code.hooks || [],
       sandbox: c.code.sandbox || 'off',
       autoBestModel: c.code.autoBestModel,
+      rememberedPermissions: c.code.rememberedPermissions || [],
       computerUse: c.capabilities.computerUse,
       iosSimulator: c.capabilities.iosSimulator,
       mcpToolPolicies: c.capabilities.mcpToolPolicies || {},
