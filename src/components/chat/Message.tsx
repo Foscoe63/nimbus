@@ -1,0 +1,204 @@
+import { memo, useEffect, useRef, useState } from 'react'
+import { AlertTriangle, Brain, Check, ChevronRight, Clock, Copy, FileText, Loader2, Pencil, RotateCw, Trash2, X } from 'lucide-react'
+import { Button, IconButton } from '../common'
+import type { ChatMessage, ToolCall } from '../../lib/types'
+import { ERROR_PREFIX, copyText, isErrorMessage, splitThinking, toolSummary } from './util'
+import { NimbusMark } from './NimbusMark'
+import { MaskedMarkdown, MaskedText } from '../mods/Masked'
+import { useModMask } from '../mods/useModMask'
+import { ModTree } from '../mods/ModTree'
+import { TypingIndicator } from './TypingIndicator'
+
+export interface MessageProps {
+  message: ChatMessage
+  index: number
+  isLast: boolean
+  /** This message is the one currently streaming in. */
+  streaming: boolean
+  /** Some reply is streaming: editing / retrying is paused. */
+  busy: boolean
+  onRetry(index: number): void
+  onEdit(index: number, text: string): void
+  onDelete(index: number): void
+}
+
+function CopyButton({ text }: { text: string }) {
+  const [done, setDone] = useState(false)
+  const t = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useEffect(() => () => { if (t.current) clearTimeout(t.current) }, [])
+  return (
+    <IconButton
+      label={done ? 'Copied' : 'Copy'}
+      icon={done ? <Check size={15} /> : <Copy size={15} />}
+      onClick={async () => {
+        if (await copyText(text)) {
+          setDone(true)
+          if (t.current) clearTimeout(t.current)
+          t.current = setTimeout(() => setDone(false), 1500)
+        }
+      }}
+    />
+  )
+}
+
+function UserMessage({ message, index, busy, onEdit, onDelete }: MessageProps) {
+  const [editing, setEditing] = useState(false)
+  const [draft, setDraft] = useState(message.content)
+  const ta = useRef<HTMLTextAreaElement>(null)
+  useEffect(() => {
+    if (!editing) return
+    const el = ta.current
+    if (!el) return
+    el.focus()
+    el.setSelectionRange(el.value.length, el.value.length)
+  }, [editing])
+  useEffect(() => {
+    const el = ta.current
+    if (!el || !editing) return
+    el.style.height = 'auto'
+    el.style.height = Math.min(el.scrollHeight, 360) + 'px'
+  }, [draft, editing])
+
+  const atts = message.attachments || []
+  const save = (): void => {
+    const t = draft.trim()
+    if (!t && !atts.length) return
+    setEditing(false)
+    onEdit(index, t)
+  }
+
+  return (
+    <div className="ch-msg is-user" data-role="user">
+      <div className="ch-user-wrap">
+        {atts.length > 0 && (
+          <div className="ch-atts">
+            {atts.map((a, i) =>
+              a.kind === 'image' ? (
+                <img key={i} className="ch-att-img" src={a.data} alt={a.name} title={a.name} />
+              ) : (
+                <span key={i} className="ch-att-file" title={a.name}><FileText size={15} /><span className="nb-truncate">{a.name}</span></span>
+              )
+            )}
+          </div>
+        )}
+        {editing ? (
+          <div className="ch-edit">
+            <textarea
+              ref={ta}
+              value={draft}
+              aria-label="Edit message"
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') { e.stopPropagation(); setEditing(false); setDraft(message.content) }
+                else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) { e.preventDefault(); save() }
+              }}
+            />
+            <div className="ch-edit-actions">
+              <Button size="sm" variant="ghost" onClick={() => { setEditing(false); setDraft(message.content) }}>Cancel</Button>
+              <Button size="sm" variant="primary" onClick={save}>Save &amp; resend</Button>
+            </div>
+          </div>
+        ) : (
+          message.content && <div className="ch-bubble" data-selectable><MaskedText component="UserMessage" text={message.content} /></div>
+        )}
+        {!editing && (
+          <div className="ch-actions is-right">
+            <CopyButton text={message.content} />
+            <IconButton label="Edit message" icon={<Pencil size={15} />} disabled={busy} onClick={() => { setDraft(message.content); setEditing(true) }} />
+            <IconButton label="Delete message" icon={<Trash2 size={15} />} disabled={busy} onClick={() => onDelete(index)} />
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function Thinking({ text, open }: { text: string; open: boolean }) {
+  return (
+    <details className="ch-think" open={open || undefined}>
+      <summary>
+        <ChevronRight size={14} className="ch-think-chev" />
+        <Brain size={14} />
+        <span>{open ? 'Thinking…' : 'Thought process'}</span>
+      </summary>
+      <div className="ch-think-body">{text}</div>
+    </details>
+  )
+}
+
+function ToolChip({ tc }: { tc: ToolCall }) {
+  const settled = tc.status === 'done' || tc.status === 'error' || tc.status === 'denied'
+  const { mask, refresh } = useModMask('ToolUse', settled && tc.output ? { input: tc.input || {}, output: tc.output } : null, settled)
+  const shownOutput = mask.kind === 'props' && typeof mask.props.output === 'string' ? mask.props.output : tc.output
+  const target = toolSummary(tc)
+  const icon =
+    tc.status === 'done' ? <Check size={13} className="ch-tool-ok" />
+    : tc.status === 'error' || tc.status === 'denied' ? <X size={13} className="ch-tool-bad" />
+    : tc.status === 'awaiting' ? <Clock size={13} className="ch-tool-wait" />
+    : <Loader2 size={13} className="ch-tool-spin" />
+  return (
+    <div className="ch-tool" title={target}>
+      <span className="ch-tool-icon">{icon}</span>
+      <span className="ch-tool-name">{tc.name}</span>
+      {target && <span className="ch-tool-target nb-truncate">{target}</span>}
+      {tc.output && (
+        <details className="ch-tool-out">
+          <summary>Output</summary>
+          {mask.kind === 'tree'
+            ? <ModTree node={mask.tree} ctx={{ component: 'ToolUse', requestId: 'msg' }} onAfter={refresh} />
+            : <pre>{shownOutput}</pre>}
+        </details>
+      )}
+    </div>
+  )
+}
+
+function AssistantMessage(p: MessageProps) {
+  const { message, index, isLast, streaming, busy } = p
+  const err = isErrorMessage(message)
+  const split = splitThinking(message.content)
+  const thinking = [message.thinking, split.thinking].filter(Boolean).join('\n\n')
+  const waiting = streaming && !message.content
+  const answerText = err ? message.content.slice(ERROR_PREFIX.length) : split.answer
+
+  return (
+    <div className={'ch-msg is-assistant' + (isLast ? ' is-last' : '')} data-role="assistant">
+      <div className="ch-avatar" aria-hidden="true"><NimbusMark size={20} /></div>
+      <div className="ch-assistant-body">
+        {waiting && <TypingIndicator />}
+        {!err && thinking && <Thinking text={thinking} open={streaming && split.open && !split.answer} />}
+        {!err && message.toolCalls && message.toolCalls.length > 0 && (
+          <div className="ch-tools">
+            {message.toolCalls.map((tc) => <ToolChip key={tc.id} tc={tc} />)}
+          </div>
+        )}
+        {err ? (
+          <div className="ch-error" role="alert">
+            <AlertTriangle size={16} />
+            <div className="ch-error-text">{answerText}</div>
+            <Button size="sm" icon={<RotateCw size={13} />} disabled={busy} onClick={() => p.onRetry(index)}>Retry</Button>
+          </div>
+        ) : (
+          answerText && (
+            <MaskedMarkdown component="AssistantMessage" text={answerText} enabled={!streaming} className="ch-prose" attrs={{ 'data-selectable': '' }} />
+          )
+        )}
+        {!streaming && (
+          <div className="ch-actions">
+            {!err && <CopyButton text={answerText} />}
+            {!err && isLast && <IconButton label="Regenerate" icon={<RotateCw size={15} />} disabled={busy} onClick={() => p.onRetry(index)} />}
+            <IconButton label="Delete message" icon={<Trash2 size={15} />} disabled={busy} onClick={() => p.onDelete(index)} />
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function MessageImpl(p: MessageProps) {
+  if (p.message.role === 'user') return <UserMessage {...p} />
+  if (p.message.role === 'assistant') return <AssistantMessage {...p} />
+  return null
+}
+
+export const Message = memo(MessageImpl)

@@ -1,0 +1,198 @@
+import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
+import type { NimbusApi } from '../../src/types/preload'
+import type { MenuAction } from '../../shared/shortcuts'
+
+const uid = (): string => Date.now().toString(36) + Math.random().toString(36).slice(2, 8)
+const invoke = <T = unknown>(channel: string, ...args: unknown[]): Promise<T> => ipcRenderer.invoke(channel, ...args) as Promise<T>
+
+function subscribe<A extends unknown[]>(channel: string, cb: (...args: A) => void): () => void {
+  const handler = (_e: IpcRendererEvent, ...args: unknown[]): void => cb(...(args as A))
+  ipcRenderer.on(channel, handler)
+  return () => ipcRenderer.removeListener(channel, handler)
+}
+
+// Menu actions can arrive before React has subscribed (deep links on cold start, quick-submit while the window
+// loads). Buffer them until the first listener appears, then flush.
+const menuListeners = new Set<(a: MenuAction) => void>()
+const menuBuffer: MenuAction[] = []
+ipcRenderer.on('menu:action', (_e, a: MenuAction) => {
+  if (menuListeners.size === 0) { menuBuffer.push(a); return }
+  for (const l of Array.from(menuListeners)) l(a)
+})
+
+const api: NimbusApi = {
+  // ---- config / data ----
+  getConfig: () => invoke('config:get'),
+  saveConfig: (cfg) => invoke('config:set', cfg),
+  getConversations: () => invoke('conversations:get'),
+  upsertConversation: (conv) => invoke('conversations:upsert', conv),
+  deleteConversation: (id) => invoke('conversations:delete', id),
+  clearConversations: () => invoke('conversations:clear'),
+  getProjects: () => invoke('projects:get'),
+  upsertProject: (p) => invoke('projects:upsert', p),
+  deleteProject: (id) => invoke('projects:delete', id),
+  onConfigUpdated: (cb) => subscribe('config:updated', cb),
+  onConversationsChanged: (cb) => subscribe('conversations:changed', () => cb()),
+
+  // ---- providers / chat ----
+  listModels: (id, cfg) => invoke('models:list', id, cfg),
+  checkProvider: (id, cfg) => invoke('provider:check', id, cfg),
+  sendChat: (req, onChunk) => {
+    const id = uid()
+    const handler = (_e: IpcRendererEvent, msg: { id: string; chunk: Parameters<typeof onChunk>[0] }): void => {
+      if (!msg || msg.id !== id) return
+      onChunk(msg.chunk)
+      // Unsubscribe only once the terminal chunk has actually been delivered. Removing the listener when the
+      // invoke promise settles races with queued 'chat:chunk' messages: the invoke reply can overtake
+      // chunks still waiting to be dispatched in the renderer, silently dropping everything after the first delta.
+      if (msg.chunk && (msg.chunk.type === 'done' || msg.chunk.type === 'error')) ipcRenderer.removeListener('chat:chunk', handler)
+    }
+    ipcRenderer.on('chat:chunk', handler)
+    ipcRenderer
+      .invoke('chat:stream', { ...req, requestId: id })
+      .catch(() => ipcRenderer.removeListener('chat:chunk', handler))
+      // Safety net for a stream that ends without a terminal chunk; normally the handler removes itself above.
+      .finally(() => setTimeout(() => ipcRenderer.removeListener('chat:chunk', handler), 5000))
+    return () => { void ipcRenderer.invoke('chat:abort', id) }
+  },
+
+  // ---- agent ----
+  agentRun: (req, onEvent) => {
+    const handler = (_e: IpcRendererEvent, msg: { runId: string; event: Parameters<typeof onEvent>[0] }): void => {
+      if (!msg || msg.runId !== req.runId) return
+      onEvent(msg.event)
+      // Same unsubscribe race as sendChat: only drop the listener after the terminal event is delivered.
+      if (msg.event && msg.event.type === 'done') ipcRenderer.removeListener('agent:event', handler)
+    }
+    ipcRenderer.on('agent:event', handler)
+    ipcRenderer
+      .invoke('agent:run', req)
+      .catch((err: unknown) => {
+        onEvent({ type: 'error', error: String(err instanceof Error ? err.message : err) })
+        onEvent({ type: 'done', reason: 'error' })
+        ipcRenderer.removeListener('agent:event', handler)
+      })
+      .finally(() => setTimeout(() => ipcRenderer.removeListener('agent:event', handler), 5000))
+    return () => { void ipcRenderer.invoke('agent:abort', req.runId) }
+  },
+  respondPermission: (id, decision) => invoke('agent:permission', id, decision),
+  respondQuestion: (id, answers) => invoke('agent:question', id, answers),
+  respondPlan: (id, decision, feedback) => invoke('agent:plan', id, decision, feedback),
+  setPlanMode: (runId, on) => invoke('agent:plan-mode', runId, on),
+  stopTask: (runId, taskId) => invoke('agent:stop-task', runId, taskId),
+  sendToAgent: (runId, to, message) => invoke('agent:send', runId, to, message),
+  agentsList: (cwd) => invoke('agents:list', cwd),
+
+  // ---- OS integration ----
+  pickFolder: () => invoke('dialog:pick-folder'),
+  pickFiles: (opts) => invoke('dialog:pick-files', opts),
+  revealPath: (p) => invoke('fs:reveal', p),
+  openExternal: (url) => invoke('shell:open-external', url),
+  listDir: (dir) => invoke('fs:list-dir', dir),
+  readTextFile: (p, maxBytes) => invoke('fs:read-text', p, maxBytes),
+  saveTextFile: (name, content) => invoke('fs:save-text', name, content),
+  revealDataFolder: () => invoke('app:reveal-data'),
+  getAppInfo: () => invoke('app:info'),
+  storageUsage: () => invoke('app:storage-usage'),
+  exportData: (kind) => invoke('app:export', kind),
+  resetAppData: () => invoke('app:reset-data'),
+  relaunch: () => invoke('app:relaunch'),
+  notify: (title, body, opts) => invoke('app:notify', title, body, opts),
+  windowAction: (a) => invoke('window:action', a),
+  quickSubmit: (prompt) => invoke('quick:submit', prompt),
+  quickClose: () => invoke('quick:close'),
+
+  // ---- menu / deep links ----
+  onMenuAction: (cb) => {
+    menuListeners.add(cb)
+    if (menuBuffer.length) {
+      const pending = menuBuffer.splice(0)
+      // deliver asynchronously so the caller finishes subscribing first
+      queueMicrotask(() => { for (const a of pending) cb(a) })
+    }
+    return () => { menuListeners.delete(cb) }
+  },
+  reportUiState: (s) => invoke('ui:state', s),
+
+  // ---- git ----
+  gitStatus: (cwd) => invoke('git:status', cwd),
+  gitDiff: (cwd, file, staged) => invoke('git:diff', cwd, file, staged),
+  gitCreateWorktree: (cwd, branch, location) => invoke('git:worktree', cwd, branch, location),
+  createPullRequest: (cwd, title, body, draft) => invoke('git:pr', cwd, title, body, draft),
+
+  // ---- terminal ----
+  termOpen: (opts) => invoke('term:open', opts),
+  termWrite: (id, data) => invoke('term:write', id, data),
+  termResize: (id, cols, rows) => invoke('term:resize', id, cols, rows),
+  termClose: (id) => invoke('term:close', id),
+  onTermData: (cb) => subscribe('term:data', cb),
+  onTermExit: (cb) => subscribe('term:exit', cb),
+
+  // ---- MCP / skills ----
+  mcpList: () => invoke('mcp:list'),
+  mcpApply: (servers) => invoke('mcp:apply', servers),
+  skillsList: () => invoke('skills:list'),
+  openSkillsFolder: () => invoke('skills:open-folder'),
+  deleteSkill: (p) => invoke('skills:delete', p),
+  createSkill: (input) => invoke('skills:create', input),
+  importSkill: () => invoke('skills:import'),
+  pluginsList: () => invoke('plugins:list'),
+  pluginsSetEnabled: (ids) => invoke('plugins:set-enabled', ids),
+  openPluginsFolder: () => invoke('plugins:open-folder'),
+  modsList: () => invoke('mods:list'),
+  modsInfo: () => invoke('mods:info'),
+  modsSetEnabled: (name, on) => invoke('mods:set-enabled', name, on),
+  modsSession: (s) => invoke('mods:session', s),
+  modsRender: (component, requestId, props) => invoke('mods:render', component, requestId, props),
+  modsPress: (a) => invoke('mods:press', a),
+  modsClosePane: (id) => invoke('mods:close-pane', id),
+  modsCommand: (plugin, name, args) => invoke('mods:command', plugin, name, args),
+  modsAskAnswer: (id, answer) => invoke('mods:ask-answer', id, answer),
+  modsPickInstall: () => invoke('mods:pick-install'),
+  modsCreate: (spec) => invoke('mods:create', spec),
+  modsReload: (name) => invoke('mods:reload', name),
+  modsReveal: (name) => invoke('mods:reveal', name),
+  modsExport: (name) => invoke('mods:export', name),
+  modsPort: (name) => invoke('mods:port', name),
+  modsPublish: (name) => invoke('mods:publish', name),
+  modsRemove: (name) => invoke('mods:remove', name),
+  onModsDirty: (cb) => subscribe('mods:dirty', cb),
+  onModsToast: (cb) => subscribe('mods:toast', cb),
+  onModsLog: (cb) => subscribe('mods:log', cb),
+  onModsAsk: (cb) => subscribe('mods:ask', cb),
+  onModsOpenPane: (cb) => subscribe('mods:openPane', cb),
+  onModsPrefill: (cb) => subscribe('mods:prefill', cb),
+  onModsSendPrompt: (cb) => subscribe('mods:sendPrompt', cb),
+  sshTest: (host) => invoke('ssh:test', host),
+  osPermissions: () => invoke('os:permissions'),
+  coworkApply: (sessionId) => invoke('cowork:apply', sessionId),
+  artifactsList: () => invoke('artifacts:list'),
+  artifactCreate: (kind, title, templateId) => invoke('artifact:create', kind, title, templateId),
+  templatesList: () => invoke('templates:list'),
+  templateCreateFromArtifact: (artifactId, name) => invoke('template:create-from-artifact', artifactId, name),
+  templateDelete: (id) => invoke('template:delete', id),
+  routinesList: () => invoke('routines:list'),
+  routineCreate: (input) => invoke('routine:create', input),
+  routineUpdate: (id, patch) => invoke('routine:update', id, patch),
+  routineDelete: (id) => invoke('routine:delete', id),
+  routineRunNow: (id) => invoke('routine:run-now', id),
+  importClaudeConfig: () => invoke('claude:import'),
+  artifactRename: (id, title) => invoke('artifact:rename', id, title),
+  artifactDelete: (id) => invoke('artifact:delete', id),
+  artifactSetPinned: (id, pinned) => invoke('artifact:set-pinned', id, pinned),
+  simList: () => invoke('sim:list'),
+  simBoot: (udid) => invoke('sim:boot', udid),
+  simShutdown: (udid) => invoke('sim:shutdown', udid),
+  simErase: (udid) => invoke('sim:erase', udid),
+  simScreenshot: (udid) => invoke('sim:screenshot', udid),
+  simInstall: (udid, appPath) => invoke('sim:install', udid, appPath),
+  simLaunch: (udid, bundleId) => invoke('sim:launch', udid, bundleId),
+  simOpenUrl: (udid, url) => invoke('sim:open-url', udid, url),
+  googleStatus: () => invoke('google:status'),
+  googleConnect: (kind) => invoke('google:connect', kind),
+  googleDisconnect: (kind) => invoke('google:disconnect', kind)
+}
+
+contextBridge.exposeInMainWorld('nimbus', api)
+
+export type { NimbusApi }

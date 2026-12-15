@@ -1,0 +1,13 @@
+node_modules/
+out/
+dist/
+.DS_Store
+*.log
+*.tsbuildinfo
+# local user config / secrets (never commit real keys)
+nimbus-config.json
+nimbus-conversations.json
+google-tokens.json
+.env
+.env.*
+!.env.example

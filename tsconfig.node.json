@@ -1,0 +1,13 @@
+{
+  "compilerOptions": {
+    "composite": true,
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "strict": true,
+    "types": ["@types/node"]
+  },
+  "include": ["shared", "electron.vite.config.ts", "electron/main", "electron/preload", "electron/providers", "electron/agent", "electron/services"]
+}

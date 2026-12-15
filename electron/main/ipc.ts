@@ -1,0 +1,231 @@
+// All ipcMain handlers (the main-process half of src/types/preload.d.ts).
+import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
+import type { IpcMainInvokeEvent } from 'electron'
+import type { AgentRunRequest, AppConfig, Conversation, McpServerConfig, McpServerState, Project } from '../../shared/types'
+import {
+  clearConversations, dataDir, deleteConversation, deleteProject, getConfigSync, loadConfig, loadConversations, loadProjects,
+  upsertConversation, upsertProject
+} from '../store'
+import { check, listModels, streamChat } from '../providers/registry'
+import { setConfig, updateConfig } from '../services/appConfig'
+import { agentHost, allAgentsList, createSkill, deleteSkill, importSkillFromFolder, mcpManager, openPluginsFolder, openSkillsFolder, pluginMcpConfigs, pluginsList, pluginsSetEnabled, skillsList } from '../services/agentHost'
+import { prepareForRun, coworkApply } from '../services/cowork'
+import { sshTest } from '../agent/ssh'
+import { electronComputerDriver } from '../services/computer'
+import { artifactCreate, artifactDelete, artifactRename, artifactSetPinned, artifactsList, templateCreateFromArtifact, templateDelete, templatesList } from '../services/artifacts'
+import { routineCreate, routineDelete, routineUpdate, routinesList, runRoutineById } from '../services/routines'
+import { importClaudeConfig } from '../services/claudeImport'
+import { googleConnect, googleDisconnect, googleStatus } from '../services/google'
+import { googleServerConfigs } from '../services/agentHost'
+import { simErase, simInstall, simLaunch, simList, simOpenUrl, simShutdown, simBoot } from '../agent/simulator'
+import { registerModsIpc } from '../services/modsGlue'
+import { simScreenshotDataUrl } from '../services/simulator'
+import { createMainWindow, focusedMain, setUiState, showMainWindow } from '../services/windows'
+import { submitQuick, hideQuick } from '../services/quick'
+import { notify } from '../services/notify'
+import * as files from '../services/files'
+import * as git from '../services/git'
+import * as term from '../services/terminal'
+import { log } from '../services/log'
+
+const chatAborts = new Map<string, AbortController>()
+
+function winOf(e: IpcMainInvokeEvent): BrowserWindow | null {
+  return BrowserWindow.fromWebContents(e.sender)
+}
+
+function notifyOthers(sender: Electron.WebContents): void {
+  for (const w of BrowserWindow.getAllWindows()) {
+    if (!w.isDestroyed() && w.webContents.id !== sender.id) w.webContents.send('conversations:changed')
+  }
+}
+
+export function registerIpc(): void {
+  const h = ipcMain.handle.bind(ipcMain)
+  registerModsIpc(ipcMain)
+
+  // ---- config / data ----
+  h('config:get', () => loadConfig())
+  h('config:set', (_e, cfg: AppConfig) => setConfig(cfg))
+  h('conversations:get', () => loadConversations())
+  h('conversations:upsert', async (e, conv: Conversation) => { const l = await upsertConversation(conv); notifyOthers(e.sender); return l })
+  h('conversations:delete', async (e, id: string) => { const l = await deleteConversation(id); notifyOthers(e.sender); return l })
+  h('conversations:clear', async (e) => { const l = await clearConversations(); notifyOthers(e.sender); return l })
+  h('projects:get', () => loadProjects())
+  h('projects:upsert', (_e, p: Project) => upsertProject(p))
+  h('projects:delete', (_e, id: string) => deleteProject(id))
+
+  // ---- providers / chat ----
+  h('models:list', (_e, id: string, cfg: { baseURL?: string; apiKey?: string }) => listModels(id, cfg || {}))
+  h('provider:check', (_e, id: string, cfg: { baseURL?: string; apiKey?: string }) => check(id, cfg || {}))
+  h('chat:abort', (_e, id: string) => { chatAborts.get(id)?.abort() })
+  h('chat:stream', async (e, req: Record<string, any>) => {
+    const sender = e.sender
+    const id: string = String(req.requestId || '')
+    const emit = (chunk: unknown): void => { if (!sender.isDestroyed()) sender.send('chat:chunk', { id, chunk }) }
+    const ac = new AbortController()
+    if (id) chatAborts.set(id, ac)
+    try {
+      for await (const chunk of streamChat({ ...(req as any), signal: ac.signal })) {
+        if (ac.signal.aborted) break
+        emit(chunk)
+      }
+    } catch (err) {
+      if (!ac.signal.aborted) emit({ type: 'error', error: String(err instanceof Error ? err.message : err) })
+    } finally {
+      if (id) chatAborts.delete(id)
+      emit({ type: 'done' })
+    }
+  })
+
+  // ---- agent ----
+  h('agent:run', async (e, req: AgentRunRequest) => {
+    const sender = e.sender
+    const cfg = getConfigSync()
+    const prov = cfg.providers[req.providerId]
+    const full: AgentRunRequest = {
+      ...req,
+      baseURL: req.baseURL || (prov && prov.baseURL) || undefined,
+      apiKey: req.apiKey || (prov && prov.apiKey) || undefined,
+      maxSteps: req.maxSteps || cfg.code.maxAgentSteps,
+      // Settings > Capabilities gates what the renderer asked for
+      tools: {
+        files: Boolean(req.tools?.files) && cfg.capabilities.fileTools,
+        shell: Boolean(req.tools?.shell) && cfg.capabilities.shellTool,
+        browser: Boolean(req.tools?.browser) && cfg.capabilities.browserTools,
+        mcp: Boolean(req.tools?.mcp)
+      },
+      trustedFolders: Array.from(new Set([...(req.trustedFolders || []), ...cfg.code.trustedFolders])),
+      bypassPermissions: Boolean(req.bypassPermissions) && cfg.code.bypassPermissions,
+      parallelAgents: req.parallelAgents ?? cfg.code.dynamicWorkflows
+    }
+    if (full.sandboxed && !full.coworkDir) {
+      const prep = await prepareForRun(req.runId, full.cwd)
+      if ('error' in prep) { sender.send('agent:event', { runId: req.runId, event: { type: 'error', error: prep.error } }); sender.send('agent:event', { runId: req.runId, event: { type: 'done', reason: 'error' } }); return }
+      full.cwd = prep.cwd
+      full.coworkDir = prep.coworkDir
+    } else if (full.sandboxed && full.coworkDir) {
+      full.cwd = full.coworkDir.endsWith('/work') || full.coworkDir.endsWith('\\work') ? full.coworkDir : full.coworkDir + '/work'
+    }
+    const emit = (event: unknown): void => { if (!sender.isDestroyed()) sender.send('agent:event', { runId: req.runId, event }) }
+    const onGone = (): void => agentHost.abort(req.runId)
+    sender.once('destroyed', onGone)
+    try {
+      await agentHost.start(full, emit)
+    } catch (err) {
+      log.error('agent run crashed', err)
+      emit({ type: 'error', error: String(err instanceof Error ? err.message : err) })
+      emit({ type: 'done', reason: 'error' })
+    } finally {
+      sender.removeListener('destroyed', onGone)
+    }
+  })
+  h('agent:abort', (_e, runId: string) => { agentHost.abort(runId) })
+  h('agent:permission', (_e, id: string, decision: 'allow' | 'allow-always' | 'deny') => { agentHost.respondPermission(id, decision) })
+  h('agent:question', (_e, id: string, answers: Record<string, string> | null) => { agentHost.respondQuestion(id, answers) })
+  h('agent:plan', (_e, id: string, decision: 'approve' | 'approve-auto' | 'reject', feedback?: string) => { agentHost.respondPlan(id, decision, feedback) })
+  h('agent:plan-mode', (_e, runId: string, on: boolean) => { agentHost.setPlanMode(runId, on) })
+  h('agent:stop-task', (_e, runId: string, taskId: string) => { agentHost.stopTask(runId, taskId) })
+  h('agent:send', (_e, runId: string, to: string, message: string) => agentHost.sendToAgent(runId, to, message))
+  h('agents:list', (_e, cwd?: string) => allAgentsList(cwd))
+
+  // ---- OS integration ----
+  h('dialog:pick-folder', (e) => files.pickFolder(winOf(e)))
+  h('dialog:pick-files', (e, opts?: { images?: boolean }) => files.pickFiles(winOf(e), opts))
+  h('fs:reveal', (_e, p: string) => files.revealPath(p))
+  h('shell:open-external', (_e, url: string) => files.openExternal(url))
+  h('fs:list-dir', (_e, dir: string) => files.listDir(dir))
+  h('fs:read-text', (_e, p: string, maxBytes?: number) => files.readTextFile(p, maxBytes))
+  h('fs:save-text', (e, name: string, content: string) => files.saveTextFile(winOf(e), name, content))
+  h('app:reveal-data', () => { void shell.openPath(dataDir()) })
+  h('app:info', () => files.getAppInfo())
+  h('app:storage-usage', () => files.storageUsage())
+  h('app:export', (e, kind: 'conversations' | 'memory') => files.exportData(winOf(e), kind))
+  h('app:reset-data', () => { files.wipeAppData(); app.relaunch(); app.exit(0) })
+  h('app:relaunch', () => { app.relaunch(); app.exit(0) })
+  h('app:notify', (_e, title: string, body: string, opts?: { silent?: boolean; bounce?: boolean }) => { notify(title, body, opts) })
+  h('window:action', (e, a: string) => {
+    const w = winOf(e) || focusedMain()
+    switch (a) {
+      case 'new-window': createMainWindow(); break
+      case 'close': w?.close(); break
+      case 'minimize': w?.minimize(); break
+      case 'zoom': if (w) { if (w.isMaximized()) w.unmaximize(); else w.maximize() } break
+      case 'fullscreen': w?.setFullScreen(!w.isFullScreen()); break
+      case 'reload': w?.webContents.reload(); break
+      case 'devtools': if (w) { if (w.webContents.isDevToolsOpened()) w.webContents.closeDevTools(); else w.webContents.openDevTools({ mode: 'detach' }) } break
+    }
+  })
+  h('quick:submit', (_e, prompt: string) => { submitQuick(prompt) })
+  h('quick:close', () => { hideQuick() })
+  h('ui:state', (e, s: { sidebarOpen: boolean; sidePanelOpen: boolean; mode: 'chat' | 'code' }) => {
+    setUiState(e.sender.id, { sidebarOpen: Boolean(s.sidebarOpen), sidePanelOpen: Boolean(s.sidePanelOpen), mode: s.mode === 'code' ? 'code' : 'chat' })
+  })
+
+  // ---- git ----
+  h('git:status', (_e, cwd: string) => git.gitStatus(cwd))
+  h('git:diff', (_e, cwd: string, file?: string, staged?: boolean) => git.gitDiff(cwd, file, staged))
+  h('git:worktree', (_e, cwd: string, branch: string, location: 'inside' | 'home') => git.gitCreateWorktree(cwd, branch, location))
+  h('git:pr', (_e, cwd: string, title: string, body: string, draft: boolean) => git.createPullRequest(cwd, title, body, draft))
+
+  // ---- terminal ----
+  h('term:open', (e, opts: { cwd?: string; cols: number; rows: number }) => term.termOpen(e.sender, opts))
+  h('term:write', (_e, id: string, data: string) => { term.termWrite(id, data) })
+  h('term:resize', (_e, id: string, cols: number, rows: number) => { term.termResize(id, cols, rows) })
+  h('term:close', (_e, id: string) => { term.termClose(id) })
+
+  // ---- MCP / skills ----
+  const withConfigured = (): McpServerState[] => {
+    const live = new Map(mcpManager.list().map((s) => [s.id, s]))
+    const configured = [...getConfigSync().capabilities.mcpServers, ...pluginMcpConfigs(), ...googleServerConfigs()]
+    return configured.map((c) => live.get(c.id) || { ...c, status: 'stopped' as const, tools: [] })
+  }
+  h('mcp:list', () => withConfigured())
+  h('mcp:apply', async (_e, servers: McpServerConfig[]) => {
+    await updateConfig((c) => { c.capabilities.mcpServers = servers })
+    return mcpManager.apply(servers)
+  })
+  h('skills:list', () => skillsList())
+  h('skills:open-folder', () => { openSkillsFolder() })
+  h('skills:delete', (_e, p: string) => deleteSkill(p))
+  h('skills:create', (_e, input: { name: string; description: string; body: string }) => createSkill(input))
+  h('skills:import', async (e) => {
+    const win = BrowserWindow.fromWebContents(e.sender) || undefined
+    const opts: Electron.OpenDialogOptions = { properties: ['openDirectory'], message: 'Choose a skill folder containing SKILL.md' }
+    const r = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts)
+    if (r.canceled || !r.filePaths[0]) return skillsList()
+    return importSkillFromFolder(r.filePaths[0])
+  })
+  h('plugins:list', () => pluginsList())
+  h('plugins:set-enabled', (_e, ids: string[]) => pluginsSetEnabled(ids))
+  h('plugins:open-folder', () => { openPluginsFolder() })
+  h('ssh:test', (_e, host: string) => sshTest(host))
+  h('os:permissions', () => electronComputerDriver.permissions())
+  h('google:status', () => googleStatus())
+  h('google:connect', (_e, kind: any) => googleConnect(kind))
+  h('google:disconnect', (_e, kind: any) => googleDisconnect(kind))
+  h('cowork:apply', (_e, sessionId: string) => coworkApply(sessionId))
+  h('artifacts:list', () => artifactsList())
+  h('artifact:create', (_e, kind: any, title?: string, templateId?: string) => artifactCreate(kind, title, templateId))
+  h('templates:list', () => templatesList())
+  h('template:create-from-artifact', (_e, artifactId: string, name: string) => templateCreateFromArtifact(artifactId, name))
+  h('template:delete', (_e, id: string) => templateDelete(id))
+  h('routines:list', () => routinesList())
+  h('routine:create', (_e, input: any) => routineCreate(input))
+  h('routine:update', (_e, id: string, patch: any) => routineUpdate(id, patch))
+  h('routine:delete', (_e, id: string) => routineDelete(id))
+  h('routine:run-now', (_e, id: string) => runRoutineById(id))
+  h('claude:import', () => importClaudeConfig())
+  h('artifact:rename', (_e, id: string, title: string) => artifactRename(id, title))
+  h('artifact:delete', (_e, id: string) => artifactDelete(id))
+  h('artifact:set-pinned', (_e, id: string, pinned: boolean) => artifactSetPinned(id, pinned))
+  h('sim:list', () => simList())
+  h('sim:boot', (_e, udid: string) => simBoot(udid))
+  h('sim:shutdown', (_e, udid: string) => simShutdown(udid))
+  h('sim:erase', (_e, udid: string) => simErase(udid))
+  h('sim:screenshot', (_e, udid: string) => simScreenshotDataUrl(udid))
+  h('sim:install', (_e, udid: string, appPath: string) => simInstall(udid, appPath))
+  h('sim:launch', (_e, udid: string, bundleId: string) => simLaunch(udid, bundleId))
+  h('sim:open-url', (_e, udid: string, url: string) => simOpenUrl(udid, url))
+  void showMainWindow
+}

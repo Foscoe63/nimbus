@@ -1,0 +1,505 @@
+// The agent loop: assistant turn -> tool calls -> tool results -> next turn. Used for the main agent and every subagent.
+import type { PermissionRequest, ToolCall, ToolStatus } from '../../shared/types'
+import type { AgentInstance } from './instance'
+import { collectTools, STATIC_TOOLS, type ToolSet } from './tools'
+import { modsBridge } from '../mods/bridge'
+import { streamAnthropicTurn, streamOpenAITurn } from './llm'
+import { buildSystemPrompt } from './prompt'
+import { isAnthropic, providerBase } from './oneshot'
+import { maybeCompact, estimateTokens } from './compact'
+import { findInstructionFile } from './projectMemory'
+import path from 'path'
+import fsNode from 'fs'
+import { isReadOnlyShell } from './tools/shell'
+import { readOnlyBashViolation } from './readonly'
+import { truncateMiddle, MAX_RESULT_CHARS } from './tools/util'
+import { fireHooks, hookPayloadBase, runHooks } from './hooks'
+import { classifierBlocked } from './permissions'
+import { oneShot } from './oneshot'
+import type { TurnResult } from './types'
+
+export interface LoopResult {
+  reason: 'stop' | 'aborted' | 'error' | 'max_steps'
+  text: string
+}
+
+function rid(): string {
+  return 'call_' + Math.random().toString(36).slice(2, 12)
+}
+
+// ---------------------------------------------------------------- text gate (models that print tool calls as text)
+export class TextGate {
+  private buf = ''
+  private mode: 'start' | 'pass' | 'hold' = 'start'
+  constructor(private enabled: boolean, private out: (s: string) => void) {}
+
+  push(s: string): void {
+    if (!this.enabled) { this.out(s); return }
+    this.buf += s
+    if (this.mode === 'start') {
+      const t = this.buf.trimStart()
+      if (!t) return
+      if (this.startsLikeToolCall(t)) { this.mode = 'hold'; return }
+      this.mode = 'pass'
+    }
+    if (this.mode === 'hold') return
+    // pass mode: only watch for an embedded <tool_call> block
+    const i = this.buf.indexOf('<tool_call>')
+    if (i >= 0) {
+      if (i > 0) this.out(this.buf.slice(0, i))
+      this.buf = this.buf.slice(i)
+      this.mode = 'hold'
+      return
+    }
+    let keep = 0
+    const tag = '<tool_call>'
+    for (let k = Math.min(tag.length - 1, this.buf.length); k > 0; k--) {
+      if (tag.startsWith(this.buf.slice(this.buf.length - k))) { keep = k; break }
+    }
+    const emit = this.buf.slice(0, this.buf.length - keep)
+    if (emit) this.out(emit)
+    this.buf = this.buf.slice(this.buf.length - keep)
+  }
+
+  private startsLikeToolCall(t: string): boolean {
+    if (t.startsWith('{') || t.startsWith('[{')) return true
+    if (t.startsWith('<tool_call') || '<tool_call'.startsWith(t)) return true
+    if (t.startsWith('```')) {
+      const nl = t.indexOf('\n')
+      if (nl < 0) return true
+      const lang = t.slice(3, nl).trim().toLowerCase()
+      const rest = t.slice(nl + 1).trimStart()
+      return (lang === '' || lang === 'json' || lang === 'tool_call') && (rest === '' || rest.startsWith('{') || rest.startsWith('['))
+    }
+    return false
+  }
+
+  get holding(): boolean {
+    return this.mode === 'hold' && this.buf.length > 0
+  }
+  flush(): void {
+    if (this.buf) this.out(this.buf)
+    this.buf = ''
+  }
+  discard(): void {
+    this.buf = ''
+  }
+}
+
+export function parseTextToolCalls(text: string, names: Set<string>): { calls: Array<{ id: string; name: string; input: Record<string, unknown> }>; rest: string } | null {
+  const calls: Array<{ id: string; name: string; input: Record<string, unknown> }> = []
+  const lower = new Map(Array.from(names).map((n) => [n.toLowerCase(), n]))
+  const take = (obj: any): boolean => {
+    if (!obj || typeof obj !== 'object') return false
+    let name = obj.name ?? obj.tool ?? obj.function
+    let args = obj.arguments ?? obj.parameters ?? obj.input ?? obj.args
+    if (name && typeof name === 'object') { args = args ?? name.arguments; name = name.name }
+    if (typeof name !== 'string') return false
+    const real = lower.get(name.toLowerCase())
+    if (!real) return false
+    if (typeof args === 'string') { try { args = JSON.parse(args) } catch { args = {} } }
+    calls.push({ id: rid(), name: real, input: args && typeof args === 'object' && !Array.isArray(args) ? args : {} })
+    return true
+  }
+  let rest = text
+  const re = /<tool_call>\s*([\s\S]*?)\s*(?:<\/tool_call>|$)/g
+  let m: RegExpExecArray | null
+  let any = false
+  while ((m = re.exec(text))) {
+    try { if (take(JSON.parse(m[1]))) any = true } catch { /* not JSON */ }
+  }
+  if (any) return { calls, rest: rest.replace(/<tool_call>[\s\S]*?(?:<\/tool_call>|$)/g, '').trim() }
+  let body = text.trim()
+  const fence = /^```(?:json|tool_call)?\s*\n([\s\S]*?)\n?```$/.exec(body)
+  if (fence) body = fence[1].trim()
+  try {
+    const v = JSON.parse(body)
+    const arr = Array.isArray(v) ? v : [v]
+    if (arr.length && arr.every((o) => take(o))) return { calls, rest: '' }
+  } catch { /* plain text */ }
+  rest = text
+  return null
+}
+
+// ---------------------------------------------------------------- one provider turn
+async function streamTurn(inst: AgentInstance, set: ToolSet): Promise<{ turn: TurnResult; text: string; calls: TurnResult['toolCalls'] }> {
+  const system = buildSystemPrompt(inst)
+  const gate = new TextGate(set.tools.length > 0, (s) => inst.emit({ type: 'text', content: s }))
+  const handlers = {
+    onText: (s: string) => gate.push(s),
+    onThinking: (s: string) => inst.emit({ type: 'thinking', content: s }),
+    onRetry: (message: string) => inst.emit({ type: 'notice', level: 'warn', message }),
+    onToolStart: (id: string, name: string) =>
+      inst.emitCall({ id, name, input: {}, status: 'pending', startedAt: Date.now() })
+  }
+  const params = {
+    baseURL: providerBase(inst.providerId, inst.baseURL),
+    apiKey: inst.apiKey,
+    model: inst.model,
+    system,
+    messages: inst.messages,
+    sessionId: inst.ctx.req.runId,
+    tools: set.defs,
+    effort: inst.effort,
+    signal: inst.signal
+  }
+  const turn = isAnthropic(inst.providerId) ? await streamAnthropicTurn(params, handlers) : await streamOpenAITurn(params, handlers)
+  let text = turn.text
+  let calls = turn.toolCalls
+  if (!calls.length && gate.holding) {
+    const parsed = parseTextToolCalls(text, new Set(set.tools.map((t) => t.name)))
+    if (parsed) {
+      calls = parsed.calls
+      text = parsed.rest
+      gate.discard()
+    } else gate.flush()
+  } else gate.flush()
+  if (!turn.usage) {
+    turn.usage = { inputTokens: estimateTokens(system, inst.messages), outputTokens: Math.ceil((text.length + JSON.stringify(calls).length) / 4) }
+  }
+  return { turn, text, calls }
+}
+
+function isContextError(e: unknown): boolean {
+  const m = e instanceof Error ? e.message : String(e)
+  return /context (length|window)|maximum context|too many tokens|prompt is too long|exceeds the (model|context)|n_ctx|context_length_exceeded/i.test(m)
+}
+
+export function spillOrTruncate(inst: AgentInstance, callId: string, full: string): string {
+  if (full.length <= MAX_RESULT_CHARS) return full
+  const spill = inst.ctx.deps.spillOutput
+  if (spill) {
+    try {
+      const p = spill(inst.ctx.req.runId, callId, full)
+      const head = full.slice(0, 10000)
+      const tail = full.slice(full.length - 10000)
+      return head + '\n… [full output saved to ' + p + ' — ' + full.length + ' chars; use Read with offset/limit to read more] …\n' + tail
+    } catch { /* fall through to truncation */ }
+  }
+  return truncateMiddle(full, MAX_RESULT_CHARS)
+}
+
+// ---------------------------------------------------------------- tool execution
+function isParallel(set: ToolSet, inst: AgentInstance, name: string, input: Record<string, unknown>): boolean {
+  const t = set.byName.get(name)
+  if (!t) return false
+  return typeof t.parallel === 'function' ? t.parallel(inst, input) : t.parallel
+}
+
+async function execTool(inst: AgentInstance, set: ToolSet, c: { id: string; name: string; input: Record<string, unknown>; parseError?: string }): Promise<{ content: string; isError: boolean; image?: { mime: string; data: string } }> {
+  const { ctx } = inst
+  const call: ToolCall = { id: c.id, name: c.name, input: c.input, status: 'pending', startedAt: Date.now() }
+  inst.toolCount++
+  const finish = (status: ToolStatus, output: string, image?: { mime: string; data: string }): { content: string; isError: boolean; image?: { mime: string; data: string } } => {
+    call.status = status
+    call.output = spillOrTruncate(inst, c.id, output)
+    if (image) call.image = { mime: image.mime }
+    call.durationMs = Date.now() - (call.startedAt || Date.now())
+    inst.emitCall(call)
+    return { content: call.output, isError: status !== 'done', image }
+  }
+  inst.emitCall(call)
+
+  const tool = set.byName.get(c.name)
+  if (!tool) {
+    const exists = STATIC_TOOLS.find((t) => t.name === c.name)
+    if (exists && inst.planMode) return finish('error', 'Plan mode is on: ' + c.name + ' is not allowed while planning. Finish exploring, then present the plan with ExitPlanMode.')
+    if (exists && inst.def && inst.def.readOnly) return finish('denied', c.name + ' is not available: this agent is read-only.')
+    if (exists) return finish('error', c.name + ' is not available to you right now (disabled in Settings, or not permitted for this agent).')
+    return finish('error', 'Unknown tool "' + c.name + '". Available tools: ' + set.tools.map((t) => t.name).join(', '))
+  }
+  if (c.parseError) return finish('error', 'Invalid arguments for ' + c.name + ': ' + c.parseError)
+  if (inst.signal.aborted) return finish('error', 'Aborted')
+  const isModToolCall = modsBridge.isModTool(tool.name)
+
+  // PreToolUse hooks (can deny or rewrite input)
+  if (!isModToolCall) {
+    const hooks = ctx.effectiveHooks || ctx.deps.config().hooks
+    if (hooks && hooks.length) {
+      const outcome = await runHooks(hooks, 'PreToolUse', { ...hookPayloadBase(inst, ctx.req.runId, inst.def?.name), tool_name: tool.name, tool_input: c.input })
+      for (const w of outcome.warnings) { if (ctx.hookWarned.has(w)) continue; ctx.hookWarned.add(w); inst.emit({ type: 'notice', level: 'warn', message: w }) }
+      for (const m of outcome.messages) inst.emit({ type: 'notice', level: 'info', message: m })
+      if (outcome.deny) return finish('denied', 'Blocked by hook: ' + outcome.deny)
+      if (outcome.updatedInput) {
+        c.input = outcome.updatedInput
+        call.input = outcome.updatedInput
+        inst.emitCall(call)
+      }
+    }
+  }
+
+  // permission (mod tools belong to mods the user switched on; their tool.call hooks gate them instead)
+  if (isModToolCall) {
+    // no permission prompt for mod tools
+  } else if (tool.name === 'Bash' && isReadOnlyShell(inst)) {
+    const v = readOnlyBashViolation(String(c.input.command || ''))
+    if (v) return finish('error', 'Rejected: ' + v + '. This agent is read-only.')
+  } else {
+    const verdict = inst.policy.evaluate(tool.name, c.input)
+    if (verdict.decision === 'deny') return finish('denied', verdict.reason)
+    if (verdict.decision === 'ask') {
+      call.status = 'awaiting'
+      inst.emitCall(call)
+      const req: PermissionRequest = {
+        id: ctx.newId('perm_'),
+        runId: ctx.req.runId,
+        tool: tool.name,
+        kind: verdict.kind,
+        summary: (inst.isRoot ? '' : '[' + (inst.name || (inst.def && inst.def.name) || inst.id) + '] ') + verdict.summary,
+        input: c.input
+      }
+      // auto-mode safety classifier (never for hard-risk summaries)
+      let classifierAllowed = false
+      const cfg = ctx.deps.config()
+      if (inst.policy.mode === 'auto' && cfg.autoClassifier && ctx.deps.classifyRisky && !classifierBlocked(verdict.summary) && !classifierBlocked(tool.name + ' ' + JSON.stringify(c.input))) {
+        try {
+          classifierAllowed = await ctx.deps.classifyRisky(
+            { providerId: inst.providerId, model: inst.model, baseURL: inst.baseURL, apiKey: inst.apiKey, signal: inst.signal },
+            { tool: tool.name, summary: verdict.summary, input: c.input, cwd: inst.cwd }
+          )
+        } catch { classifierAllowed = false }
+      }
+      if (classifierAllowed) {
+        inst.emit({ type: 'notice', level: 'info', message: 'Auto-approved by classifier: ' + verdict.summary.slice(0, 120) })
+      } else {
+        {
+          const hooks = ctx.effectiveHooks || ctx.deps.config().hooks
+          if (hooks && hooks.length) {
+            await fireHooks(hooks, 'PermissionRequest', { ...hookPayloadBase(inst, ctx.req.runId, inst.def?.name), tool_name: tool.name, tool_input: c.input, summary: verdict.summary }, inst.emit, inst.ctx.hookWarned)
+            await fireHooks(hooks, 'Notification', { ...hookPayloadBase(inst, ctx.req.runId, inst.def?.name), kind: 'permission', tool_name: tool.name, summary: verdict.summary }, inst.emit, inst.ctx.hookWarned)
+          }
+        }
+        try { ctx.deps.buddy?.({ event: 'permission_pending', sessionId: ctx.req.runId, title: 'Permission needed: ' + tool.name, status: verdict.kind, time: new Date().toISOString() }) } catch { /* ignore */ }
+        ctx.emitRoot({ type: 'permission', request: req })
+        const d = await ctx.deps.askPermission(req, inst.signal)
+        if (inst.signal.aborted) return finish('error', 'Aborted')
+        if (d === 'deny') return finish('denied', 'User denied this action')
+        if (d === 'allow-always') inst.policy.remember(verdict.memo)
+      }
+    }
+  }
+
+  call.status = 'running'
+  inst.emitCall(call)
+  try {
+    let execErr = false
+    let execImage
+    const outText = await modsBridge.toolCall(tool.name, c.input, c.id, async (input: Record<string, unknown>) => {
+      const r = await tool.run(inst, input, {
+        id: c.id,
+        progress: (output) => {
+          call.output = output
+          inst.emitCall(call)
+        }
+      })
+      execErr = !!r.isError
+      execImage = r.image
+      return r.output
+    })
+    const res = { output: outText, isError: execErr, image: execImage }
+    if (inst.signal.aborted && res.isError) return finish('error', res.output || 'Aborted')
+    const fin = finish(res.isError ? 'error' : 'done', res.output, res.image)
+    {
+      const hooks = ctx.effectiveHooks || ctx.deps.config().hooks
+      if (hooks && hooks.length) {
+        const outcome = await runHooks(hooks, 'PostToolUse', { ...hookPayloadBase(inst, ctx.req.runId, inst.def?.name), tool_name: tool.name, tool_input: c.input, tool_result: truncateMiddle(res.output, 2000) })
+        for (const w of outcome.warnings) { if (ctx.hookWarned.has(w)) continue; ctx.hookWarned.add(w); inst.emit({ type: 'notice', level: 'warn', message: w }) }
+        for (const m of outcome.messages) inst.emit({ type: 'notice', level: 'info', message: m })
+      }
+    }
+    return fin
+  } catch (e) {
+    return finish('error', inst.signal.aborted ? 'Aborted' : 'Tool failed: ' + (e instanceof Error ? e.message : String(e)))
+  }
+}
+
+function injectNestedInstructions(inst: AgentInstance, calls: Array<{ name: string; input: Record<string, unknown> }>, results: Array<{ content: string }>): void {
+  const cfg = inst.ctx.deps.config()
+  if (!cfg.projectMemory || inst.ctx.ssh) return
+  const cwd = path.resolve(inst.cwd)
+  const touched = new Set<string>()
+  const addPath = (p: unknown): void => { if (typeof p === 'string' && p) touched.add(path.resolve(cwd, p)) }
+  for (let i = 0; i < calls.length; i++) {
+    const inp = calls[i].input
+    if (calls[i].name === 'Read' || calls[i].name === 'Write' || calls[i].name === 'Edit' || calls[i].name === 'NotebookEdit') addPath(inp.file_path || inp.notebook_path)
+    if (calls[i].name === 'Glob' || calls[i].name === 'Grep') {
+      for (const line of results[i].content.split('\n').slice(0, 60)) {
+        const cand = line.trim().split(':')[0]
+        if (cand && cand.includes('/') && !cand.includes(' ')) touched.add(path.resolve(cwd, cand))
+      }
+    }
+  }
+  const notes: string[] = []
+  for (const file of touched) {
+    let dir = path.dirname(file)
+    const chain: string[] = []
+    while (dir === cwd || dir.startsWith(cwd + path.sep)) { chain.push(dir); if (dir === cwd) break; dir = path.dirname(dir) }
+    for (const d of chain.reverse()) {
+      if (inst.ctx.loadedInstructionDirs.has(d)) continue
+      inst.ctx.loadedInstructionDirs.add(d)
+      const found = findInstructionFile(d)
+      if (!found) continue
+      let st: fsNode.Stats | null = null
+      try { st = fsNode.statSync(file) } catch { /* output-only paths */ }
+      void st
+      const room = 16000 - inst.ctx.nestedMemoryChars
+      if (room <= 0) break
+      const content = found.content.length > room ? found.content.slice(0, room) + '\n… [truncated]' : found.content
+      inst.ctx.nestedMemoryChars += content.length
+      notes.push('[Project instructions from ' + found.path + ']\n' + content)
+      inst.emit({ type: 'notice', level: 'info', message: 'Loaded nested project instructions: ' + found.path })
+    }
+  }
+  if (notes.length) inst.messages.push({ role: 'user', content: notes.join('\n\n') })
+}
+
+// ---------------------------------------------------------------- loop
+export async function runLoop(inst: AgentInstance): Promise<LoopResult> {
+  const { ctx } = inst
+  let step = 0
+  let lastText = ''
+  let retriedContext = false
+  const flushInbox = (): void => {
+    const msgs = inst.drainInbox()
+    if (msgs.length) inst.messages.push({ role: 'user', content: msgs.join('\n\n') })
+  }
+  try {
+    for (;;) {
+      if (inst.signal.aborted) return { reason: 'aborted', text: lastText }
+      flushInbox()
+      await maybeCompact(inst, false, '')
+      if (step > 0) inst.emit({ type: 'step', index: step })
+      const set = collectTools(inst)
+
+      // One provider turn, wrapped in the mods' turn.step chain (memoized so a chain retry cannot double-call the model).
+      const stepStreamTurn = async () => {
+        let out: Awaited<ReturnType<typeof streamTurn>> | null = null
+        let err: unknown = null
+        const exec = async () => {
+          if (out) return out.turn.usage
+          if (err) throw err
+          try { out = await streamTurn(inst, set); return out.turn.usage } catch (e) { err = e; throw e }
+        }
+        try { await modsBridge.turnStep({ turnId: ctx.req.runId, index: step, model: inst.model, messageCount: inst.messages.length }, exec) } catch { /* mods failed; fall through to out/err */ }
+        if (err) throw err
+        if (!out) out = await streamTurn(inst, set)
+        return out
+      }
+
+      let res
+      try {
+        res = await stepStreamTurn()
+      } catch (e) {
+        if (inst.signal.aborted) return { reason: 'aborted', text: lastText }
+        if (!retriedContext && isContextError(e) && (await maybeCompact(inst, true))) { retriedContext = true; continue }
+        throw e
+      }
+      let { turn, text, calls } = res
+      // tool-call repair rounds (invalid JSON args from native calls)
+      for (let repair = 0; repair < 2 && calls.some((c) => c.parseError); repair++) {
+        const bad = calls.filter((c) => c.parseError)
+        inst.emit({ type: 'notice', level: 'warn', message: 'Repairing tool call after invalid JSON (' + bad[0].name + '): ' + String(bad[0].parseError).slice(0, 160) })
+        inst.messages.push({ role: 'assistant', content: text, toolCalls: calls.map((c) => ({ id: c.id, name: c.name, input: c.input })) })
+        for (const c of calls) inst.messages.push({ role: 'tool', toolCallId: c.id, content: c.parseError ? 'Invalid tool-call arguments: ' + c.parseError + '. Re-emit ONLY this tool call with valid JSON arguments (no prose).' : '(superseded)' })
+        try { res = await stepStreamTurn() } catch (e) { if (inst.signal.aborted) return { reason: 'aborted', text: lastText }; throw e }
+        turn = res.turn; text = res.text; calls = res.calls
+        if (!calls.some((c) => c.parseError)) inst.emit({ type: 'notice', level: 'info', message: 'Repaired tool call after invalid JSON' })
+      }
+      if (inst.signal.aborted) return { reason: 'aborted', text: text || lastText }
+      const u = turn.usage as { inputTokens: number; outputTokens: number; cacheReadTokens?: number; cacheCreationTokens?: number }
+      inst.usage.inputTokens += u.inputTokens
+      inst.usage.outputTokens += u.outputTokens
+      inst.lastInputTokens = u.inputTokens
+      inst.emit({ type: 'usage', inputTokens: u.inputTokens, outputTokens: u.outputTokens, cacheReadTokens: u.cacheReadTokens, cacheCreationTokens: u.cacheCreationTokens })
+      step++
+
+      // keep tool-call ids unique across the whole transcript
+      const seen = new Set<string>()
+      for (const m of inst.messages) for (const c of m.toolCalls || []) seen.add(c.id)
+      for (const c of calls) {
+        if (!c.id || seen.has(c.id)) c.id = rid()
+        seen.add(c.id)
+      }
+      inst.messages.push({
+        role: 'assistant',
+        content: text,
+        toolCalls: calls.length ? calls.map((c) => ({ id: c.id, name: c.name, input: c.input })) : undefined,
+        rawBlocks: turn.rawBlocks
+      })
+      inst.currentTurnIndex = inst.messages.length - 1
+
+      if (!calls.length) {
+        lastText = text || lastText
+        inst.finalText = lastText
+        if (turn.stop === 'length') inst.emit({ type: 'notice', level: 'warn', message: 'The model stopped because it hit its output limit.' })
+        if (inst.isRoot && ctx.goal && ctx.goal.status === 'active') {
+          if (step >= inst.maxSteps) return { reason: 'max_steps', text: lastText }
+          if (ctx.goalChecks < 10 && !inst.signal.aborted) {
+            ctx.goalChecks++
+            const changed = Array.from(ctx.changedFiles).slice(-20).join('\n') || '(no files changed recorded)'
+            let verdict = ''
+            try {
+              const r = await oneShot(inst, 'You are a strict goal evaluator. Answer with exactly MET or NOT_MET as the first word, then a one-sentence reason.', [{ role: 'user', content: 'Goal: ' + ctx.goal.text + '\n\nLast assistant message:\n' + truncateMiddle(lastText, 4000) + '\n\nFiles changed this run:\n' + changed }])
+              verdict = r.text.trim()
+            } catch { verdict = '' }
+            const notMet = /NOT[_ ]?MET/i.test(verdict)
+            const met = !notMet && /\bMET\b/.test(verdict)
+            if (met) {
+              ctx.goal = { ...ctx.goal, status: 'met' }
+              inst.emit({ type: 'goal', goal: { ...ctx.goal } })
+              inst.emit({ type: 'notice', level: 'info', message: 'Goal met: ' + ctx.goal.text })
+              try { ctx.deps.buddy?.({ event: 'goal_met', sessionId: ctx.req.runId, title: 'Goal met', status: ctx.goal.text, time: new Date().toISOString() }) } catch { /* ignore */ }
+            } else if (verdict) {
+              const reason = verdict.replace(/^NOT[_ ]?MET\s*:?\s*/i, '').slice(0, 600)
+              inst.emit({ type: 'notice', level: 'info', message: 'Goal not yet met (check ' + ctx.goalChecks + '/10): ' + reason })
+              inst.messages.push({ role: 'user', content: '[Goal check] The goal is not yet met. Evaluator: ' + reason + '\nKeep working until this goal is actually met, then finish: ' + ctx.goal.text })
+              continue
+            }
+          } else {
+            inst.emit({ type: 'notice', level: 'warn', message: 'Goal check limit reached; finishing with the goal still ' + ctx.goal.status + '.' })
+          }
+        }
+        if (inst.inbox.length) continue
+        if (inst.isRoot) {
+          const running = Array.from(ctx.handles.values()).filter((h) => h.background && h.status === 'running')
+          if (running.length) {
+            inst.emit({ type: 'notice', level: 'info', message: 'Waiting for ' + running.length + ' background agent' + (running.length === 1 ? '' : 's') + ' to finish…' })
+            await inst.waitForInbox()
+            if (inst.signal.aborted) return { reason: 'aborted', text: lastText }
+            continue
+          }
+        }
+        return { reason: 'stop', text: lastText }
+      }
+
+      // tool execution: independent calls run concurrently, others in order
+      const results: Array<{ content: string; isError: boolean; image?: { mime: string; data: string } }> = new Array(calls.length)
+      let i = 0
+      while (i < calls.length) {
+        if (inst.signal.aborted) {
+          for (let k = i; k < calls.length; k++) results[k] = { content: 'Aborted', isError: true }
+          break
+        }
+        if (isParallel(set, inst, calls[i].name, calls[i].input)) {
+          const group: number[] = []
+          let j = i
+          while (j < calls.length && isParallel(set, inst, calls[j].name, calls[j].input)) group.push(j++)
+          await Promise.all(group.map(async (k) => { results[k] = await execTool(inst, set, calls[k]) }))
+          i = j
+        } else {
+          results[i] = await execTool(inst, set, calls[i])
+          i++
+        }
+      }
+      for (let k = 0; k < calls.length; k++) {
+        inst.messages.push({ role: 'tool', toolCallId: calls[k].id, content: results[k].content, isError: results[k].isError, image: results[k].image })
+      }
+      injectNestedInstructions(inst, calls, results)
+      if (inst.signal.aborted) return { reason: 'aborted', text: lastText }
+      if (step >= inst.maxSteps) return { reason: 'max_steps', text: lastText }
+    }
+  } catch (e) {
+    if (inst.signal.aborted) return { reason: 'aborted', text: lastText }
+    throw e
+  }
+}

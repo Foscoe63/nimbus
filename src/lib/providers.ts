@@ -1,0 +1,64 @@
+import type { ProviderDef } from './types'
+
+export const PROVIDERS_INFO: ProviderDef[] = [
+  {
+    id: 'lmstudio',
+    name: 'LM Studio',
+    type: 'openai',
+    defaultBaseURL: 'http://localhost:1234/v1',
+    requiresKey: false,
+    description: 'Local models served by LM Studio. Enable the local server in LM Studio (Share Local Server).'
+  },
+  {
+    id: 'ollama',
+    name: 'Ollama',
+    type: 'openai',
+    defaultBaseURL: 'http://localhost:11434/v1',
+    requiresKey: false,
+    description: 'Local models via Ollama. Run \`ollama serve\` and pull a model with \`ollama pull llama3.2\`.'
+  },
+  {
+    id: 'custom',
+    name: 'Custom (OpenAI-compatible)',
+    type: 'openai',
+    defaultBaseURL: '',
+    requiresKey: false,
+    description: 'Any OpenAI-compatible server: vLLM, LocalAI, OpenRouter, Together, cloud, etc.'
+  },
+  {
+    id: 'openrouter',
+    name: 'OpenRouter',
+    type: 'openai',
+    defaultBaseURL: 'https://openrouter.ai/api/v1',
+    requiresKey: true,
+    description: 'OpenRouter cloud gateway — hundreds of models behind one API key. Get a key at openrouter.ai/keys.'
+  },
+  {
+    id: 'omlx',
+    name: 'oMLX',
+    type: 'openai',
+    defaultBaseURL: 'http://127.0.0.1:8000/v1',
+    requiresKey: false,
+    description: 'oMLX local MLX server on Apple Silicon (OpenAI-compatible). Start the oMLX server, then Load models.'
+  },
+  {
+    id: 'opencode',
+    name: 'OpenCode',
+    type: 'openai',
+    defaultBaseURL: 'https://opencode.ai/zen/v1',
+    requiresKey: true,
+    description: 'OpenCode Zen gateway — curated frontier and open models behind one API key (opencode.ai/zen).'
+  },
+  {
+    id: 'anthropic',
+    name: 'Anthropic',
+    type: 'anthropic',
+    defaultBaseURL: 'https://api.anthropic.com/v1',
+    requiresKey: true,
+    description: 'Claude through the Anthropic API. Requires an API key.'
+  }
+]
+
+export function providerInfo(id: string): ProviderDef | undefined {
+  return PROVIDERS_INFO.find((p) => p.id === id)
+}

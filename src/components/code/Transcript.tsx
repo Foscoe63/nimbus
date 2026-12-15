@@ -1,0 +1,331 @@
+import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { ArrowDown, ChevronRight, Copy, FileDiff, GitPullRequest, Info, Paperclip, RotateCcw, TriangleAlert, Check, History, Minimize2, Eraser } from 'lucide-react'
+import { Badge, Button, IconButton, Spinner } from '../common'
+import { Markdown } from '../../lib/markdown'
+import type { AppConfig, ChatMessage, Conversation, ToolCall } from '../../lib/types'
+import { AgentCard, Thinking } from './AgentCard'
+import { PermissionCard, PlanCard, QuestionCard } from './Cards'
+import { ToolLine, type ViewLevel } from './ToolLine'
+import { answerPermission, answerPlan, answerQuestion, stopTask, type LiveState, type SubagentState } from './useAgentRun'
+import { canonTool, copyText, fmtDuration, isEditTool, str, toolFilePath } from './util'
+import { MaskedMarkdown, MaskedText } from '../mods/Masked'
+import { useModMask } from '../mods/useModMask'
+import { ModTree } from '../mods/ModTree'
+
+const PR_RE = /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/g
+
+function prUrlsOf(m: ChatMessage): string[] {
+  const out: string[] = []
+  for (const c of m.toolCalls || []) {
+    if (c.status !== 'done' || canonTool(c.name) !== 'Bash') continue
+    if (!/gh\s+pr|git\s+push/.test(str(c.input?.command))) continue
+    for (const u of (c.output || '').match(PR_RE) || []) if (!out.includes(u)) out.push(u)
+  }
+  return out
+}
+
+export function linkAgents(messages: ChatMessage[], subs: Record<string, SubagentState>): { byCall: Record<string, SubagentState>; orphans: SubagentState[] } {
+  const all = Object.values(subs)
+  const used = new Set<string>()
+  const byCall: Record<string, SubagentState> = {}
+  const calls: ToolCall[] = []
+  for (const m of messages) for (const c of m.toolCalls || []) if (canonTool(c.name) === 'Agent') calls.push(c)
+  for (const c of calls) {
+    const s = subs[c.id] || all.find((x) => x.parentId === c.id)
+    if (s) { byCall[c.id] = s; used.add(s.id) }
+  }
+  for (const c of calls) {
+    if (byCall[c.id] || (c.input as any)?.__sub) continue
+    const s = all.find((x) => !used.has(x.id) && x.description === str(c.input?.description))
+    if (s) { byCall[c.id] = s; used.add(s.id) }
+  }
+  return { byCall, orphans: all.filter((s) => !used.has(s.id) && !s.finished) }
+}
+
+interface MsgProps {
+  m: ChatMessage
+  view: ViewLevel
+  cwd?: string
+  agentSubs?: Record<string, SubagentState>
+  streaming: boolean
+  onStopTask(id: string): void
+  onOpenPreview?(path: string): void
+}
+
+function Attach({ m }: { m: ChatMessage }) {
+  if (!m.attachments?.length) return null
+  return (
+    <div className="cd-attach-row">
+      {m.attachments.map((a, i) =>
+        a.kind === 'image' ? <img key={i} className="cd-attach-img" src={a.data} alt={a.name} /> : (
+          <span key={i} className="cd-attach-chip" title={a.path || a.name}><Paperclip size={12} />{a.name}</span>
+        )
+      )}
+    </div>
+  )
+}
+
+function CopyBtn({ text }: { text: string }) {
+  const [done, setDone] = useState(false)
+  return (
+    <IconButton label={done ? 'Copied' : 'Copy'} icon={done ? <Check size={14} /> : <Copy size={14} />} onClick={() => { copyText(text); setDone(true); setTimeout(() => setDone(false), 1400) }} tooltipSide="top" />
+  )
+}
+
+const MessageView = memo(function MessageView({ m, view, cwd, agentSubs, streaming, onStopTask, onOpenPreview }: MsgProps) {
+  const [showTools, setShowTools] = useState(false)
+  if (m.role === 'user') {
+    const cmd = (m.id || '').startsWith('cmd:') ? (m.id || '').split(':')[1] : ''
+    return (
+      <div className="cd-msg cd-user">
+        <div className="cd-bubble">
+          {cmd && <span className="cd-cmd-chip">{cmd}</span>}
+          <Attach m={m} />
+          {m.content && <div className="cd-user-text"><MaskedText component="UserMessage" text={m.content} /></div>}
+        </div>
+        <div className="cd-msg-actions"><CopyBtn text={m.content} /></div>
+      </div>
+    )
+  }
+  if (m.role === 'system') return <SystemLine m={m} />
+  if (m.role !== 'assistant') return null
+  const calls = m.toolCalls || []
+  const hideTools = view === 'focus' && !showTools
+  const prs = prUrlsOf(m)
+  const showThink = (view === 'thinking' || view === 'verbose') && !!m.thinking
+  return (
+    <div className="cd-msg cd-assistant">
+      {showThink && <Thinking text={m.thinking!} defaultOpen={view === 'verbose'} />}
+      {m.content && (
+        <MaskedMarkdown component="AssistantMessage" text={m.content} enabled={!streaming} className="cd-prose cd-response" />
+      )}
+      {calls.length > 0 && hideTools && (
+        <button type="button" className="cd-toolsum" onClick={() => setShowTools(true)}>
+          <ChevronRight size={13} />
+          {calls.length} tool {calls.length === 1 ? 'call' : 'calls'}
+          {calls.some((c) => c.status === 'error') && <span className="cd-st-err"> · some failed</span>}
+        </button>
+      )}
+      {calls.length > 0 && !hideTools && (
+        <div className="cd-tools">
+          {calls.map((c) =>
+            canonTool(c.name) === 'Agent' ? (
+              <AgentCard key={c.id} call={c} sub={agentSubs?.[c.id]} view={view} cwd={cwd} onStop={onStopTask} onOpenPreview={onOpenPreview} />
+            ) : (
+              <ToolLine key={c.id} call={c} cwd={cwd} view={view} onOpenPreview={onOpenPreview} />
+            )
+          )}
+        </div>
+      )}
+      {view === 'focus' && showTools && (
+        <button type="button" className="cd-toolsum" onClick={() => setShowTools(false)}>Hide tool calls</button>
+      )}
+      {prs.map((u) => <PrChip key={u} url={u} />)}
+      {m.content && !streaming && (
+        <div className="cd-msg-actions"><CopyBtn text={m.content} /></div>
+      )}
+    </div>
+  )
+})
+
+export function PrChip({ url }: { url: string }) {
+  const n = /\/pull\/(\d+)/.exec(url)?.[1]
+  return (
+    <a className="cd-pr" href={url} onClick={(e) => { e.preventDefault(); void window.nimbus.openExternal(url) }} title={url}>
+      <GitPullRequest size={14} />#{n ?? 'PR'} <span className="cd-pr-url">{url.replace('https://github.com/', '')}</span>
+    </a>
+  )
+}
+
+function SystemLine({ m }: { m: ChatMessage }) {
+  const id = m.id || ''
+  const [open, setOpen] = useState(false)
+  if (id.startsWith('clear:')) return <div className="cd-divider"><Eraser size={12} /> Context cleared</div>
+  if (id.startsWith('compact:'))
+    return (
+      <div className="cd-divider-wrap">
+        <button type="button" className="cd-divider is-btn" onClick={() => setOpen(!open)} aria-expanded={open}><Minimize2 size={12} /> Conversation compacted <ChevronRight size={12} className="cd-tl-chev" /></button>
+        {open && <div className="cd-compact-body cd-prose"><Markdown content={m.content} /></div>}
+      </div>
+    )
+  if (id.startsWith('rewind:')) return <div className="cd-divider"><History size={12} /> {m.content}</div>
+  if (id.startsWith('pr:')) return <PrChip url={m.content} />
+  if (id.startsWith('error:')) return null // rendered by the Transcript (with retry) when last
+  const warn = id.startsWith('notice:warn:')
+  return (
+    <div className={'cd-notice' + (warn ? ' is-warn' : '')}>
+      {warn ? <TriangleAlert size={13} /> : <Info size={13} />}
+      <MaskedText component="CommandOutput" text={m.content} />
+    </div>
+  )
+}
+
+function Elapsed({ since }: { since: number | null }) {
+  const [, tick] = useState(0)
+  useEffect(() => {
+    const t = setInterval(() => tick((n) => n + 1), 1000)
+    return () => clearInterval(t)
+  }, [])
+  return <>{since ? fmtDuration(Date.now() - since) : ''}</>
+}
+
+export interface TranscriptProps {
+  session: Conversation
+  messages: ChatMessage[]
+  live: LiveState
+  view: ViewLevel
+  config: AppConfig
+  cwd: string
+  onViewChanges(): void
+  onRetry(): void
+  onOpenPreview?(path: string): void
+  header?: ReactNode
+}
+
+const PAGE = 120
+
+function ErrorCard({ text, onRetry }: { text: string; onRetry(): void }) {
+  const { mask, refresh } = useModMask('CommandOutput', text ? { text } : null)
+  return (
+    <div className="cd-card cd-error" role="alert">
+      <div className="cd-card-head"><span className="cd-card-icon is-danger"><TriangleAlert size={16} /></span><div className="cd-card-title">Something went wrong</div></div>
+      {mask.kind === 'tree'
+        ? <ModTree node={mask.tree} ctx={{ component: 'CommandOutput', requestId: 'msg' }} onAfter={refresh} />
+        : <pre className="cd-perm-sum">{mask.kind === 'text' ? mask.text : text}</pre>}
+      <div className="cd-card-actions"><Button size="sm" icon={<RotateCcw size={13} />} onClick={onRetry}>Retry</Button></div>
+    </div>
+  )
+}
+
+export function Transcript({ session, messages, live, view, config, cwd, onViewChanges, onRetry, onOpenPreview }: TranscriptProps) {
+  const scroller = useRef<HTMLDivElement>(null)
+  const stick = useRef(true)
+  const [away, setAway] = useState(false)
+  const [limit, setLimit] = useState(PAGE)
+  useEffect(() => { setLimit(PAGE); stick.current = true; setAway(false) }, [session.id])
+
+  const { byCall, orphans } = useMemo(() => linkAgents(messages, live.subagents), [messages, live.subagents])
+  const start = Math.max(0, messages.length - limit)
+  const visible = messages.slice(start)
+
+  const onScroll = (): void => {
+    const el = scroller.current
+    if (!el) return
+    const near = el.scrollHeight - el.scrollTop - el.clientHeight < 80
+    stick.current = near
+    setAway(!near)
+  }
+  const toBottom = (smooth = false): void => {
+    const el = scroller.current
+    if (el) el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' })
+  }
+  const last = messages[messages.length - 1]
+  useLayoutEffect(() => {
+    if (config.appearance.scrollToBottomOnSend && last?.role === 'user') stick.current = true
+    if (stick.current) toBottom()
+  }, [messages, live.permissions.length, live.question, live.plan, live.running, live.subagents, config.appearance.scrollToBottomOnSend, last])
+
+  const stop = (id: string): void => stopTask(session.id, id)
+
+  // group-end banners (View changes)
+  const nodes: ReactNode[] = []
+  let edited = new Set<string>()
+  let bashed = false
+  const flushBanner = (key: string): void => {
+    if (edited.size > 0 || bashed) {
+      nodes.push(<ChangesBanner key={'b' + key} count={edited.size} onClick={onViewChanges} />)
+    }
+    edited = new Set(); bashed = false
+  }
+  visible.forEach((m, vi) => {
+    const idx = start + vi
+    if (m.role === 'user') flushBanner(String(idx))
+    if (m.role === 'assistant') {
+      for (const c of m.toolCalls || []) {
+        if (isEditTool(c.name) && c.status === 'done') edited.add(toolFilePath(c))
+        else if (canonTool(c.name) === 'Bash' && c.status === 'done' && /\b(git (apply|checkout|restore|stash)|sed -i|mv |rm |cp |tee|>>?\s)/.test(str(c.input?.command))) bashed = true
+      }
+    }
+    const isErr = m.role === 'system' && (m.id || '').startsWith('error:')
+    if (isErr) {
+      if (idx === messages.length - 1 && !live.running) {
+        nodes.push(<ErrorCard key={m.id || idx} text={m.content} onRetry={onRetry} />)
+      } else {
+        nodes.push(<div key={m.id || idx} className="cd-notice is-warn"><TriangleAlert size={13} /><MaskedText component="CommandOutput" text={m.content} /></div>)
+      }
+      return
+    }
+    const hasAgents = (m.toolCalls || []).some((c) => canonTool(c.name) === 'Agent')
+    const isLastAssistant = m.role === 'assistant' && idx === messages.length - 1
+    nodes.push(
+      <MessageView
+        key={m.id || idx}
+        m={m}
+        view={view}
+        cwd={cwd}
+        agentSubs={hasAgents ? byCall : undefined}
+        streaming={live.running && isLastAssistant}
+        onStopTask={stop}
+        onOpenPreview={onOpenPreview}
+      />
+    )
+  })
+  if (!live.running) flushBanner('end')
+  else if (edited.size > 0) nodes.push(<ChangesBanner key="bl" count={edited.size} onClick={onViewChanges} live />)
+
+  return (
+    <div className="cd-transcript-wrap">
+      <div className="cd-transcript" ref={scroller} onScroll={onScroll} role="log" aria-live="off" aria-label="Session transcript">
+        <div className="cd-transcript-inner">
+          {start > 0 && (
+            <button type="button" className="cd-more cd-more-top" onClick={() => setLimit((l) => l + PAGE)}>Show {Math.min(PAGE, start)} earlier messages ({start} hidden)</button>
+          )}
+          {nodes.map((n, i) => <Fragment key={i}>{n}</Fragment>)}
+          {orphans.length > 0 && (
+            <div className="cd-tools cd-orphans">
+              {orphans.map((s) => (
+                <AgentCard
+                  key={s.id}
+                  call={{ id: s.id, name: 'Agent', status: 'running', input: { description: s.description, subagent_type: s.agentType } }}
+                  sub={s} view={view} cwd={cwd} onStop={stop} onOpenPreview={onOpenPreview}
+                />
+              ))}
+            </div>
+          )}
+          {live.permissions.map((p, i) => <PermissionCard key={p.id} req={p} autoFocus={i === 0} onAnswer={(d) => answerPermission(session.id, p.id, d)} />)}
+          {live.question && <QuestionCard key={live.question.id} req={live.question} onSubmit={(a) => answerQuestion(session.id, live.question!.id, a)} />}
+          {live.plan && <PlanCard key={live.plan.id} req={live.plan} onDecide={(d, fb) => answerPlan(session.id, live.plan!.id, d, fb)} />}
+          {(live.running || live.prepping) && !live.permissions.length && !live.question && !live.plan && (
+            <div className="cd-working" role="status">
+              <Spinner size={14} />
+              <span>{live.prepping || (live.planMode ? 'Planning' : 'Working')}{live.stepLabel ? ' · ' + live.stepLabel : ''}</span>
+              {live.running && <span className="cd-working-time"><Elapsed since={live.startedAt} /></span>}
+            </div>
+          )}
+          {messages.length === 0 && !live.running && <div className="cd-muted-line cd-empty-t">Nothing here yet. Describe a task below.</div>}
+        </div>
+      </div>
+      {away && (
+        <button type="button" className="cd-jump" onClick={() => { stick.current = true; toBottom(true); setAway(false) }} aria-label="Scroll to latest">
+          <ArrowDown size={15} />
+        </button>
+      )}
+    </div>
+  )
+}
+
+function ChangesBanner({ count, onClick, live }: { count: number; onClick(): void; live?: boolean }) {
+  return (
+    <button type="button" className="cd-banner" onClick={onClick}>
+      <FileDiff size={15} />
+      <span className="cd-banner-title">View changes</span>
+      <span className="cd-banner-sub">
+        {count > 0 ? count + (count === 1 ? ' file' : ' files') + (live ? ' so far' : ' changed') + '. ' : ''}
+        Some changes may not be listed.
+      </span>
+      <ChevronRight size={14} />
+    </button>
+  )
+}
+
+export { Badge }

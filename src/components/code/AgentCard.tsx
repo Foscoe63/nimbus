@@ -1,0 +1,129 @@
+import { useState } from 'react'
+import { Bot, Brain, Check, ChevronRight, CircleAlert, Compass, GitFork, Map as MapIcon, Square, Wrench, X } from 'lucide-react'
+import { Badge, Button, Spinner } from '../common'
+import { Markdown } from '../../lib/markdown'
+import type { ToolCall } from '../../lib/types'
+import type { SubagentState, SubItem } from './useAgentRun'
+import { ToolLine, type ViewLevel } from './ToolLine'
+import { clip, fmtDuration, fmtTokens, str } from './util'
+
+function typeIcon(t: string) {
+  const p = { size: 15, strokeWidth: 1.9 }
+  if (t === 'Explore') return <Compass {...p} />
+  if (t === 'Plan') return <MapIcon {...p} />
+  if (t === 'fork') return <GitFork {...p} />
+  if (t === 'general-purpose') return <Bot {...p} />
+  return <Wrench {...p} />
+}
+
+/** Rebuild a SubagentState from the snapshot stored on the Agent tool call (after reload). */
+export function subFromCall(call: ToolCall): SubagentState | null {
+  const s = (call.input as any)?.__sub
+  if (s && typeof s === 'object') {
+    return {
+      id: call.id, agentType: s.agentType || str(call.input.subagent_type) || 'general-purpose', description: s.description || str(call.input.description),
+      name: s.name, model: s.model, background: s.background, startedAt: call.startedAt || 0, status: s.status || 'done', items: s.items || [],
+      result: call.output, durationMs: s.durationMs ?? call.durationMs, toolCount: s.toolCount || 0, inputTokens: s.inputTokens, outputTokens: s.outputTokens, cacheReadTokens: s.cacheReadTokens, cacheCreationTokens: s.cacheCreationTokens, finished: true
+    }
+  }
+  return null
+}
+
+function liveFromCall(call: ToolCall): SubagentState {
+  const i = call.input || {}
+  const done = call.status === 'done' || call.status === 'error' || call.status === 'denied'
+  return {
+    id: call.id, agentType: str(i.subagent_type) || 'general-purpose', description: str(i.description) || 'Subagent', name: str(i.name) || undefined,
+    model: str(i.model) || undefined, background: !!i.run_in_background, startedAt: call.startedAt || 0,
+    status: call.status === 'error' || call.status === 'denied' ? 'error' : done ? 'done' : 'running', items: [], result: call.output, durationMs: call.durationMs, toolCount: 0, finished: done
+  }
+}
+
+export function NestedTranscript({ items, view, cwd, onOpenPreview }: { items: SubItem[]; view: ViewLevel; cwd?: string; onOpenPreview?: (path: string) => void }) {
+  return (
+    <div className="cd-nested">
+      {items.map((it, i) =>
+        it.kind === 'tool' && it.call ? (
+          <ToolLine key={it.call.id + i} call={it.call} cwd={cwd} view={view} compact onOpenPreview={onOpenPreview} />
+        ) : it.kind === 'thinking' ? (
+          view === 'thinking' || view === 'verbose' ? <Thinking key={i} text={it.text || ''} /> : null
+        ) : (
+          <div key={i} className="cd-nested-text cd-prose"><Markdown content={it.text || ''} /></div>
+        )
+      )}
+    </div>
+  )
+}
+
+export function Thinking({ text, defaultOpen = false }: { text: string; defaultOpen?: boolean }) {
+  const [open, setOpen] = useState(defaultOpen)
+  if (!text.trim()) return null
+  return (
+    <div className={'cd-think' + (open ? ' is-open' : '')}>
+      <button type="button" className="cd-think-head" onClick={() => setOpen(!open)} aria-expanded={open}>
+        <Brain size={13} /> <span>Thinking</span>
+        {!open && <span className="cd-think-peek">{clip(text.replace(/\s+/g, ' ').trim(), 90)}</span>}
+        <ChevronRight size={13} className="cd-tl-chev" />
+      </button>
+      {open && <div className="cd-think-body">{text}</div>}
+    </div>
+  )
+}
+
+export function AgentCard({ call, sub, view, cwd, onStop, onOpenPreview }: { call: ToolCall; sub?: SubagentState | null; view: ViewLevel; cwd?: string; onStop?: (id: string) => void; onOpenPreview?: (path: string) => void }) {
+  const s = sub ?? subFromCall(call) ?? liveFromCall(call)
+  const [open, setOpen] = useState<boolean | null>(null)
+  const expanded = open ?? view === 'verbose'
+  const running = !s.finished && (s.status === 'running' || s.status === 'background') && call.status !== 'error'
+  const failed = s.status === 'error' || call.status === 'error' || call.status === 'denied'
+  const last = [...s.items].reverse().find((i) => i.kind === 'tool')?.call
+  const tok = (s.inputTokens || 0) + (s.outputTokens || 0)
+  const canExpand = s.items.length > 0 || !!s.result || !!call.output
+  const result = s.result ?? call.output
+  return (
+    <div className={'cd-agent' + (running ? ' is-running' : '') + (failed ? ' is-failed' : '') + (expanded ? ' is-open' : '')} data-agent={s.agentType}>
+      <div className="cd-agent-head">
+        <button type="button" className="cd-agent-main" onClick={() => canExpand && setOpen(!expanded)} aria-expanded={canExpand ? expanded : undefined}>
+          <span className="cd-agent-icon">{typeIcon(s.agentType)}</span>
+          <span className="cd-agent-title">
+            <span className="cd-agent-desc">{s.description}</span>
+            <span className="cd-agent-meta">
+              <span className="cd-chip">{s.agentType}</span>
+              {s.model && <span className="cd-chip is-soft">{s.model}</span>}
+              {s.background && <Badge variant="accent" size="sm">background</Badge>}
+              {s.isolation === 'worktree' && <span className="cd-chip is-soft">worktree</span>}
+              {s.toolCount > 0 && <span>{s.toolCount} tool {s.toolCount === 1 ? 'call' : 'calls'}</span>}
+              {s.durationMs != null && <span>{fmtDuration(s.durationMs)}</span>}
+              {tok > 0 && <span>{fmtTokens(tok)} tokens</span>}
+              {s.cacheReadTokens ? <span>{fmtTokens(s.cacheReadTokens)} cached</span> : null}
+            </span>
+          </span>
+          <span className="cd-agent-status">
+            {running ? <Spinner size={14} /> : failed ? <CircleAlert size={15} className="cd-st-err" /> : s.status === 'aborted' ? <Square size={12} className="cd-st-warn" /> : <Check size={15} className="cd-st-ok" />}
+            {canExpand && <ChevronRight size={14} className="cd-tl-chev" aria-hidden />}
+          </span>
+        </button>
+        {running && onStop && (
+          <Button size="sm" variant="ghost" icon={<Square size={11} fill="currentColor" />} onClick={() => onStop(s.id)} aria-label={'Stop ' + s.description}>Stop</Button>
+        )}
+      </div>
+      {running && !expanded && last && (
+        <div className="cd-agent-live">{str(last.name)} · {clip(str(last.input?.command ?? last.input?.file_path ?? last.input?.pattern ?? last.input?.description ?? ''), 80)}</div>
+      )}
+      {expanded && (
+        <div className="cd-agent-body">
+          {s.items.length > 0 ? <NestedTranscript items={s.items} view={view} cwd={cwd} onOpenPreview={onOpenPreview} /> : null}
+          {result && (s.finished || !running) && (
+            <div className="cd-agent-result">
+              <div className="cd-agent-result-label">Result</div>
+              <div className="cd-prose"><Markdown content={result} /></div>
+            </div>
+          )}
+          {!s.items.length && !result && <div className="cd-muted-line">Starting…</div>}
+        </div>
+      )}
+    </div>
+  )
+}
+
+export { X }

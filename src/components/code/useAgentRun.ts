@@ -1,0 +1,712 @@
+// Run engine glue for Code sessions.
+// A module-level store (not React state) owns every live run, so a run keeps streaming and persisting even if the user
+// switches sessions or leaves Code mode. Components read it with useLive(sessionId).
+import { useSyncExternalStore } from 'react'
+import { toast } from '../common'
+import { api, uid } from '../../lib/api'
+import type {
+  AgentEvent, AgentRunRequest, AppConfig, Attachment, ChatMessage, Conversation, PermissionRequest, PlanRequest,
+  QuestionRequest, SubagentStatus, TaskItem, TodoItem, ToolCall
+} from '../../lib/types'
+import { activeContext, buildHistory, canonTool, contextWindowFor, estimateContextTokens, estimateTokens, isEditTool, isInFlight, slugify, titleFromPrompt } from './util'
+
+export interface SubItem { kind: 'text' | 'thinking' | 'tool'; text?: string; call?: ToolCall }
+export interface SubagentState {
+  id: string
+  parentId?: string
+  agentType: string
+  description: string
+  name?: string
+  model?: string
+  background?: boolean
+  isolation?: string
+  startedAt: number
+  status: SubagentStatus
+  items: SubItem[]
+  result?: string
+  durationMs?: number
+  toolCount: number
+  inputTokens?: number
+  outputTokens?: number
+  cacheReadTokens?: number
+  cacheCreationTokens?: number
+  finished: boolean
+}
+export interface QueuedMessage { id: string; text: string; attachments?: Attachment[]; msgId?: string }
+
+export interface LiveState {
+  sessionId: string
+  running: boolean
+  runId: string | null
+  messages: ChatMessage[]
+  permissions: PermissionRequest[]
+  question: QuestionRequest | null
+  plan: PlanRequest | null
+  todos: TodoItem[]
+  tasks: TaskItem[]
+  subagents: Record<string, SubagentState>
+  planMode: boolean
+  error: string | null
+  queue: QueuedMessage[]
+  startedAt: number | null
+  fileTick: number
+  stepLabel: string | null
+  prepping: string | null
+  /** set until the persisted copy (props) has caught up with messages */
+  pendingPersist: boolean
+  persistedAt: number
+}
+
+export const EMPTY_LIVE: LiveState = {
+  sessionId: '', running: false, runId: null, messages: [], permissions: [], question: null, plan: null, todos: [], tasks: [],
+  subagents: {}, planMode: false, error: null, queue: [], startedAt: null, fileTick: 0, stepLabel: null, prepping: null,
+  pendingPersist: false, persistedAt: 0
+}
+
+interface Host { onSessionChange(c: Conversation): void; config: AppConfig; sessions: Conversation[] }
+let host: Host | null = null
+export function setHost(h: Host): void { host = h }
+
+interface Rec {
+  state: LiveState
+  work: ChatMessage[]
+  dirtyMsgs: boolean
+  acc: Partial<LiveState>
+  timer: ReturnType<typeof setTimeout> | null
+  persistTimer: ReturnType<typeof setTimeout> | null
+  cancel: (() => void) | null
+  curIdx: number
+  own: Partial<Conversation>
+  callStart: Record<string, number>
+  baseSnapshot: Conversation
+  autoCompactOverride?: boolean
+}
+const recs = new Map<string, Rec>()
+const listeners = new Set<() => void>()
+const emit = (): void => listeners.forEach((l) => l())
+export function subscribeLive(cb: () => void): () => void { listeners.add(cb); return () => { listeners.delete(cb) } }
+
+const LS_TODO = 'nimbus.code.todos.'
+const LS_TASK = 'nimbus.code.tasks.'
+function lsGet<T>(k: string, d: T): T { try { const v = localStorage.getItem(k); return v ? (JSON.parse(v) as T) : d } catch { return d } }
+function lsSet(k: string, v: unknown): void { try { localStorage.setItem(k, JSON.stringify(v)) } catch { /* ignore */ } }
+
+export function getAutoCompact(): boolean { return lsGet<boolean>('nimbus.code.autoCompact', true) }
+export function setAutoCompact(v: boolean): void { lsSet('nimbus.code.autoCompact', v) }
+
+function latestConv(rec: Rec): Conversation {
+  const fromHost = host?.sessions.find((s) => s.id === rec.state.sessionId)
+  return { ...(fromHost ?? rec.baseSnapshot), ...rec.own, messages: rec.state.messages }
+}
+
+function ensureRec(session: Conversation): Rec {
+  let r = recs.get(session.id)
+  if (r) return r
+  const state: LiveState = {
+    ...EMPTY_LIVE,
+    sessionId: session.id,
+    messages: session.messages,
+    todos: lsGet<TodoItem[]>(LS_TODO + session.id, []),
+    tasks: lsGet<TaskItem[]>(LS_TASK + session.id, [])
+  }
+  r = { state, work: session.messages.slice(), dirtyMsgs: false, acc: {}, timer: null, persistTimer: null, cancel: null, curIdx: -1, own: {}, callStart: {}, baseSnapshot: session }
+  recs.set(session.id, r)
+  return r
+}
+
+function flushNow(rec: Rec): void {
+  if (rec.timer) { clearTimeout(rec.timer); rec.timer = null }
+  const msgs = rec.dirtyMsgs ? rec.work.slice() : rec.state.messages
+  rec.state = { ...rec.state, ...rec.acc, messages: msgs, pendingPersist: rec.state.pendingPersist || rec.dirtyMsgs }
+  rec.dirtyMsgs = false
+  rec.acc = {}
+  emit()
+}
+function commit(rec: Rec, p: Partial<LiveState> = {}, immediate = true): void {
+  rec.acc = { ...rec.acc, ...p }
+  if (immediate) flushNow(rec)
+  else if (!rec.timer) rec.timer = setTimeout(() => flushNow(rec), 16)
+}
+
+function persist(rec: Rec, now = false): void {
+  const go = (): void => {
+    if (rec.persistTimer) { clearTimeout(rec.persistTimer); rec.persistTimer = null }
+    if (rec.timer) flushNow(rec)
+    const conv: Conversation = { ...latestConv(rec), updatedAt: Date.now() }
+    delete rec.own.title
+    delete rec.own.autoRenamed
+    rec.state = { ...rec.state, persistedAt: conv.updatedAt, pendingPersist: true }
+    emit()
+    host?.onSessionChange(conv)
+    setTimeout(() => { if (rec.state.persistedAt === conv.updatedAt) { rec.state = { ...rec.state, pendingPersist: false }; emit() } }, 1500)
+  }
+  if (now) go()
+  else if (!rec.persistTimer) rec.persistTimer = setTimeout(go, 1200)
+}
+
+function setStatus(rec: Rec, status: NonNullable<Conversation['status']>): void {
+  const label = host?.config.code.labelSessions !== false
+  rec.own.status = status === 'running' || label ? status : 'idle'
+}
+
+// ---------- message helpers ----------
+function pushMsg(rec: Rec, m: ChatMessage): number {
+  rec.work.push({ ts: Date.now(), id: uid(), ...m })
+  rec.dirtyMsgs = true
+  return rec.work.length - 1
+}
+function ensureAssistant(rec: Rec): number {
+  if (rec.curIdx >= 0 && rec.work[rec.curIdx]?.role === 'assistant') return rec.curIdx
+  rec.curIdx = pushMsg(rec, { role: 'assistant', content: '' })
+  return rec.curIdx
+}
+function addSystem(rec: Rec, idPrefix: string, content: string): void {
+  pushMsg(rec, { role: 'system', content, id: idPrefix + uid() })
+  rec.curIdx = -1
+}
+
+function findCall(rec: Rec, id: string): { mi: number; ci: number } | null {
+  for (let mi = rec.work.length - 1; mi >= 0; mi--) {
+    const cs = rec.work[mi].toolCalls
+    if (!cs) continue
+    const ci = cs.findIndex((c) => c.id === id)
+    if (ci >= 0) return { mi, ci }
+  }
+  return null
+}
+
+function upsertCall(rec: Rec, call: ToolCall): void {
+  if (call.status === 'running' && !rec.callStart[call.id]) rec.callStart[call.id] = call.startedAt ?? Date.now()
+  const started = call.startedAt ?? rec.callStart[call.id]
+  const fin = call.status === 'done' || call.status === 'error' || call.status === 'denied'
+  const dur = call.durationMs ?? (fin && started ? Date.now() - started : undefined)
+  const found = findCall(rec, call.id)
+  if (found) {
+    const m = rec.work[found.mi]
+    const prev = m.toolCalls![found.ci]
+    const merged: ToolCall = { ...prev, ...call, input: { ...(prev.input || {}), ...(call.input || {}) }, startedAt: started ?? prev.startedAt, durationMs: dur ?? prev.durationMs }
+    if (call.output === undefined && prev.output !== undefined) merged.output = prev.output
+    const cs = m.toolCalls!.slice()
+    cs[found.ci] = merged
+    rec.work[found.mi] = { ...m, toolCalls: cs }
+  } else {
+    const i = ensureAssistant(rec)
+    const m = rec.work[i]
+    rec.work[i] = { ...m, toolCalls: [...(m.toolCalls || []), { ...call, startedAt: started, durationMs: dur }] }
+  }
+  rec.dirtyMsgs = true
+  const c = canonTool(call.name)
+  const writing = isEditTool(call.name) || c === 'Bash'
+  commit(rec, {
+    stepLabel: fin ? null : c + (call.input && (call.input.command || call.input.file_path || call.input.pattern) ? ' ' + String(call.input.command || call.input.file_path || call.input.pattern).slice(0, 60) : ''),
+    ...(fin && writing && call.status === 'done' ? { fileTick: rec.state.fileTick + 1 } : {})
+  }, false)
+}
+
+function applySubItem(sub: SubagentState, e: AgentEvent): SubagentState {
+  const items = sub.items.slice()
+  const last = items[items.length - 1]
+  switch (e.type) {
+    case 'text':
+      if (last && last.kind === 'text') items[items.length - 1] = { ...last, text: (last.text || '') + e.content }
+      else items.push({ kind: 'text', text: e.content })
+      return { ...sub, items }
+    case 'thinking':
+      if (last && last.kind === 'thinking') items[items.length - 1] = { ...last, text: (last.text || '') + e.content }
+      else items.push({ kind: 'thinking', text: e.content })
+      return { ...sub, items }
+    case 'tool_call': {
+      const i = items.findIndex((it) => it.kind === 'tool' && it.call!.id === e.call.id)
+      if (i >= 0) items[i] = { kind: 'tool', call: { ...items[i].call!, ...e.call } }
+      else items.push({ kind: 'tool', call: e.call })
+      const toolCount = items.filter((it) => it.kind === 'tool').length
+      return { ...sub, items, toolCount: Math.max(sub.toolCount, toolCount) }
+    }
+    case 'usage':
+      return {
+        ...sub,
+        inputTokens: (sub.inputTokens || 0) + e.inputTokens,
+        outputTokens: (sub.outputTokens || 0) + e.outputTokens,
+        cacheReadTokens: (sub.cacheReadTokens || 0) + (e.cacheReadTokens || 0),
+        cacheCreationTokens: (sub.cacheCreationTokens || 0) + (e.cacheCreationTokens || 0)
+      }
+    default:
+      return sub
+  }
+}
+
+function snapshotForPersist(sub: SubagentState): Record<string, unknown> {
+  const items = sub.items.slice(-60).map((it) => (it.kind === 'tool' && it.call ? { ...it, call: { ...it.call, output: it.call.output ? it.call.output.slice(0, 1200) : undefined } } : { ...it, text: (it.text || '').slice(0, 4000) }))
+  return { agentType: sub.agentType, description: sub.description, name: sub.name, model: sub.model, background: sub.background, status: sub.status, toolCount: sub.toolCount, durationMs: sub.durationMs, inputTokens: sub.inputTokens, outputTokens: sub.outputTokens, cacheReadTokens: sub.cacheReadTokens, cacheCreationTokens: sub.cacheCreationTokens, items }
+}
+
+function linkSubToCall(rec: Rec, sub: SubagentState): string | null {
+  // preferred: the subagent id is the Agent tool call id; fallback: first Agent call with the same description and no snapshot
+  let hit = findCall(rec, sub.id) || (sub.parentId ? findCall(rec, sub.parentId) : null)
+  if (hit && canonTool(rec.work[hit.mi].toolCalls![hit.ci].name) !== 'Agent') hit = null
+  if (!hit) {
+    for (let mi = rec.work.length - 1; mi >= 0 && !hit; mi--) {
+      const cs = rec.work[mi].toolCalls || []
+      for (let ci = cs.length - 1; ci >= 0; ci--) {
+        const c = cs[ci]
+        if (canonTool(c.name) === 'Agent' && !(c.input && (c.input as any).__sub) && String(c.input?.description ?? '') === sub.description) { hit = { mi, ci }; break }
+      }
+    }
+  }
+  return hit ? rec.work[hit.mi].toolCalls![hit.ci].id : null
+}
+
+function finishInFlight(rec: Rec, why: string): void {
+  let changed = false
+  for (let i = 0; i < rec.work.length; i++) {
+    const cs = rec.work[i].toolCalls
+    if (cs && cs.some(isInFlight)) {
+      rec.work[i] = { ...rec.work[i], toolCalls: cs.map((c) => (isInFlight(c) ? { ...c, status: 'error' as const, output: c.output || why } : c)) }
+      changed = true
+    }
+  }
+  if (changed) rec.dirtyMsgs = true
+}
+
+function onEvent(rec: Rec, runId: string, e: AgentEvent): void {
+  if (rec.state.runId !== runId) return
+  switch (e.type) {
+    case 'text': {
+      const i = ensureAssistant(rec)
+      rec.work[i] = { ...rec.work[i], content: rec.work[i].content + e.content }
+      rec.dirtyMsgs = true
+      commit(rec, { stepLabel: null }, false)
+      persist(rec)
+      break
+    }
+    case 'thinking': {
+      const i = ensureAssistant(rec)
+      rec.work[i] = { ...rec.work[i], thinking: (rec.work[i].thinking || '') + e.content }
+      rec.dirtyMsgs = true
+      commit(rec, {}, false)
+      break
+    }
+    case 'tool_call':
+      upsertCall(rec, e.call)
+      persist(rec)
+      break
+    case 'permission':
+      commit(rec, { permissions: [...rec.state.permissions.filter((p) => p.id !== e.request.id), e.request] })
+      setStatus(rec, 'waiting')
+      persist(rec, true)
+      break
+    case 'usage': {
+      const u = latestConv(rec).usage || { inputTokens: 0, outputTokens: 0 }
+      rec.own.usage = {
+        inputTokens: u.inputTokens + e.inputTokens,
+        outputTokens: u.outputTokens + e.outputTokens,
+        cacheReadTokens: (u.cacheReadTokens || 0) + (e.cacheReadTokens || 0),
+        cacheCreationTokens: (u.cacheCreationTokens || 0) + (e.cacheCreationTokens || 0)
+      }
+      break
+    }
+    case 'step':
+      rec.curIdx = -1
+      break
+    case 'subagent_start': {
+      const sub: SubagentState = {
+        id: e.id, parentId: e.parentId, agentType: e.agentType, description: e.description, name: e.name, model: e.model,
+        background: e.background, isolation: e.isolation, startedAt: e.startedAt, status: 'running', items: [], toolCount: 0, finished: false
+      }
+      commit(rec, { subagents: { ...rec.state.subagents, [e.id]: sub } })
+      break
+    }
+    case 'subagent_event': {
+      const sub = rec.state.subagents[e.id]
+      if (!sub) break
+      const inner = e.event
+      if (inner.type === 'permission') {
+        commit(rec, { permissions: [...rec.state.permissions.filter((p) => p.id !== inner.request.id), inner.request] })
+        setStatus(rec, 'waiting')
+        break
+      }
+      if (inner.type === 'todos' || inner.type === 'tasks' || inner.type === 'question' || inner.type === 'plan') { onEvent(rec, runId, inner); break }
+      commit(rec, { subagents: { ...rec.state.subagents, [e.id]: applySubItem(sub, inner) } }, false)
+      break
+    }
+    case 'subagent_done': {
+      const sub = rec.state.subagents[e.id]
+      if (!sub) break
+      const next: SubagentState = {
+        ...sub, status: e.status, result: e.result, durationMs: e.durationMs, toolCount: e.toolCount,
+        inputTokens: e.inputTokens ?? sub.inputTokens, outputTokens: e.outputTokens ?? sub.outputTokens, finished: e.status !== 'background' && e.status !== 'running'
+      }
+      const cid = linkSubToCall(rec, next)
+      if (cid) {
+        const f = findCall(rec, cid)!
+        const m = rec.work[f.mi]
+        const cs = m.toolCalls!.slice()
+        cs[f.ci] = { ...cs[f.ci], input: { ...cs[f.ci].input, __sub: snapshotForPersist(next) } }
+        rec.work[f.mi] = { ...m, toolCalls: cs }
+        rec.dirtyMsgs = true
+      }
+      commit(rec, { subagents: { ...rec.state.subagents, [e.id]: next } })
+      persist(rec)
+      break
+    }
+    case 'todos':
+      lsSet(LS_TODO + rec.state.sessionId, e.todos)
+      commit(rec, { todos: e.todos })
+      break
+    case 'tasks':
+      lsSet(LS_TASK + rec.state.sessionId, e.tasks)
+      commit(rec, { tasks: e.tasks })
+      break
+    case 'question':
+      commit(rec, { question: e.request })
+      setStatus(rec, 'waiting')
+      persist(rec, true)
+      break
+    case 'plan':
+      commit(rec, { plan: e.request })
+      setStatus(rec, 'waiting')
+      persist(rec, true)
+      break
+    case 'mode':
+      commit(rec, { planMode: e.planMode })
+      break
+    case 'notice':
+      addSystem(rec, 'notice:' + e.level + ':', e.message)
+      commit(rec, {}, false)
+      break
+    case 'error':
+      addSystem(rec, 'error:', e.error)
+      commit(rec, { error: e.error })
+      break
+    case 'done':
+      finishRun(rec, e.reason)
+      break
+  }
+  if (rec.state.running && rec.state.permissions.length === 0 && !rec.state.question && !rec.state.plan && rec.own.status === 'waiting') setStatus(rec, 'running')
+}
+
+function finishRun(rec: Rec, reason: 'stop' | 'aborted' | 'error' | 'max_steps'): void {
+  if (reason !== 'stop') finishInFlight(rec, reason === 'aborted' ? 'Stopped' : 'Interrupted')
+  if (reason === 'max_steps') addSystem(rec, 'notice:warn:', 'Reached the step limit for this run. Send a message to continue.')
+  rec.curIdx = -1
+  rec.cancel = null
+  setStatus(rec, reason === 'stop' ? 'done' : reason === 'aborted' ? 'ready' : 'blocked')
+  const hadError = reason === 'error'
+  commit(rec, { running: false, permissions: [], question: null, plan: null, stepLabel: null, prepping: null, error: hadError ? rec.state.error || 'The run failed.' : null })
+  persist(rec, true)
+  if (reason === 'stop' && rec.state.queue.length) {
+    const [next, ...rest] = rec.state.queue
+    commit(rec, { queue: rest })
+    void sendInternal(rec, next.text, next.attachments, { msgId: next.msgId })
+  }
+}
+
+// ---------- compaction ----------
+const COMPACT_SYSTEM =
+  'You compress a coding-assistant conversation. Write a dense summary that lets the work continue without the original messages: ' +
+  'the user\'s goals, decisions made, files created/changed (with paths), commands run and their important results, errors hit, ' +
+  'open questions, and the next steps. Use short bullet points. Do not call tools. Output only the summary.'
+
+function transcriptForSummary(messages: ChatMessage[]): string {
+  return buildHistory(messages)
+    .map((m) => (m.role === 'user' ? 'USER: ' : 'ASSISTANT: ') + m.content)
+    .join('\n\n')
+    .slice(-60_000)
+}
+
+export async function compactSession(sessionId: string, how: 'manual' | 'auto' = 'manual'): Promise<boolean> {
+  const rec = recs.get(sessionId)
+  if (!rec || !host) return false
+  const conv = latestConv(rec)
+  const cfg = host.config
+  const pc = cfg.providers[conv.providerId]
+  const text = transcriptForSummary(rec.work)
+  if (!text.trim()) return false
+  commit(rec, { prepping: how === 'auto' ? 'Context is nearly full — compacting…' : 'Compacting conversation…' })
+  const summary = await new Promise<string>((resolve) => {
+    let acc = ''
+    api.sendChat(
+      {
+        providerId: conv.providerId, model: conv.model, apiKey: pc?.apiKey, baseURL: pc?.baseURL,
+        messages: [{ role: 'system', content: COMPACT_SYSTEM }, { role: 'user', content: 'Conversation to summarize:\n\n' + text }]
+      },
+      (c) => {
+        if (c.type === 'delta') acc += c.content
+        else if (c.type === 'error') resolve('')
+        else resolve(acc)
+      }
+    )
+  })
+  if (!summary.trim()) {
+    commit(rec, { prepping: null })
+    addSystem(rec, 'notice:warn:', 'Could not compact the conversation (the model returned no summary).')
+    commit(rec, {})
+    persist(rec, true)
+    return false
+  }
+  pushMsg(rec, { role: 'system', id: 'compact:' + uid(), content: summary.trim() })
+  rec.curIdx = -1
+  commit(rec, { prepping: null })
+  persist(rec, true)
+  return true
+}
+
+export function contextUsage(messages: ChatMessage[], providerId: string, model: string): { used: number; window: number; ratio: number } {
+  const est = estimateContextTokens(messages)
+  const used = est.messages + est.tools + 2400
+  const window = contextWindowFor(providerId, model)
+  return { used, window, ratio: Math.min(1, used / window) }
+}
+
+// ---------- sending ----------
+function buildRequest(rec: Rec, runId: string): AgentRunRequest {
+  const cfg = host!.config
+  const s = latestConv(rec)
+  const pc = cfg.providers[s.providerId]
+  return {
+    runId,
+    providerId: s.providerId,
+    model: s.model || pc?.model || cfg.defaults.model,
+    messages: buildHistory(rec.work),
+    systemPrompt: '',
+    cwd: s.worktreePath || s.cwd || '',
+    permissionMode: s.permissionMode ?? cfg.defaults.permissionMode,
+    effort: s.effort ?? cfg.defaults.effort,
+    maxSteps: cfg.code.maxAgentSteps,
+    baseURL: pc?.baseURL || undefined,
+    apiKey: pc?.apiKey || undefined,
+    tools: { files: cfg.capabilities.fileTools, shell: cfg.capabilities.shellTool, browser: cfg.capabilities.browserTools, mcp: true },
+    trustedFolders: cfg.code.trustedFolders,
+    bypassPermissions: cfg.code.bypassPermissions,
+    planMode: rec.state.planMode || undefined,
+    ...(s.sandboxed ? { sandboxed: true, coworkDir: s.coworkDir } : {}),
+    parallelAgents: cfg.code.dynamicWorkflows,
+    conversationId: s.id
+  }
+}
+
+async function launch(rec: Rec): Promise<void> {
+  if (!host) return
+  const cfg = host.config
+  if (getAutoCompact() && rec.work.length > 3) {
+    const s = latestConv(rec)
+    const u = contextUsage(rec.work, s.providerId, s.model)
+    if (u.ratio >= 0.8) await compactSession(rec.state.sessionId, 'auto')
+  }
+  const runId = uid()
+  const sess = latestConv(rec)
+  if (!sess.model) {
+    addSystem(rec, 'error:', 'No model is selected. Pick a model below (load models in Settings › Providers first).')
+    setStatus(rec, 'blocked')
+    commit(rec, { running: false, prepping: null, error: 'No model selected' })
+    persist(rec, true)
+    return
+  }
+  setStatus(rec, 'running')
+  commit(rec, { running: true, runId, startedAt: Date.now(), error: null, prepping: null, stepLabel: null })
+  persist(rec, true)
+  void cfg
+  try {
+    rec.cancel = api.agentRun(buildRequest(rec, runId), (e) => onEvent(rec, runId, e))
+  } catch (err) {
+    onEvent(rec, runId, { type: 'error', error: String((err as Error)?.message || err) })
+    onEvent(rec, runId, { type: 'done', reason: 'error' })
+  }
+}
+
+async function sendInternal(rec: Rec, text: string, attachments?: Attachment[], opts: { msgId?: string } = {}): Promise<void> {
+  const first = !rec.work.some((m) => m.role === 'user')
+  pushMsg(rec, { role: 'user', content: text, id: opts.msgId, attachments: attachments && attachments.length ? attachments : undefined })
+  rec.curIdx = -1
+  const conv = latestConv(rec)
+  if (first && (!conv.title || /^new (session|chat)$/i.test(conv.title.trim()))) { rec.own.title = titleFromPrompt(text); rec.own.autoRenamed = true }
+  commit(rec, { error: null })
+  await launch(rec)
+}
+
+export interface SendOptions { msgId?: string; planMode?: boolean }
+
+/** Send a user message to the session's agent; queues when a run is active. */
+export function sendMessage(session: Conversation, text: string, attachments?: Attachment[], opts: SendOptions = {}): void {
+  const rec = ensureRec(session)
+  rec.baseSnapshot = session
+  if (opts.planMode !== undefined && !rec.state.running) rec.state = { ...rec.state, planMode: opts.planMode }
+  if (rec.state.running || rec.state.prepping) {
+    commit(rec, { queue: [...rec.state.queue, { id: uid(), text, attachments, msgId: opts.msgId }] })
+    return
+  }
+  void sendInternal(rec, text, attachments, opts)
+}
+
+/** First message of a brand-new session; optionally creates a git worktree first. */
+export async function startSession(session: Conversation, text: string, attachments: Attachment[], o: { worktree: boolean; planMode: boolean; msgId?: string }): Promise<void> {
+  const rec = ensureRec(session)
+  rec.baseSnapshot = session
+  rec.state = { ...rec.state, planMode: o.planMode }
+  if (o.worktree && session.cwd && host) {
+    commit(rec, { prepping: 'Creating worktree…' })
+    setStatus(rec, 'running')
+    const res = await api.gitCreateWorktree(session.cwd, host.config.code.branchPrefix + '/' + slugify(text), host.config.code.worktreeLocation)
+    if ('error' in res) {
+      rec.own.worktree = false
+      addSystem(rec, 'notice:warn:', 'Could not create a worktree (' + res.error + '). Continuing in the original folder.')
+    } else {
+      rec.own.worktree = true
+      rec.own.worktreePath = res.path
+      rec.own.branch = res.branch
+      addSystem(rec, 'notice:info:', 'Working in worktree ' + res.path + ' on branch ' + res.branch)
+    }
+    commit(rec, { prepping: null })
+  }
+  await sendInternal(rec, text, attachments, { msgId: o.msgId })
+}
+
+export function stopRun(sessionId: string): void {
+  const rec = recs.get(sessionId)
+  if (!rec) return
+  const wasRunning = rec.state.running
+  try { rec.cancel?.() } catch { /* ignore */ }
+  if (wasRunning) {
+    const subs: Record<string, SubagentState> = {}
+    for (const [k, s] of Object.entries(rec.state.subagents)) subs[k] = s.finished ? s : { ...s, status: 'aborted', finished: true }
+    commit(rec, { subagents: subs })
+    finishRun(rec, 'aborted')
+    rec.state = { ...rec.state, runId: null }
+    emit()
+  }
+}
+
+export function stopTask(sessionId: string, taskId: string): void {
+  const rec = recs.get(sessionId)
+  if (!rec?.state.runId) return
+  void api.stopTask(rec.state.runId, taskId).catch(() => undefined)
+  const sub = rec.state.subagents[taskId]
+  if (sub) commit(rec, { subagents: { ...rec.state.subagents, [taskId]: { ...sub, status: 'aborted', finished: true } } })
+}
+
+export function answerPermission(sessionId: string, id: string, decision: 'allow' | 'allow-always' | 'deny'): void {
+  const rec = recs.get(sessionId)
+  if (!rec) return
+  void api.respondPermission(id, decision)
+  commit(rec, { permissions: rec.state.permissions.filter((p) => p.id !== id) })
+  if (!rec.state.permissions.length && !rec.state.question && !rec.state.plan) { setStatus(rec, 'running'); persist(rec, true) }
+}
+export function answerQuestion(sessionId: string, id: string, answers: Record<string, string> | null): void {
+  const rec = recs.get(sessionId)
+  if (!rec) return
+  void api.respondQuestion(id, answers)
+  commit(rec, { question: null })
+  if (!rec.state.permissions.length && !rec.state.plan) { setStatus(rec, 'running'); persist(rec, true) }
+}
+export function answerPlan(sessionId: string, id: string, decision: 'approve' | 'approve-auto' | 'reject', feedback?: string): void {
+  const rec = recs.get(sessionId)
+  if (!rec) return
+  void api.respondPlan(id, decision, feedback)
+  commit(rec, { plan: null, ...(decision !== 'reject' ? { planMode: false } : {}) })
+  if (!rec.state.permissions.length && !rec.state.question) { setStatus(rec, 'running'); persist(rec, true) }
+}
+
+export function setPlanMode(session: Conversation, on: boolean): void {
+  const rec = ensureRec(session)
+  commit(rec, { planMode: on })
+  if (rec.state.running && rec.state.runId) void api.setPlanMode(rec.state.runId, on).catch(() => undefined)
+}
+
+export function removeQueued(sessionId: string, qid: string): void {
+  const rec = recs.get(sessionId)
+  if (rec) commit(rec, { queue: rec.state.queue.filter((q) => q.id !== qid) })
+}
+export function sendQueuedNow(sessionId: string, qid: string): void {
+  const rec = recs.get(sessionId)
+  if (!rec) return
+  const q = rec.state.queue.find((x) => x.id === qid)
+  if (!q) return
+  commit(rec, { queue: rec.state.queue.filter((x) => x.id !== qid) })
+  if (rec.state.running) { stopRun(sessionId) }
+  void sendInternal(rec, q.text, q.attachments, { msgId: q.msgId })
+}
+
+/** Retry the last user message: drops everything after it (including error notes) and runs again. */
+export function retryLast(session: Conversation): void {
+  const rec = ensureRec(session)
+  if (rec.state.running) return
+  let i = rec.work.length - 1
+  while (i >= 0 && rec.work[i].role !== 'user') i--
+  if (i < 0) return
+  rec.work = rec.work.slice(0, i + 1)
+  rec.dirtyMsgs = true
+  rec.curIdx = -1
+  commit(rec, { error: null })
+  void launch(rec)
+}
+
+/** Continue (empty prompt) is not supported; instead append a plain system note. */
+export function addNote(session: Conversation, text: string, idPrefix = 'notice:info:'): void {
+  const rec = ensureRec(session)
+  addSystem(rec, idPrefix, text)
+  commit(rec, {})
+  persist(rec, true)
+}
+
+/** Replace the session messages from outside the engine (rewind / clear / fork). Only when idle. */
+export function replaceMessages(session: Conversation, messages: ChatMessage[]): void {
+  const rec = ensureRec(session)
+  if (rec.state.running) return
+  rec.work = messages.slice()
+  rec.dirtyMsgs = true
+  rec.curIdx = -1
+  commit(rec, { error: null })
+  persist(rec, true)
+}
+
+/** After an app restart: mark runs that were in flight as interrupted. */
+export function recoverInterrupted(session: Conversation): void {
+  if (recs.has(session.id)) return
+  const hasInFlight = session.messages.some((m) => (m.toolCalls || []).some(isInFlight))
+  if (session.status !== 'running' && session.status !== 'waiting' && !hasInFlight) return
+  const rec = ensureRec(session)
+  finishInFlight(rec, 'Interrupted when the app closed')
+  addSystem(rec, 'notice:warn:', 'This run was interrupted when the app closed. Retry to continue.')
+  setStatus(rec, 'blocked')
+  commit(rec, {})
+  persist(rec, true)
+}
+
+/** Copy sandbox (Cowork) changes back to the project folder, then mark the session applied. */
+export async function applyCowork(session: Conversation): Promise<void> {
+  const rec = recs.get(session.id)
+  const cur = rec ? latestConv(rec) : session
+  try {
+    const r = await api.coworkApply(session.id)
+    if (r.error) {
+      toast({ title: 'Could not apply sandbox changes', body: r.error, kind: 'error' })
+      return
+    }
+    const applied = r.applied || []
+    const skipped = r.skipped || []
+    host?.onSessionChange({ ...cur, sandboxed: true, coworkApplied: true, status: cur.status === 'running' ? cur.status : 'ready' })
+    if (rec) commit(rec, { fileTick: rec.state.fileTick + 1 })
+    toast({
+      title: 'Sandbox changes applied',
+      body: (applied.length ? applied.length + ' file' + (applied.length === 1 ? '' : 's') + ' copied back to the project.' : 'No files needed copying.') + (skipped.length ? ' ' + skipped.length + ' skipped.' : ''),
+      kind: 'success'
+    })
+  } catch (e) {
+    toast({ title: 'Could not apply sandbox changes', body: String((e as Error)?.message || e), kind: 'error' })
+  }
+}
+
+export function liveOf(sessionId: string): LiveState { return recs.get(sessionId)?.state ?? EMPTY_LIVE }
+export function isRunning(sessionId: string): boolean { return !!recs.get(sessionId)?.state.running }
+
+export function useLive(sessionId: string | null | undefined): LiveState {
+  return useSyncExternalStore(subscribeLive, () => (sessionId ? recs.get(sessionId)?.state ?? EMPTY_LIVE : EMPTY_LIVE))
+}
+
+/** Convenience: messages to render for a session (live copy while it is ahead of the persisted one). */
+export function effectiveMessages(session: Conversation, live: LiveState): ChatMessage[] {
+  if (live.sessionId === session.id && (live.running || live.prepping || live.pendingPersist) && live.messages.length) return live.messages
+  return session.messages
+}
+
+export { activeContext, estimateTokens }

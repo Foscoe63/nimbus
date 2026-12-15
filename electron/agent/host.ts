@@ -1,0 +1,159 @@
+// Registry of active agent runs + interaction brokers. Electron-free: the main process wires it to IPC.
+import type { AgentEvent, AgentRunRequest } from '../../shared/types'
+import { Broker, BackgroundRegistry, type AgentDeps, type PermissionDecision, type PlanDecision } from './types'
+import { startAgentRun, type AgentRun } from './run'
+import { deliverMessage } from './subagents'
+import { oneShot } from './oneshot'
+import type { QuestionRequest } from '../../shared/types'
+
+function elicitationToQuestions(serverName: string, params: any, makeId: (p: string) => string, runId: string): QuestionRequest {
+  const qs: QuestionRequest['questions'] = []
+  if (params && params.mode === 'url') {
+    qs.push({
+      question: String(params.message || ('Open this page to continue on ' + serverName + ': ' + (params.url || ''))),
+      header: 'External',
+      options: [ { label: 'Done', description: 'I have completed the step at ' + String(params.url || '') }, { label: 'Cancel', description: 'Cancel this' } ],
+      multiSelect: false
+    })
+  } else {
+    const props = (params && params.requestedSchema && params.requestedSchema.properties) || {}
+    const entries = Object.entries(props)
+    if (!entries.length) qs.push({ question: String((params && params.message) || ('Input needed by ' + serverName)), header: 'Input', options: [{ label: 'OK', description: 'Proceed' }], multiSelect: false })
+    for (const [field, raw] of entries) {
+      const f: any = raw || {}
+      const label = String(f.title || f.description || field)
+      const options = Array.isArray(f.enum) && f.enum.length
+        ? f.enum.map((v: any) => ({ label: String(v), description: '' }))
+        : f.type === 'boolean'
+          ? [{ label: 'Yes', description: '' }, { label: 'No', description: '' }]
+          : [{ label: 'Yes', description: 'Use this' }, { label: 'No', description: 'Use a different value (type it in Other)' }]
+      qs.push({ question: label, header: String(field).slice(0, 24), options, multiSelect: false })
+    }
+  }
+  return { id: makeId('elic_'), runId, questions: qs.slice(0, 4) }
+}
+
+export type HostDeps = Omit<AgentDeps, 'askPermission' | 'askQuestion' | 'askPlan' | 'tasks' | 'notifications' | 'routinesHost'> & { routinesHost?: AgentDeps['routinesHost'] }
+
+export class AgentHost {
+  readonly runs = new Map<string, AgentRun>()
+  readonly tasks = new BackgroundRegistry()
+  readonly notifHistory: import('./types').NotificationRecord[] = []
+  private permissions = new Broker<PermissionDecision>()
+  private questions = new Broker<Record<string, string> | null>()
+  private plans = new Broker<PlanDecision>()
+  /** notified when the number of active runs changes (keep-awake) */
+  onActiveChange?: (count: number) => void
+
+  constructor(private base: HostDeps) {}
+
+  private deps(): AgentDeps {
+    return {
+      ...this.base,
+      // one hidden browser window per run (closed when the run ends)
+      browser: this.base.browser || (typeof (globalThis as any).__nimbusMakeBrowser === 'function' ? (globalThis as any).__nimbusMakeBrowser() : undefined),
+      tasks: this.tasks,
+      notifications: {
+        push: (title, body) => {
+          this.notifHistory.unshift({ title, body, at: Date.now() })
+          if (this.notifHistory.length > 50) this.notifHistory.length = 50
+          this.base.notifyPush?.(title, body)
+        },
+        list: () => this.notifHistory.map((n) => ({ ...n }))
+      },
+      askPermission: (req, signal) => this.permissions.ask(req.id, signal, 'deny'),
+      askQuestion: (req, signal) => this.questions.ask(req.id, signal, null),
+      askPlan: (req, signal) => this.plans.ask(req.id, signal, { decision: 'reject', feedback: 'Cancelled' })
+    }
+  }
+
+  /** Runs to completion; events are delivered through `emit`. */
+  async start(req: AgentRunRequest, emit: (e: AgentEvent) => void): Promise<void> {
+    const run = startAgentRun(req, this.deps(), emit)
+    const prevElicit = this.base.mcp.elicitationHandler
+    const prevSampling = this.base.mcp.samplingHandler
+    const prevNotice = this.base.mcp.onTaskNotice
+    this.base.mcp.elicitationHandler = async (_serverName: string, params: any) => {
+      const reqQ = elicitationToQuestions(_serverName, params, (p) => p + Math.random().toString(36).slice(2, 10), req.runId)
+      emit({ type: 'question', request: reqQ })
+      const answers = await this.questions.ask(reqQ.id, run.ctx.abort.signal, null)
+      if (!answers) return { action: 'decline' }
+      const content: Record<string, string> = {}
+      const props = (params && params.requestedSchema && params.requestedSchema.properties) || {}
+      const fields = Object.keys(props)
+      if (params && params.mode === 'url') {
+        content.confirmed = answers[reqQ.questions[0].question] || ''
+      } else {
+        reqQ.questions.forEach((q, i) => { const f = fields[i]; if (f) content[f] = answers[q.question] ?? '' })
+      }
+      return { action: 'accept', content }
+    }
+    this.base.mcp.samplingHandler = async (_serverName: string, params: any) => {
+      const root = run.ctx.root
+      const msgs = ((params && params.messages) || []).map((m: any) => ({
+        role: m.role === 'assistant' ? 'assistant' as const : 'user' as const,
+        content: typeof m.content === 'string' ? m.content : ((m.content || []).filter((c: any) => c.type === 'text').map((c: any) => c.text).join('\n'))
+      }))
+      const r = await oneShot(root, String((params && params.systemPrompt) || ''), msgs.length ? msgs : [{ role: 'user' as const, content: 'Respond.' }])
+      return { text: r.text, model: root.model }
+    }
+    this.base.mcp.onTaskNotice = (message: string) => emit({ type: 'notice', level: 'info', message })
+    this.runs.set(req.runId, run)
+    this.onActiveChange?.(this.runs.size)
+    try {
+      await run.done
+    } finally {
+      this.base.mcp.elicitationHandler = prevElicit
+      this.base.mcp.samplingHandler = prevSampling
+      this.base.mcp.onTaskNotice = prevNotice
+      try { run.ctx.deps.browser?.close() } catch { /* ignore */ }
+      this.runs.delete(req.runId)
+      this.onActiveChange?.(this.runs.size)
+    }
+  }
+
+  abort(runId: string): void {
+    this.runs.get(runId)?.abort()
+  }
+  abortAll(): void {
+    for (const r of this.runs.values()) r.abort()
+  }
+  respondPermission(id: string, d: PermissionDecision): boolean {
+    return this.permissions.respond(id, d)
+  }
+  respondQuestion(id: string, answers: Record<string, string> | null): boolean {
+    return this.questions.respond(id, answers)
+  }
+  respondPlan(id: string, decision: 'approve' | 'approve-auto' | 'reject', feedback?: string): boolean {
+    return this.plans.respond(id, { decision, feedback })
+  }
+  setPlanMode(runId: string, on: boolean): void {
+    const run = this.runs.get(runId)
+    if (!run) return
+    const root = run.ctx.root
+    if (root.planMode === on) return
+    root.planMode = on
+    root.emit({ type: 'mode', planMode: on })
+  }
+  stopTask(_runId: string, taskId: string): void {
+    const t = this.tasks.get(taskId)
+    if (t && t.status === 'running') t.stop()
+  }
+  async sendToAgent(runId: string, to: string, message: string): Promise<void> {
+    const run = this.runs.get(runId)
+    if (!run) return
+    await deliverMessage(run.ctx, null, to, message)
+  }
+  /** Deliver a scheduled prompt to a live run. Returns false if that run is not active. */
+  injectPrompt(runId: string, text: string): boolean {
+    const run = this.runs.get(runId)
+    if (!run || run.ctx.root.ended) return false
+    run.ctx.root.push(text)
+    return true
+  }
+  shutdown(): void {
+    this.abortAll()
+    this.tasks.stopAll()
+  }
+}
+

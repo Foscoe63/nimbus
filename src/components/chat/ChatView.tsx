@@ -1,0 +1,391 @@
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { ArrowDown, CircleHelp, ClipboardList, Download, Ellipsis, Folder, MessagesSquare, ShieldAlert } from 'lucide-react'
+import { Button, IconButton, Menu, toast, type MenuItem } from '../common'
+import { api } from '../../lib/api'
+import { Markdown } from '../../lib/markdown'
+import type { AppConfig, Attachment, Conversation, Effort, PermissionMode, PlanRequest, PermissionRequest, Project, QuestionRequest } from '../../lib/types'
+import type { ConvInteraction, InteractionKind } from './useChatEngine'
+import { PageHeader } from '../shell/PageHeader'
+import { Composer, type ComposerHandle } from './Composer'
+import { ModelPicker, PermissionPicker } from './Pickers'
+import { Message } from './Message'
+import { TypingIndicator } from './TypingIndicator'
+import { NimbusMark } from './NimbusMark'
+import { runModCommand, useModsInfo } from '../mods/store'
+import { ModBand, ModStatusLine } from '../mods/ModsChrome'
+import { ArtifactsContext } from './CodeBlock'
+
+export interface ChatViewProps {
+  config: AppConfig
+  conv: Conversation
+  project?: Project
+  streaming: boolean
+  models: Record<string, string[]>
+  loadingModels: boolean
+  menuItems: MenuItem[]
+  sideChatOpen: boolean
+  onSend(text: string, attachments: Attachment[]): boolean
+  onStop(): void
+  onRetry(convId: string, index: number): void
+  onEdit(convId: string, index: number, text: string): void
+  onDelete(convId: string, index: number): void
+  onRename(convId: string, title: string): void
+  onExport(): void
+  onToggleSideChat(): void
+  onPickModel(providerId: string, model: string): void
+  onEffort(e: Effort): void
+  onPermission(m: PermissionMode): void
+  onLoadModels(): void
+  onManageProviders(): void
+  onAddFolder(): void
+  onToggleMemory(on: boolean): void
+  onWarn(message: string): void
+  interaction?: ConvInteraction | null
+  onInteractionDone(kind: InteractionKind): void
+}
+
+/** An open Chat conversation: header, transcript, docked composer. */
+export const ChatView = forwardRef<ComposerHandle, ChatViewProps>(function ChatView(p, ref) {
+  const { conv, config } = p
+  const inner = useRef<ComposerHandle>(null)
+  const modInfo = useModsInfo()
+  useImperativeHandle(ref, () => ({
+    focus: () => inner.current?.focus(),
+    setText: (t) => inner.current?.setText(t),
+    addAttachments: (a) => inner.current?.addAttachments(a),
+    pickFiles: async () => { await inner.current?.pickFiles() }
+  }), [])
+
+  const scroller = useRef<HTMLDivElement>(null)
+  const stick = useRef(true)
+  const [away, setAway] = useState(false)
+
+  const msgs = useMemo(() => conv.messages.map((m, i) => ({ m, i })).filter((x) => x.m.role === 'user' || x.m.role === 'assistant'), [conv.messages])
+  const last = conv.messages[conv.messages.length - 1]
+
+  const toBottom = useCallback((smooth = false) => {
+    const el = scroller.current
+    if (!el) return
+    el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' })
+  }, [])
+
+  useLayoutEffect(() => {
+    stick.current = true
+    setAway(false)
+    toBottom()
+  }, [conv.id, toBottom])
+
+  useLayoutEffect(() => {
+    if (stick.current) toBottom()
+  }, [conv.messages, p.streaming, toBottom])
+
+  const onScroll = (): void => {
+    const el = scroller.current
+    if (!el) return
+    const near = el.scrollHeight - el.scrollTop - el.clientHeight < 90
+    stick.current = near
+    setAway((a) => (a === !near ? a : !near))
+  }
+
+  const send = (text: string, atts: Attachment[]): boolean => {
+    // A mod's slash command runs in the host instead of going to the model.
+    if (!atts.length) {
+      const mm = /^\/([\w-]+)(?:\s+([\s\S]*))?$/.exec(text.trim())
+      const mc = mm ? modInfo.commands.find((c) => c.name === mm[1]) : undefined
+      if (mm && mc) {
+        void runModCommand(mc.plugin, mc.name, (mm[2] || '').trim()).then((r) => {
+          if (r.text.trim()) toast({ title: '/' + mc.name, body: r.text, kind: 'info', duration: 8000 })
+        })
+        return true
+      }
+    }
+    if (config.appearance.scrollToBottomOnSend) {
+      stick.current = true
+      requestAnimationFrame(() => toBottom(true))
+    }
+    return p.onSend(text, atts)
+  }
+
+  const { onRetry, onEdit, onDelete } = p
+  const retry = useCallback((i: number) => onRetry(conv.id, i), [onRetry, conv.id])
+  const edit = useCallback((i: number, t: string) => onEdit(conv.id, i, t), [onEdit, conv.id])
+  const del = useCallback((i: number) => onDelete(conv.id, i), [onDelete, conv.id])
+
+  const [renaming, setRenaming] = useState(false)
+  const [draft, setDraft] = useState(conv.title)
+  useEffect(() => { setRenaming(false) }, [conv.id])
+  const commitRename = (): void => {
+    setRenaming(false)
+    const t = draft.trim()
+    if (t && t !== conv.title) p.onRename(conv.id, t)
+  }
+
+  const lastIdx = msgs.length ? msgs[msgs.length - 1].i : -1
+  const waitingForReply = p.streaming && last?.role === 'user'
+
+  return (
+    <div className="ch-view">
+      <PageHeader
+        left={
+          <>
+            {renaming ? (
+              <input
+                className="ch-title-input"
+                autoFocus
+                value={draft}
+                aria-label="Conversation title"
+                onChange={(e) => setDraft(e.target.value)}
+                onBlur={commitRename}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') commitRename()
+                  if (e.key === 'Escape') { e.stopPropagation(); setRenaming(false) }
+                }}
+              />
+            ) : (
+              <button type="button" className="ch-title" title="Rename" onClick={() => { setDraft(conv.title); setRenaming(true) }}>
+                {conv.title}
+              </button>
+            )}
+            {p.project && (
+              <span className="ch-project-tag" title={p.project.path || p.project.name}>
+                <Folder size={13} /> {p.project.name}
+              </span>
+            )}
+            <Menu
+              placement="bottom-start"
+              items={p.menuItems}
+              trigger={(t) => <IconButton label="Conversation actions" icon={<Ellipsis size={17} />} {...(t as object)} />}
+            />
+          </>
+        }
+        right={
+          <>
+            <IconButton label="Export as Markdown" icon={<Download size={16} />} onClick={p.onExport} />
+            <IconButton label="Side chat" icon={<MessagesSquare size={16} />} active={p.sideChatOpen} shortcut="CommandOrControl+;" onClick={p.onToggleSideChat} />
+          </>
+        }
+      />
+      <div className="ch-scroll" ref={scroller} onScroll={onScroll} role="log" aria-live="polite" aria-label="Conversation">
+        <ArtifactsContext.Provider value={config.capabilities.artifacts}>
+          <div className="ch-thread">
+            {msgs.map(({ m, i }) => {
+              if (m.role === 'assistant' && !m.content && !(p.streaming && i === lastIdx)) return null
+              return (
+                <Message
+                  key={m.id || i}
+                  message={m}
+                  index={i}
+                  isLast={i === lastIdx}
+                  streaming={p.streaming && i === lastIdx && m.role === 'assistant'}
+                  busy={p.streaming}
+                  onRetry={retry}
+                  onEdit={edit}
+                  onDelete={del}
+                />
+              )
+            })}
+            {waitingForReply && (
+              <div className="ch-msg is-assistant">
+                <div className="ch-avatar" aria-hidden="true"><NimbusMark size={20} /></div>
+                <div className="ch-assistant-body"><TypingIndicator /></div>
+              </div>
+            )}
+          </div>
+        </ArtifactsContext.Provider>
+      </div>
+      {p.interaction?.notices?.map((n, i) => (
+        <div key={i} className="ch-notice">{n}</div>
+      ))}
+      {p.interaction?.permission && (
+        <PermissionCard req={p.interaction.permission} onDone={() => p.onInteractionDone('permission')} />
+      )}
+      {p.interaction?.question && (
+        <QuestionCard req={p.interaction.question} onDone={() => p.onInteractionDone('question')} />
+      )}
+      {p.interaction?.plan && (
+        <PlanCard req={p.interaction.plan} onDone={() => p.onInteractionDone('plan')} />
+      )}
+      {away && (
+        <button type="button" className="ch-jump" onClick={() => { stick.current = true; toBottom(true) }} aria-label="Scroll to latest">
+          <ArrowDown size={16} />
+        </button>
+      )}
+      <div className="ch-dock">
+        <div className="ch-dock-inner">
+          <ModBand />
+          <Composer
+            ref={inner}
+            convId={conv.id}
+            variant="dock"
+            placeholder="Reply to Nimbus…"
+            config={config}
+            streaming={p.streaming}
+            autoFocus
+            onSend={send}
+            onStop={p.onStop}
+            onAddFolder={p.onAddFolder}
+            onToggleMemory={p.onToggleMemory}
+            onWarn={p.onWarn}
+          />
+          <ModStatusLine />
+          <div className="cm-row">
+            <span className="ch-disclaimer">Nimbus can make mistakes. Check important information.</span>
+            <span className="nb-spacer" />
+            <ModelPicker
+              config={config}
+              models={p.models}
+              providerId={conv.providerId}
+              model={conv.model}
+              effort={conv.effort || config.defaults.effort}
+              loading={p.loadingModels}
+              placement="top-end"
+              onPick={p.onPickModel}
+              onEffort={p.onEffort}
+              onLoadModels={p.onLoadModels}
+              onManageProviders={p.onManageProviders}
+            />
+            <PermissionPicker value={conv.permissionMode || config.defaults.permissionMode} onChange={p.onPermission} placement="top-end" />
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+})
+
+function PermissionCard({ req, onDone }: { req: PermissionRequest; onDone(): void }) {
+  const act = (decision: 'allow' | 'allow-always' | 'deny'): void => {
+    onDone()
+    void api.respondPermission(req.id, decision)
+  }
+  return (
+    <div className="ch-ix" role="alertdialog" aria-label="Permission request">
+      <div className="ch-ix-head">
+        <ShieldAlert size={16} className="ch-ix-icon" />
+        <span className="ch-ix-title">Allow {req.tool}?</span>
+      </div>
+      <p className="ch-ix-body">{req.summary}</p>
+      <div className="ch-ix-actions">
+        <Button size="sm" variant="danger" onClick={() => act('deny')}>Deny</Button>
+        <span className="nb-spacer" />
+        <Button size="sm" onClick={() => act('allow-always')}>Always allow</Button>
+        <Button size="sm" variant="primary" onClick={() => act('allow')}>Allow once</Button>
+      </div>
+    </div>
+  )
+}
+
+function QuestionCard({ req, onDone }: { req: QuestionRequest; onDone(): void }) {
+  const [sel, setSel] = useState<Record<number, string[]>>({})
+  const [otherOn, setOtherOn] = useState<Record<number, boolean>>({})
+  const [otherText, setOtherText] = useState<Record<number, string>>({})
+
+  const answersFor = (qi: number): string[] => {
+    const parts = [...(sel[qi] || [])]
+    if (otherOn[qi] && (otherText[qi] || '').trim()) parts.push(otherText[qi].trim())
+    return parts
+  }
+  const complete = req.questions.every((_, qi) => answersFor(qi).length > 0)
+
+  const submit = (): void => {
+    const answers: Record<string, string> = {}
+    req.questions.forEach((q, qi) => {
+      const parts = answersFor(qi)
+      answers[q.question] = q.multiSelect ? parts.join(', ') : parts[0] || ''
+    })
+    onDone()
+    void api.respondQuestion(req.id, answers)
+  }
+  const dismiss = (): void => {
+    onDone()
+    void api.respondQuestion(req.id, null)
+  }
+
+  const pick = (qi: number, label: string, multi: boolean): void => {
+    setSel((cur) => {
+      if (multi) {
+        const arr = cur[qi] || []
+        return { ...cur, [qi]: arr.includes(label) ? arr.filter((x) => x !== label) : [...arr, label] }
+      }
+      return { ...cur, [qi]: [label] }
+    })
+  }
+
+  return (
+    <div className="ch-ix" role="group" aria-label="Question from Nimbus">
+      <div className="ch-ix-head">
+        <CircleHelp size={16} className="ch-ix-icon" />
+        <span className="ch-ix-title">Nimbus has a question</span>
+        <span className="nb-spacer" />
+        <IconButton label="Dismiss question" icon={<span aria-hidden="true">×</span>} tooltip={false} onClick={dismiss} />
+      </div>
+      {req.questions.map((q, qi) => (
+        <div key={qi} className="ch-ix-q">
+          <p className="ch-ix-qtext">{q.question}</p>
+          <div className="ch-ix-opts">
+            {q.options.map((o) => {
+              const on = (sel[qi] || []).includes(o.label)
+              return (
+                <button
+                  key={o.label}
+                  type="button"
+                  className={'ch-ix-opt' + (on ? ' is-on' : '')}
+                  aria-pressed={on}
+                  onClick={() => pick(qi, o.label, q.multiSelect)}
+                >
+                  <span className="ch-ix-opt-label">{o.label}</span>
+                  {o.description && <span className="ch-ix-opt-desc">{o.description}</span>}
+                </button>
+              )
+            })}
+            <button
+              type="button"
+              className={'ch-ix-opt' + (otherOn[qi] ? ' is-on' : '')}
+              aria-pressed={!!otherOn[qi]}
+              onClick={() => setOtherOn((cur) => ({ ...cur, [qi]: !cur[qi] }))}
+            >
+              <span className="ch-ix-opt-label">Other</span>
+            </button>
+          </div>
+          {otherOn[qi] && (
+            <input
+              className="ch-ix-other"
+              value={otherText[qi] || ''}
+              placeholder="Type your answer…"
+              aria-label="Other answer"
+              onChange={(e) => setOtherText((cur) => ({ ...cur, [qi]: e.target.value }))}
+            />
+          )}
+        </div>
+      ))}
+      <div className="ch-ix-actions">
+        <Button size="sm" variant="ghost" onClick={dismiss}>Dismiss</Button>
+        <span className="nb-spacer" />
+        <Button size="sm" variant="primary" disabled={!complete} onClick={submit}>Submit</Button>
+      </div>
+    </div>
+  )
+}
+
+function PlanCard({ req, onDone }: { req: PlanRequest; onDone(): void }) {
+  const act = (decision: 'approve' | 'approve-auto' | 'reject'): void => {
+    onDone()
+    void api.respondPlan(req.id, decision)
+  }
+  return (
+    <div className="ch-ix" role="group" aria-label="Plan approval">
+      <div className="ch-ix-head">
+        <ClipboardList size={16} className="ch-ix-icon" />
+        <span className="ch-ix-title">Plan ready for your approval</span>
+      </div>
+      <div className="ch-ix-plan ch-prose">
+        <Markdown content={req.plan} />
+      </div>
+      <div className="ch-ix-actions">
+        <Button size="sm" variant="danger" onClick={() => act('reject')}>Reject</Button>
+        <span className="nb-spacer" />
+        <Button size="sm" onClick={() => act('approve-auto')}>Approve automatically</Button>
+        <Button size="sm" variant="primary" onClick={() => act('approve')}>Approve</Button>
+      </div>
+    </div>
+  )
+}

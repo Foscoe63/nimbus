@@ -1,0 +1,210 @@
+<div align="center">
+
+<img src="src/assets/nimbus-icon.png" alt="Nimbus icon" width="128" height="128">
+
+# ☁️ Nimbus
+
+**A local-first AI workspace for macOS — chat, code, agents, and mods, powered by the models you already run.**
+
+[![macOS](https://img.shields.io/badge/macOS-Apple%20Silicon-black?logo=apple&logoColor=white)](https://www.apple.com/macos/)
+[![Electron](https://img.shields.io/badge/Electron-45-47848F?logo=electron&logoColor=white)](https://www.electronjs.org/)
+[![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)](https://react.dev/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-7-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![Version](https://img.shields.io/badge/version-0.1.0-blue)](#)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
+</div>
+
+> **Your keys, your models, your machine.** Nimbus connects to the providers you already use — local servers like LM Studio and Ollama, or cloud APIs with your own keys — and keeps your conversations, config, and files on your Mac. No account, no subscription, no lock-in.
+
+---
+
+## 📑 Contents
+
+- [✨ What is Nimbus?](#-what-is-nimbus)
+- [📸 Screenshots](#-screenshots)
+- [🚀 Features](#-features)
+- [🔌 Providers](#-providers)
+- [🧩 Mods](#-mods)
+- [📦 Install](#-install)
+- [🛠️ Development](#️-development)
+- [❓ FAQ](#-faq)
+- [📄 License](#-license)
+
+---
+
+## ✨ What is Nimbus?
+
+Nimbus is a native macOS desktop app for working with AI — chatting, writing and debugging code, browsing the web, running scheduled tasks, and building little interface helpers called **mods**. It is built around a real agent engine: the same tools, permissions, subagents, and MCP support work in Chat *and* in Code, so a conversation can go from a question to reading your files, running a build, and fixing what's broken without leaving the app.
+
+Point it at a local model server and it runs fully offline. Point it at Anthropic, OpenRouter, or any OpenAI-compatible endpoint with your own API key and it runs in the cloud. Either way, prompt caching is handled for you where the provider supports it, so long chats don't re-send (and re-pay for) their whole history on every turn.
+
+---
+
+## 📸 Screenshots
+
+| Chat | Settings → Mods |
+| :---: | :---: |
+| ![Nimbus chat home](docs/screenshots/chat.png) | ![Nimbus Mods settings](docs/screenshots/mods-settings.png) |
+
+---
+
+## 🚀 Features
+
+### 💬 Chat
+
+- Agent-backed conversations with streaming replies, thinking, attachments, and tool use — Chat can read/write files, fetch pages, and call MCP tools when the task needs it.
+- Projects to group related chats, a library of saved conversations and artifacts, search, and a Quick Entry capture window.
+- A model picker grouped by provider — expand or collapse each provider's section, search across models, and pick an effort level (Low / Medium / High), remembered per provider.
+
+### 🧑‍💻 Code mode
+
+- Sessions scoped to a folder, with git status/diffs, worktrees, an integrated terminal, and file previews.
+- Plan mode, permission modes (manual, auto, accept-edits, don't-ask, bypass), an auto-approval safety classifier, hooks (PreToolUse/PostToolUse/SessionStart/…), and a Bash sandbox (Seatbelt: off / sandbox / strict).
+- Multiple transcript views (normal, focus, thinking, verbose), rewind, fork, side questions (`/btw`), and context compaction when chats get long.
+
+### 🤖 Agents & subagents
+
+- Built-in agents — `general-purpose`, `Explore`, `Plan`, `fork` — plus your own markdown agents from `~/.nimbus/agents`, project folders, and plugins.
+- Parallel subagents (background runs report back when done), agent teams with direct messaging, and dynamic workflows with journaled resume.
+- Custom agents can restrict tools, run read-only, or isolate in a worktree or over SSH.
+
+### 🛠️ Tools & MCP
+
+- 44+ built-in tools: files, shell, search, web, browser, computer control, screen capture, LSP, tasks, memory, goals, workflows, iOS Simulator, and more.
+- Full MCP client: stdio, Streamable HTTP, and legacy SSE servers; per-tool policies (allow / ask / deny); resources, prompts, elicitation, and sampling.
+- Built-in Google connectors — Gmail, Google Calendar, and Drive — as internal MCP servers, using **your own** Google OAuth client (Desktop app type) from Settings → Plugins. Tokens stay on disk with owner-only permissions.
+
+### 🧩 Plugins, Skills & Agents
+
+- A Plugins page for MCP servers, connectors, skills, and agents, with colored sections, per-server tool policies, and bulk controls.
+- Claude-layout compatible: Nimbus discovers plugins, skills, and agents in `~/.claude` (and GrizzyCode's folders) read-only, alongside its own `~/.nimbus` folders. Claude desktop/Code config can be imported into Nimbus from Settings.
+- Create, import, and delete skills from the UI; agents and skills can also be authored as files.
+
+### 🎛️ Mods
+
+Mods are small sandboxed programs — panels, status bars, slash commands, and prompt helpers that hook around your chats, in the Claude Code mod format. See [🧩 Mods](#-mods) below and [`docs/MODS.md`](docs/MODS.md).
+
+### 🎨 Appearance & themes
+
+- Light and dark interface themes plus a deep bench of code themes — including the coffee set: **Shades of Coffee**, **Morning Brew — Dark Roast**, and **Pumpkin Hearth**. Picking a code theme tints the whole app chrome.
+- A “New look (Beta)” density toggle, resizable sidebars (drag, double-click to reset), interface/response fonts, text sizes, zoom, motion and contrast controls.
+
+### ⏰ Routines, notifications & more
+
+- **Routines:** scheduled tasks (daily, weekly, on folder changes, webhook, …) that run headlessly and report back as chats, with a template gallery.
+- Notifications with quiet hours, break reminders, keep-awake, login item, menu-bar tray, and `nimbus://` deep links.
+- **Design tab & artifacts:** slides, documents, sheets, data views, and little interactive tools, with reusable templates.
+- **iOS Simulator pane:** list/boot/erase devices, install and launch apps, and screenshot — from the UI or through agent tools.
+
+---
+
+## 🔌 Providers
+
+Bring your own key (or none, for local servers). Switch providers and models per chat or session.
+
+| Provider | Type | Notes |
+| :--- | :--- | :--- |
+| **LM Studio** | Local | `http://localhost:1234/v1` by default |
+| **Ollama** | Local | Any Ollama OpenAI-compatible endpoint |
+| **oMLX** | Local | `http://127.0.0.1:8000/v1` by default |
+| **OpenCode** | Cloud/local gateway | OpenCode Zen endpoint |
+| **OpenRouter** | Cloud | 300k+ models, `prompt_cache_key` supported |
+| **Anthropic** | Cloud | Native API with prompt-cache breakpoints |
+| **Custom** | OpenAI-compatible | Any endpoint speaking the OpenAI chat API |
+
+> ⚡ **Prompt caching:** Nimbus splits the system prompt into a stable static prefix and a dynamic suffix, marks cache breakpoints for Anthropic, and sends `prompt_cache_key` to OpenAI/OpenRouter — so repeat turns read from cache instead of re-sending everything. The Details pane shows the split (`X cached · Y new`). Oversized tool output spills to files you can read back instead of being truncated away.
+
+---
+
+## 🧩 Mods
+
+Mods add panels, status bars, commands and helpers around your chats, in the same format as Claude Code mods — so mods installed there appear in Nimbus too, and can be **ported** into Nimbus's own `~/.nimbus/mods/` folder to edit and delete here. Type `/mods` in any chat or code session to open the switchboard.
+
+```tsx
+// ~/.nimbus/mods/hello/hooks/register.tsx
+export const register = (on) => {
+  on('session.start', async ($, e, next) => {
+    await $.command.register({ name: 'hello', description: 'Say hello from your mod' })
+    return next(e)
+  })
+  on('command.run', { command: 'hello' }, async () => ({ text: 'Hello from your mod 👋' }))
+}
+```
+
+Mods run sandboxed (one worker each; no Node, no `require`), hook events like `prompt.submit`, `tool.call`, and `ui.render`, and get a `$` API for UI, session, model, files, processes, and per-mod storage. **Mods are programs** — only turn on ones you trust. Full details: [`docs/MODS.md`](docs/MODS.md).
+
+---
+
+## 📦 Install
+
+**From source** (macOS, Apple Silicon):
+
+```bash
+git clone <this-repo> Nimbus
+cd Nimbus
+npm install
+npm run dist:app        # builds the app into dist/mac-arm64/
+cp -R dist/mac-arm64/Nimbus.app /Applications/
+```
+
+Then launch **Nimbus** from `/Applications`, open **Settings → Providers**, and add your server or API key:
+
+- **Local:** start LM Studio / Ollama / oMLX, load a model, done — no key needed.
+- **Cloud:** paste your key for Anthropic, OpenRouter, OpenCode, or your own OpenAI-compatible endpoint.
+
+> 💡 Coming from Claude? Nimbus can import your Claude desktop and Claude Code configuration (MCP servers and hooks) from Settings — your existing setup carries over.
+
+---
+
+## 🛠️ Development
+
+**Prerequisites:** Node.js LTS and npm. macOS with Xcode Command Line Tools (for `zip`/`unzip` used by mod export/install).
+
+| Command | What it does |
+| :--- | :--- |
+| `npm run dev` | Launch the app in development mode with hot reload |
+| `npm run typecheck` | Type-check renderer + main process (both must pass) |
+| `npm run build` | Production bundle into `out/` |
+| `npm run dist:app` | Build + package `Nimbus.app` (macOS arm64, unpackaged dir) |
+
+**Project layout**
+
+```
+electron/   Main process: agent engine, providers, MCP, mods host, services, IPC
+shared/     Types and defaults shared between main and renderer
+src/        React renderer (Chat, Code, Settings, Mods, Design, Library)
+docs/       MODS.md and other documentation
+```
+
+The agent engine (prompts, tool loop, permissions, subagents, workflows) lives in `electron/agent/`; the mod host (discovery, sandbox workers, `$` API, lifecycle) lives in `electron/mods/` with glue in `electron/services/modsGlue.ts`.
+
+---
+
+## ❓ FAQ
+
+**Where does my data live?**
+Config in `nimbus-config.json` and conversations alongside it in the app's user-data folder (or your chosen storage folder). Your Nimbus home is `~/.nimbus/` (mods, skills, agents, mod data). Local-model chats never leave the machine; cloud chats go only to the provider **you** configured.
+
+**Which models can I use?**
+Anything your provider serves: local models from LM Studio/Ollama/oMLX, Anthropic models, OpenRouter's catalog, OpenCode Zen, or any OpenAI-compatible endpoint. Use **Load models** in the picker to fetch a provider's list.
+
+**Can I bring my Claude Code plugins, skills, and mods?**
+Yes. Nimbus discovers Claude-layout plugins/skills/agents in `~/.claude` and Claude Code mods in `~/.claude/mods` (plus GrizzyCode's folders) read-only. Use **Port to Nimbus…** on a mod card to copy it into `~/.nimbus/mods/` where you can edit it; nothing is ever written back into `~/.claude` by Nimbus mods.
+
+**Is Nimbus affiliated with Anthropic?**
+No. Nimbus is an independent, local-first client that works with many providers; “Claude” names above refer to the provider and to the open plugin/mod formats it can read.
+
+---
+
+## 📄 License
+
+Released under the **MIT License** — see [`LICENSE`](LICENSE).
+
+<div align="center">
+
+---
+
+☁️ **Nimbus** — your models, your machine, your mods.
+
+</div>

@@ -1,0 +1,249 @@
+// Connects the mod host to the rest of the app: the services a mod can call, and the IPC the renderer uses.
+import fs from 'node:fs'
+import path from 'node:path'
+import crypto from 'node:crypto'
+import { app, BrowserWindow, dialog, shell } from 'electron'
+import type { IpcMainInvokeEvent } from 'electron'
+import { modHost, NATIVE_DIR, type ModEnv } from '../mods/host'
+import * as author from '../mods/author'
+import { modsBridge } from '../mods/bridge'
+import { dataDir, getConfigSync } from '../store'
+import { updateConfig } from './appConfig'
+import { broadcast } from './windows'
+import { notify } from './notify'
+import { log } from './log'
+import { mcpManager } from './agentHost'
+import { oneShot } from '../agent/oneshot'
+import { STATIC_TOOLS } from '../agent/tools'
+import type { Conversation } from '../../shared/types'
+// @ts-ignore - raw text asset bundled into the main process
+import seedRegister from '../mods-seed/mods/hooks/register.tsx?raw'
+// @ts-ignore - raw text asset bundled into the main process
+import seedHooks from '../mods-seed/mods/hooks/hooks.json?raw'
+// @ts-ignore - raw text asset bundled into the main process
+import seedPlugin from '../mods-seed/mods/.claude-plugin/plugin.json?raw'
+// @ts-ignore - raw text asset bundled into the main process
+import seedSkill from '../mods-seed/mod-authoring/SKILL.md?raw'
+
+const ZERO = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }
+const textOf = (v: any): string => (typeof v === 'string' ? v : Array.isArray(v) ? v.map((b: any) => b.text || '').join('\n') : String(v || ''))
+const usageOf = (u: any): any => ({ input_tokens: u?.inputTokens || 0, output_tokens: u?.outputTokens || 0, cache_read_input_tokens: u?.cacheReadTokens || 0, cache_creation_input_tokens: u?.cacheCreationTokens || 0 })
+
+const asks = new Map<string, { resolve: (v: string) => void; reject: (e: Error) => void }>()
+
+// Conversations, cached by file mtime (the store keeps its own async cache; mods read synchronously).
+let convCache: { mtime: number; list: Conversation[] } = { mtime: 0, list: [] }
+function conversationById(id: string): Conversation | null {
+  try {
+    const file = path.join(dataDir(), 'nimbus-conversations.json')
+    const mt = fs.statSync(file).mtimeMs
+    if (mt !== convCache.mtime) convCache = { mtime: mt, list: JSON.parse(fs.readFileSync(file, 'utf8')) }
+  } catch { /* keep last cache */ }
+  return convCache.list.find((c) => c.id === id) || null
+}
+
+function fullPath(): string {
+  const home = app.getPath('home')
+  const extra = ['/opt/homebrew/bin', '/usr/local/bin', path.join(home, '.local/bin'), path.join(home, '.nimbus/bin'), path.join(home, '.bun/bin')]
+  const cur = process.env.PATH || ''
+  return [cur, ...extra.filter((p) => !cur.split(':').includes(p))].join(':')
+}
+
+// Seed the /mods switchboard mod into Nimbus's own mods folder on first run (only if absent everywhere, so a
+// Claude/GrizzyCode switchboard keeps serving and nothing is overwritten).
+function seedSwitchboard(): void {
+  try {
+    const dest = path.join(NATIVE_DIR, 'mods')
+    if (fs.existsSync(path.join(dest, '.claude-plugin', 'plugin.json'))) return
+    const home = app.getPath('home')
+    if (fs.existsSync(path.join(home, '.GrizzyCode', 'mods', 'mods', '.claude-plugin', 'plugin.json'))) return
+    if (fs.existsSync(path.join(home, '.claude', 'mods', 'mods', '.claude-plugin', 'plugin.json'))) return
+    fs.mkdirSync(path.join(dest, 'hooks'), { recursive: true })
+    fs.mkdirSync(path.join(dest, '.claude-plugin'), { recursive: true })
+    fs.writeFileSync(path.join(dest, 'hooks', 'register.tsx'), String(seedRegister))
+    fs.writeFileSync(path.join(dest, 'hooks', 'hooks.json'), String(seedHooks))
+    fs.writeFileSync(path.join(dest, '.claude-plugin', 'plugin.json'), String(seedPlugin))
+  } catch (e) { log.warn('mod switchboard seed failed', e) }
+}
+
+// Seed the bundled mod-authoring skill into ~/.nimbus/skills on first run (discovered like any user skill).
+function seedModAuthoringSkill(): void {
+  try {
+    const home = app.getPath('home')
+    if (fs.existsSync(path.join(home, '.claude', 'skills', 'mod-authoring', 'SKILL.md'))) return
+    const dest = path.join(home, '.nimbus', 'skills', 'mod-authoring', 'SKILL.md')
+    if (fs.existsSync(dest)) return
+    fs.mkdirSync(path.dirname(dest), { recursive: true })
+    fs.writeFileSync(dest, String(seedSkill))
+  } catch (e) { log.warn('mod-authoring skill seed failed', e) }
+}
+
+function modelRoute(req: any): { providerId: string; model: string; baseURL?: string; apiKey?: string } {
+  const cfg = getConfigSync()
+  const want = String(req.model || '')
+  const hit = Object.keys(cfg.providers).find((id) => want.startsWith(id + ':'))
+  const providerId = hit || cfg.defaults.providerId || cfg.defaultProviderId
+  const prov = (cfg.providers[providerId] || {}) as { baseURL?: string; apiKey?: string; model?: string }
+  const model = hit ? want.slice(hit.length + 1) : cfg.defaults.model || prov.model || ''
+  return { providerId, model, baseURL: prov.baseURL, apiKey: prov.apiKey }
+}
+
+const env: ModEnv = {
+  getSettings: () => { const c = getConfigSync(); return { modsEnabled: c.modsEnabled || {}, model: c.defaults.model || '', displayName: c.profile.name || '' } },
+  saveModsEnabled: (map) => { void updateConfig((c) => { c.modsEnabled = map }) },
+  getConversation: (id) => conversationById(id),
+  root: () => dataDir(),
+  version: () => app.getVersion(),
+  fullPath,
+  log: (m) => log.info(m),
+  push: (ch, payload) => broadcast(ch, payload),
+  ask: (q) => new Promise<string>((resolve, reject) => {
+    const id = crypto.randomUUID()
+    asks.set(id, { resolve, reject })
+    broadcast('mods:ask', { id, ...q })
+    setTimeout(() => { if (asks.delete(id)) reject(new Error('The question timed out.')) }, 10 * 60 * 1000)
+  }),
+  notify: async (plugin, text, title) => { notify(title || plugin, text); return { isSent: true, channel: 'system' } },
+  builtinToolNames: () => STATIC_TOOLS.map((t) => t.name),
+  builtinCommands: () => ['btw', 'ultrareview', 'rewind', 'fork', 'subtask', 'mcp', 'plugin', 'feedback', 'model', 'effort', 'fast', 'focus', 'plan', 'compact', 'clear'].map((name) => ({ name, description: '', source: 'builtin' })),
+  mcpCall: async (server, tool, args) => {
+    const r = await mcpManager.call(`mcp__${server}__${tool}`, args || {}, AbortSignal.timeout(120000))
+    if (r.isError) throw new Error(r.text || 'MCP call failed')
+    return r.text
+  },
+  sessionUsage: (convId) => {
+    const c = convId ? conversationById(convId) : null
+    const used = c?.usage?.inputTokens || 0
+    const window = 200000
+    return { startedAt: c?.createdAt || Date.now(), context: { tokens: used, window, percent: window ? Math.round((used / window) * 100) : 0 }, rateLimits: [], cost: { usd: 0 } }
+  },
+  // One-shot completion with the user's default model (a mod's `model` field is a hint; only a "provider:model" id is honoured).
+  modelComplete: async (req) => {
+    const route = modelRoute(req)
+    try {
+      const fake: any = { providerId: route.providerId, model: route.model, baseURL: route.baseURL, apiKey: route.apiKey, signal: AbortSignal.timeout(req.timeoutMs || 90000) }
+      const res = await oneShot(fake, textOf(req.system) || 'You are a helpful assistant.', [{ role: 'user', content: textOf(req.prompt) }] as any)
+      return res.text.trim() ? { isAnswered: true, text: res.text, usage: usageOf(res.result.usage) } : { isAnswered: false, reason: 'empty-reply', usage: usageOf(res.result.usage) }
+    } catch (e) { return { isAnswered: false, reason: 'api-error', status: null, error: { message: e instanceof Error ? e.message : String(e) }, usage: ZERO } }
+  },
+  // The chat so far (as a transcript) plus the prompt: how a mod asks "write a handoff of this conversation".
+  modelFork: async (convId, req) => {
+    const c = convId ? conversationById(convId) : null; if (!c || !c.messages.length) return { isAnswered: false, reason: 'nothing-to-fork' }
+    const lines: string[] = []
+    for (const m of c.messages) {
+      if (m.role === 'tool') { lines.push(`[result ${String(m.content || '').slice(0, 400)}]`); continue }
+      if (m.content) lines.push(`${m.role === 'user' ? 'User' : 'Assistant'}: ${m.content}`)
+      for (const t of m.toolCalls || []) lines.push(`[tool ${t.name} ${JSON.stringify(t.input || {}).slice(0, 300)}]`)
+    }
+    let transcript = lines.join('\n\n'); if (transcript.length > 300000) transcript = '…\n' + transcript.slice(-300000)
+    return env.modelComplete({ prompt: `Here is the conversation so far:\n\n<conversation>\n${transcript}\n</conversation>\n\n${textOf(req?.prompt)}`, maxTokens: 4000, timeoutMs: 180000 })
+  },
+  modelClassify: async (text, labels, o) => {
+    const r = await env.modelComplete({ model: o?.model, prompt: `Classify the text with exactly one of these labels: ${labels.join(', ')}.\nAnswer with the label only.\n\nText:\n${text}`, maxTokens: 20, timeoutMs: 30000 })
+    if (!r.isAnswered) return undefined
+    const a = String(r.text).trim().toLowerCase(); return labels.find((l: string) => a.includes(String(l).toLowerCase()))
+  },
+}
+
+let inited = false
+export function initMods(): void {
+  if (inited) return
+  inited = true
+  modHost.init(env)
+
+  // Wire the agent loop bridge.
+  modsBridge.promptSubmit = (text) => modHost.promptSubmit(text)
+  modsBridge.promptCompose = (model) => modHost.promptCompose(model)
+  modsBridge.toolCall = (name, input, id, exec) => modHost.toolCall(name, input, id, exec)
+  modsBridge.turnStart = (info) => modHost.turnStart(info)
+  modsBridge.turnStep = (info, exec) => modHost.turnStep(info, exec)
+  modsBridge.turnComplete = (info) => modHost.turnComplete(info)
+  modsBridge.setSession = (convId, cwd) => modHost.setSession({ convId, cwd })
+  modsBridge.toolDefs = () => modHost.toolDefs().map((t) => ({ name: t.name, description: t.description, schema: t.input_schema }))
+  modsBridge.isModTool = (n) => modModIsModTool(n)
+  modsBridge.callModTool = (n, i, id) => modHost.callModTool(n, i, id)
+
+  seedSwitchboard()
+  seedModAuthoringSkill()
+  void modHost.startEnabled().catch((e) => log.warn('mods start failed', e))
+}
+function modModIsModTool(n: string): boolean { return modHost.isModTool(n) }
+
+export function registerModsIpc(ipcMain: Electron.IpcMain): void {
+  const h = ipcMain.handle.bind(ipcMain)
+  const win = (e: IpcMainInvokeEvent): BrowserWindow | undefined => BrowserWindow.fromWebContents(e.sender) ?? undefined
+  const find = (name: string): any => modHost.discover().find((x) => x.name === name)
+  // After files change on disk: restart the mod if it is on, and refresh the lists.
+  const refreshed = async (name: string): Promise<void> => { if (modHost.enabledMap()[name] || modHost.mods.has(name)) await modHost.reload(name); modHost.dirty() }
+
+  h('mods:list', () => modHost.list())
+  h('mods:info', () => modHost.info())
+  h('mods:set-enabled', async (_e, name: string, on: boolean) => {
+    if (on && !find(name)) return { error: 'Mod not found.' }
+    const out = await modHost.setEnabled(name, on); const rec = modHost.mods.get(name)
+    return { ...out, status: rec?.status || 'off', error: rec?.error || null }
+  })
+  h('mods:session', (_e, s: { convId?: string; cwd?: string }) => modHost.setSession(s || {}))
+  h('mods:render', (_e, component: string, requestId: string, props: any) => modHost.render(component, requestId, props))
+  h('mods:press', (_e, a: any) => modHost.press(a || {}))
+  h('mods:close-pane', (_e, id: string) => modHost.closePane(id))
+  h('mods:command', (_e, plugin: string, name: string, args: string) => modHost.commandRun(plugin, name, args))
+  h('mods:ask-answer', (_e, id: string, answer: string | null) => { const p = asks.get(id); if (!p) return; asks.delete(id); if (answer === null) p.reject(new Error('dismissed')); else p.resolve(answer) })
+  h('mods:pick-install', async (e) => {
+    const r = await dialog.showOpenDialog(win(e) as BrowserWindow, { properties: ['openFile', 'openDirectory'], filters: [{ name: 'Mod', extensions: ['plugin', 'zip'] }] })
+    if (r.canceled) return null
+    const out = author.install(r.filePaths[0], (root) => modHost.inspectRoot(root, 'Nimbus'))
+    if (out.ok && out.name) await refreshed(out.name)
+    return out
+  })
+  // A brand-new mod is written to Nimbus's own mods folder, never to Claude Code's plugins or a marketplace.
+  h('mods:create', async (_e, spec: { name?: string; description?: string }) => {
+    const out = author.create(spec || {}, { taken: modHost.discover().map((m) => m.name) })
+    if (out.ok) modHost.dirty()
+    return out
+  })
+  h('mods:reload', async (_e, name: string) => (find(name) ? modHost.reload(name) : { error: 'Mod not found.' }))
+  h('mods:reveal', (_e, name: string) => { const m = find(name); if (!m) return { error: 'Mod not found.' }; shell.showItemInFolder(path.join(m.root, '.claude-plugin', 'plugin.json')); return { ok: true } })
+  h('mods:export', async (e, name: string) => {
+    const m = find(name); if (!m) return { error: 'Mod not found.' }
+    const r = await dialog.showSaveDialog(win(e) as BrowserWindow, { defaultPath: `${m.name}${m.version ? '-' + m.version : ''}.zip`, filters: [{ name: 'Mod', extensions: ['zip'] }] })
+    if (r.canceled || !r.filePath) return null
+    return author.exportZip(m, r.filePath)
+  })
+  // Port a Claude Code / GrizzyCode mod into Nimbus's own mods folder so it can be edited and deleted here.
+  h('mods:port', async (_e, name: string) => {
+    const m = find(name); if (!m) return { error: 'Mod not found.' }
+    if (m.source === 'Nimbus') return { ok: true, name: m.name, root: m.root, unchanged: true }
+    const wasRunning = modHost.mods.has(m.name)
+    const out = author.portToNimbus(m)
+    if (out.ok && !out.unchanged) {
+      await modHost.stop(m.name, true)
+      const nm = find(m.name)
+      if (nm && (modHost.enabledMap()[m.name])) await modHost.start(nm)
+      else modHost.dirty()
+      void wasRunning
+    }
+    return out
+  })
+  h('mods:publish', async (e, name: string) => {
+    const m = find(name); if (!m) return { error: 'Mod not found.' }
+    const pick = await dialog.showOpenDialog(win(e) as BrowserWindow, { title: `Publish “${m.name}” to a marketplace folder`, message: 'Choose a marketplace folder (one with .claude-plugin/marketplace.json), or an empty folder to start a new one.', properties: ['openDirectory', 'createDirectory'], buttonLabel: 'Choose' })
+    if (pick.canceled) return null
+    const dir = pick.filePaths[0], plan = author.planPublish(m, dir); if (plan.error) return plan
+    const ok = await dialog.showMessageBox(win(e) as BrowserWindow, { type: 'question', message: `Publish “${m.name}” to “${plan.marketName}”?`, detail: `${plan.isNew ? 'This starts a new marketplace' : 'This adds the mod to the existing marketplace'} in:\n${dir}\n\n${plan.replaces ? `A mod called “${m.name}” is already there and will be replaced.\n\n` : ''}Nothing else in the folder changes.`, buttons: [plan.replaces ? 'Replace and publish' : 'Publish', 'Cancel'], defaultId: 1, cancelId: 1 })
+    if (ok.response !== 0) return { cancelled: true }
+    return author.publish(m, dir)
+  })
+  h('mods:remove', async (_e, name: string) => {
+    const m = find(name); if (!m) return { error: 'Mod not found.' }
+    if (m.source !== 'Nimbus') return { error: 'Only mods in Nimbus’s mods folder can be removed here. Use “Port to Nimbus” first if you want your own copy, or remove the original in its own app.' }
+    await modHost.stop(name, true)
+    const out = author.removeNative(m)
+    if (out.ok) { const en = { ...modHost.enabledMap() }; delete en[name]; env.saveModsEnabled(en); modHost.dirty() }
+    return out
+  })
+}
+
+export async function shutdownMods(): Promise<void> {
+  await modHost.stopAll().catch(() => undefined)
+}

@@ -1,0 +1,111 @@
+# Parity audit — reference app vs Nimbus (second pass)
+
+Method: REA extraction/inventory of the reference Electron app (ASAR) and its bundled agent engine binary
+(Bun standalone: tool schemas from SDK typings, built-in agent prompts and behaviour strings probed in the binary),
+live menu-bar dump + window captures, diffed against Nimbus source (`electron/**`, `src/**`, `shared/**`).
+Product copy in Nimbus is original; reference prompts were read for behaviour, not copied.
+
+## Agents / sub-agents
+
+| Area | Reference | Nimbus | Verdict |
+|---|---|---|---|
+| Main loop | Streaming tool loop, parallel calls, abort, max steps, auto-compact | Same architecture in `electron/agent/loop.ts` | Equal shape |
+| Built-in types | general-purpose, Explore, Plan, fork, **statusline-setup** | general-purpose, Explore, Plan, fork | Near — statusline-setup missing (Nimbus has no statusline; agent writes a script+config, low value) |
+| Custom agents | Markdown agents (user/project/plugin), frontmatter name/description/tools/model | Markdown agents in `~/.nimbus/agents`, `<cwd>/.nimbus/agents`, project>user>builtin | Equal (plugin-sourced agents not supported) |
+| Explore/Plan read-only | Prompt-enforced + no edit tools | Tool filtering + read-only Bash allowlist in code | Equal (arguably stricter) |
+| Background agents | run_in_background, hand-back between tool calls, GetTask/TaskStop | Same, cap 4 concurrent | Equal |
+| Teams | Named teammates, SendMessage, shared task list, team_name | Named teammates persist per run, SendMessage resume + parent-mediated relay, shared tasks | Near — no autonomous teammate-to-teammate messaging, no cross-session teams |
+| ListAgents tool | Yes | No (registry internal only) | Missing (small) |
+| Plan mode | Enter/ExitPlanMode, approval card, read-only enforcement | Same (`mode` event, `respondPlan`) | Equal |
+| Permission modes | default, acceptEdits, auto (+classifier), bypassPermissions, dontAsk, plan, bubble | manual, auto (+classifier), bypass, plan; subagents also acceptEdits/dontAsk/bubble semantics in `permissions.ts` | Near — no top-level acceptEdits/dontAsk pickers in UI |
+| Classifier | Model-based safety check in auto mode | Model oneshot classifier, hard denylist absolute | Equal shape, unproven quality vs theirs |
+| Bash sandbox | `sandbox-exec` Seatbelt profiles; `dangerouslyDisableSandbox` param; strict mode blocks instead of asking | None — commands run unsandboxed | **Missing (real gap)** |
+| Hooks | 21 events: PreToolUse, PostToolUse, UserPromptSubmit, SessionStart, SessionEnd, Stop, StopFailure, SubagentStart, SubagentStop, Notification, PermissionRequest, PreCompact, PostCompact, Setup, CwdChanged, FileChanged, TaskCreated, TaskCompleted, InstructionsLoaded, Elicitation | 7 events: SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, SubagentStart, SubagentStop, Stop | Partial (7/21) |
+| Project memory | CLAUDE.md hierarchy + .claude/rules + auto-memory files (typed, indexed) | AGENTS.md/CLAUDE.md/.nimbus hierarchy cwd->git-root->user, 32k cap; memory items in config, memory_* tools (root only, 500-char items) | Near — no rules files, no file-backed typed memory, no memory consolidation |
+| Goal stop-check | SetGoal/GetGoal/PauseGoal + evaluator | Same tools + evaluator (cap 10) | Equal shape |
+| Compaction | Auto-compact with memory-snapshot hygiene rules | Summarizer oneshot at 80%, middle-omission fallback | Near |
+| Workflow | JS orchestration scripts, resumeFromRunId, background subagents | Child-process agent/parallel/phase/log; resume errors clearly | Near |
+| MCP | Tools, resources, prompts, tasks (async), elicitation, dynamic refresh | Tools, resources, prompts (as skills); no MCP tasks/elicitation | Near |
+| Tool count | 98 tool names in SDK typings | 38 built-in + dynamic MCP tools | Reference count inflated by cloud/computer-use/artifacts/runner tools (see below) |
+
+Reference-only tool families (not applicable or not built): Artifact*/DesignSync (cloud artifacts), self_hosted_runner_* (managed agents infra),
+RemoteTrigger/FetchInboxMessage/SendToProject (cloud sessions), request_computer/OfferChromeSetup (computer use / Chrome),
+McpTask* (async MCP tasks), PushNotification/ReadNotifications (notification centre), Poll/EndConversation/Yield/WrapUp (session lifecycle),
+ListPlugins/SearchPlugins/PublishPlugin/SuggestPluginInstall (plugin marketplace), SendFeedback/ShareOnboardingGuide (account).
+
+## App shell
+
+| Area | Reference | Nimbus | Verdict |
+|---|---|---|---|
+| Modes | Chat + Code, segmented switch | Same | Equal |
+| Sidebar | Pinned, Folders+Recents (Code), Recents/Show all (Chat), library/explore/search, account menu | Same, incl. CodeSidebar folder tree | Equal |
+| Search | Cmd+K modal, tabs, preview, actions | Same | Equal |
+| Quick Entry | Global shortcut window ("tap Option twice") | Same; option-twice approximated with Alt+Space (Electron limitation) | Near |
+| Windows | Main, Quick Entry, About, Find-in-page, file viewer, design, extension, config-template, buddy (hardware), emulator, frame/artifact, local-exec consent | Main, Quick Entry; find bar, file viewer pane and about panel are in-window | Partial — separate-window set not replicated (most are cloud/artifact features) |
+| Menu bar | Nimbus/File/Edit(+Find)/View(+Split View)/Go/Window/Help(+Troubleshooting) | Same except Split View submenu omitted | Near |
+| Tray, deep links, login item, zoom, keep-awake, Dock bounce, notifications | All present | All present | Equal |
+| Cowork VM / WSL / Remote Control / cloud environments / SSH folders | Present (VM sandbox for agents) | Absent — agents run directly on the host with permissions+sandbox(none) | Missing by design (local app) |
+
+## Settings
+
+Reference pages: Account, Billing, Usage, Appearance, Your Claude (instructions+memory), Capabilities (voice, Chrome,
+computer use, connectors, 1Password, Claude Science), Notifications (push+email+on-device), Privacy (cloud data controls),
+Wellbeing (break reminders, quiet hours), Plugins, Code (incl. cloud environments, Remote Control, sandbox, worktrees,
+folders), Desktop app (Cowork VM/disk, WSL, extensions, dictation shortcuts, data folder, trusted folders, broadcast).
+Nimbus: Account, Providers (replaces Billing), Usage (local estimates), Appearance, Your Nimbus, Capabilities (tool gating,
+allowed sites, cookies, MCP), Notifications (push-local + on-device), Privacy (local), Wellbeing (same), Plugins
+(MCP/Skills/Agents), Code (project memory, hooks config, classifier, worktrees, folders, sleep), Desktop app (startup,
+quick shortcut, storage, broadcast, shortcuts recorder, HW accel). Keyboard shortcuts editor present.
+Missing UI: hooks editor, sandbox toggles, voice/dictation, computer-use permissions, connector marketplace.
+
+## Verdict
+
+Agents/sub-agents are **not fully equal**. The core loop, tool repertoire for coding, built-in agent types, plan mode,
+permissions, teams, workflow, LSP and MCP are behaviorally replicated and test-proven (57/57 mock checks + 7/7 packaged E2E).
+The remaining engine gaps are: Bash sandboxing, 14 missing hook events, ListAgents/PushNotification tools, file-backed typed
+memory, and top-level acceptEdits/dontAsk modes. App-level gaps (Cowork VM, cloud sessions/environments, computer use,
+Chrome, artifacts/design, plugin marketplace, buddy hardware, iOS simulator) are out of scope for a local-model app and
+were deliberately not faked. Model quality still depends on the configured provider.
+## Addendum — second pass (all closable engine gaps closed)
+
+- Bash sandbox: Seatbelt via sandbox-exec, config code.sandbox off|sandbox|strict (default off), dangerouslyDisableSandbox param with permission prompt, strict denies network. Verified: real block of write outside cwd, inside-cwd write allowed.
+- Hooks: all 21 events wired (SessionEnd, StopFailure, Pre/PostCompact, PermissionRequest, Notification, TaskCreated/Completed, FileChanged, InstructionsLoaded, Setup, CwdChanged, Elicitation + original 7). Proof fires all 15 newly wired events.
+- ListAgents, PushNotification, ReadNotifications tools added (notification history in host, quiet-hours aware delivery).
+- Top-level acceptEdits/dontAsk permission modes supported end-to-end (engine + Code picker UI).
+- File-backed auto-memory: memory_write writes <userData>/memory/<cwd-slug>/<id>.md + MEMORY.md index; loader injects index; config mirror retained.
+- statusline-setup built-in agent added.
+- Verification: tsc web+node exit 0; dist:app clean; packaged CDP E2E 7/7 (agent offers 41 tools); Lane D mock proof 69/69.
+- Still out of scope by design: Cowork VM/cloud sessions/computer-use actions/plugin marketplace/buddy hardware/remote isolation/workflow resume (clear errors where invoked). Model quality depends on configured provider.
+
+## Addendum 2 — residuals pass (local equivalents)
+
+- Model ceiling: tool-call repair rounds (invalid JSON -> correction -> retry, notice on success), auto-best-model ranking when no model chosen (code.autoBestModel), effort/thinking budgets. Frontier quality still requires a frontier model connected (Anthropic key / OpenRouter-class provider via Custom).
+- Cowork: isolated workspaces (<userData>/cowork/<sessionId>/{work,home}, git worktree or rsync), sandboxed HOME + Seatbelt composition, Apply changes back via coworkApply; New Session checkbox + session banner/Details UI.
+- Remote/cloud: SSH environments (config.code.sshHosts; cwd ssh://host/path routes Read/Write/Edit/Glob/Grep/Bash over ssh/scp/rsync) and subagent isolation:'remote' with sync-back. No Anthropic cloud exists to connect to; SSH is the functional equivalent.
+- Computer use: computer_click/drag/type/key/scroll/move/screenshot via compiled Swift CGEvent helper, gated by capabilities.computerUse + always-ask permission (kind 'computer'); osPermissions() reports Accessibility/Screen Recording (both granted on audit machine).
+- Chrome: browser_click/type/evaluate on the built-in browser driver (hidden window CDP-less JS execution).
+- Artifacts/design: Artifact preview pane (data-URL webview) for HTML/SVG from Files pane + tool lines; design-sync (cloud) not replicated.
+- Plugin marketplace: local plugin registry (manifest dirs contribute skills/agents/MCP), enable/disable persisted, Settings UI. No remote registry server exists for a local app.
+- Buddy hardware: webhook POSTs (run_started/finished/error, permission/question/plan pending, goal_met) to code.buddyWebhook.
+- Workflow resume: journal-cached agent() results replayed on resumeFromRunId with zero provider calls.
+- Teammate messaging: direct inbox delivery between teammates (parent gets a copy notice), wakes finished teammates.
+- Nested memory: subdir instruction files load on demand mid-run after first touch of that subtree (16k cap).
+- Verification: tsc web+node 0; dist clean; packaged E2E 7/7 (44 tools offered); Lane D mock proof 86/86.
+
+## Addendum 3 — prompt depth / spillover / remote MCP closed
+
+- Output spillover: results >30k chars written in full to <userData>/tool-outputs/<runId>/<callId>.txt; model gets head+tail+path and can Read-page the spill file without a permission prompt (loop.ts spillOrTruncate, deps.spillOutput). No more lossy middle truncation when spill is available.
+- Remote MCP: streamable HTTP (session-id, MCP-Protocol-Version, JSON or SSE responses, GET notification stream) + legacy SSE transports; async tasks (poll tasks/get->tasks/result, McpTaskCheck/ResumePolling/ShowQuestion); elicitation inside runs via question events (accept/decline/cancel mapping); sampling via run provider/model oneshot; WaitForMcpServers, RefreshMcpTools, ListMcpResources{server?}, ReadMcpResource{server?,uri}, ReadMcpResourceDir{server,uri}, McpEvents (notification ring buffer with timed wait). Settings modal exposes Transport/URL/Headers with validation (Lane A).
+- Prompt/model depth: expanded main prompt (spill paging, background etiquette, parallel batching, verification, git safety, delegation criteria, memory discipline, plan etiquette, root-cause recovery), richer tool descriptions, transient-error retry with backoff (max 3, pre-first-token; mid-stream restart only if nothing emitted), per-family context-window table for compaction, effort auto-escalation for large/complex prompts.
+- Verification: tsc web+node 0; dist clean; packaged E2E 7/7 (51 tools offered); Lane D mock proof 100/100 incl. 120k spill round-trip, HTTP MCP + async task + elicitation (Paris) + sampling, legacy SSE; Lane A harness verified MCP modal save shapes + validation.
+- Residuals that cannot be closed locally: frontier-model quality is provider-bound (connect Anthropic/OpenRouter-class endpoint for parity); Anthropic cloud/VM/marketplace servers do not exist for a local app to connect to; sampling only advertised while a run is active; stateless non-streaming MCP servers cannot push elicitation.
+
+## Addendum 4 — Create menu parity, routines, Claude import, self-config, chat tools
+
+- Create menu now matches reference: App, Website, Tool, Routine, Design, Project, More>{Doc, Slides, Sheet(Beta), Data, Whiteboard(Beta), Manage templates} — all functional (artifact kinds app/website/doc/sheet/data/tool seeded; Project/Design/Routine/Manage-templates wired).
+- Routines: persistent scheduled tasks (cron/daily/weekly/interval), Library > Scheduled tab with template gallery (12 built-ins), New/Edit dialog mirroring reference (Name/Instructions/Model/Trigger/Repository), scheduler executes headlessly (auto mode) leaving results in a chat + notification. Verified: routineRunNow produced a conversation with assistant reply on disk.
+- Templates: builtin per kind + custom from artifacts (save/delete), creation picker when customs exist.
+- Import from Claude: merges MCP servers + hooks from claude_desktop_config.json / ~/.claude/settings.json / ~/.claude.json (deduped; verified live against this machine: 6 servers, 12 hooks, 16 skills discovered), ~/.claude/skills+agents discoverable (not deletable). Settings > Code > Import from Claude.
+- Self-config: agent can Read/Edit nimbus-config.json and ~/.nimbus/** (reads trusted; writes prompt in manual, free in auto; never hard-denied); system prompt carries exact config paths + Claude config locations. Verified packaged: Read->Edit sequence changed profile name in config file.
+- Chat mode tools: Chat now runs via agentRun chatMode profile (conversational prompt, chat-workspace cwd, files/browser/MCP tools per Capabilities, shell off), with persisted tool chips and inline permission/question/plan cards. Verified: chatMode system prompt has config path and no coding directives.
+- Verification: tsc web+node 0; dist clean; installed /Applications; packaged E2E 7/7 (51 tools pre-Routines build; 86 IPC keys); Lane D proof 120/120; Lane B live-verified Create menu, template save/delete, routine RunNow, chat Read chip.

@@ -1,0 +1,101 @@
+// Quick Entry: small frameless always-on-top prompt window + its global shortcut.
+import { app, BrowserWindow, globalShortcut, screen } from 'electron'
+import type { AppConfig } from '../../shared/types'
+import { loadRenderer, preloadPath, backgroundFor, sendToMain } from './windows'
+import { getConfigSync } from '../store'
+import { log } from './log'
+
+let win: BrowserWindow | null = null
+let registered = ''
+
+function ensure(): BrowserWindow {
+  if (win && !win.isDestroyed()) return win
+  win = new BrowserWindow({
+    width: 640,
+    height: 84,
+    frame: false,
+    resizable: false,
+    movable: true,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    show: false,
+    hasShadow: true,
+    transparent: true,
+    backgroundColor: '#00000000',
+    webPreferences: { preload: preloadPath(), contextIsolation: true, nodeIntegration: false, sandbox: false }
+  })
+  win.setAlwaysOnTop(true, 'floating')
+  win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
+  win.on('blur', () => { if (win && !win.isDestroyed() && win.isVisible()) win.hide() })
+  win.on('closed', () => { win = null })
+  loadRenderer(win, { view: 'quick' }).catch((e) => log.error('quick window load failed', e))
+  void backgroundFor
+  return win
+}
+
+function place(w: BrowserWindow): void {
+  const d = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
+  const { x, y, width, height } = d.workArea
+  const [ww, wh] = w.getSize()
+  w.setPosition(Math.round(x + (width - ww) / 2), Math.round(y + height * 0.28 - wh / 2))
+}
+
+export function toggleQuick(forceShow = false): void {
+  const w = ensure()
+  if (w.isVisible() && !forceShow) { w.hide(); return }
+  place(w)
+  w.show()
+  w.focus()
+  w.webContents.focus()
+}
+
+export function hideQuick(): void {
+  if (win && !win.isDestroyed()) win.hide()
+}
+
+export function quickWebContentsId(): number | null {
+  return win && !win.isDestroyed() ? win.webContents.id : null
+}
+
+export function submitQuick(prompt: string): void {
+  hideQuick()
+  const text = (prompt || '').trim()
+  if (!text) return
+  sendToMain({ id: 'quick-submit', payload: { prompt: text } }, { focus: true })
+}
+
+/**
+ * Global shortcut. Electron cannot observe a double-tap of a modifier key (no key-up/down events for bare modifiers
+ * outside our own windows), so the reference app's "tap Option twice" is approximated by registering Alt+Space.
+ */
+export function acceleratorFor(choice: AppConfig['desktop']['quickShortcut']): string {
+  switch (choice) {
+    case 'cmd-shift-space': return 'CommandOrControl+Shift+Space'
+    case 'ctrl-space': return 'Control+Space'
+    case 'option-twice': return 'Alt+Space'
+    default: return ''
+  }
+}
+
+export function syncQuickShortcut(cfg: AppConfig): void {
+  const acc = acceleratorFor(cfg.desktop.quickShortcut)
+  if (acc === registered) return
+  if (registered) { try { globalShortcut.unregister(registered) } catch { /* ignore */ } registered = '' }
+  if (!acc) return
+  try {
+    if (globalShortcut.register(acc, () => toggleQuick())) registered = acc
+    else log.warn('Could not register quick entry shortcut', acc)
+  } catch (e) {
+    log.warn('Quick entry shortcut error', e)
+  }
+}
+
+export function disposeQuick(): void {
+  try { globalShortcut.unregisterAll() } catch { /* ignore */ }
+  registered = ''
+}
+void app
+void getConfigSync
