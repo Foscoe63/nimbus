@@ -1,6 +1,6 @@
 {
   "name": "nimbus",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Nimbus — a local-first AI chat desktop app with LM Studio, Ollama, custom OpenAI-compatible, and Anthropic providers.",
   "author": "Nimbus",
   "license": "MIT",
