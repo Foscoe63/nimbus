@@ -59,6 +59,8 @@ export interface ProviderConfig {
   baseURL: string
   apiKey: string
   model: string
+  /** false = turned off in Settings → Providers (hidden from pickers, runs refused); undefined = on */
+  enabled?: boolean
 }
 
 export interface Conversation {
@@ -335,12 +337,21 @@ export interface AgentDef {
   name: string // subagent_type
   description: string // "when to use" — shown to the model and in Settings > Plugins
   tools: string[] | 'all' // tool names allowed; 'all' = every tool except Agent
+  disallowedTools?: string[] // tools withheld from whatever the tools list allows (plugin-registered agents)
   model?: string // optional model id/alias override; falls back to parent's
-  permissionMode?: 'default' | 'plan' | 'auto'
+  permissionMode?: 'default' | 'plan' | 'auto' | 'acceptEdits' | 'dontAsk' | 'bypassPermissions'
   systemPrompt: string
   source: 'builtin' | 'user' | 'project' | 'plugin'
   path?: string
   readOnly?: boolean
+  /** most turns before the agent stops (plugin-registered agents) */
+  maxTurns?: number
+  /** first user turn template; {{intent}} takes the spawn prompt (plugin-registered agents) */
+  initialPrompt?: string
+  /** every spawn of this agent runs in the background (plugin-registered agents) */
+  background?: boolean
+  /** carry no CLAUDE.md/project-instructions block in the system prompt (plugin-registered agents) */
+  omitClaudeMd?: boolean
 }
 
 export type SubagentStatus = 'running' | 'done' | 'error' | 'aborted' | 'background'

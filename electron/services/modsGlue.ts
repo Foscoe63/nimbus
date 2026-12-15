@@ -91,9 +91,14 @@ function modelRoute(req: any): { providerId: string; model: string; baseURL?: st
   const cfg = getConfigSync()
   const want = String(req.model || '')
   const hit = Object.keys(cfg.providers).find((id) => want.startsWith(id + ':'))
-  const providerId = hit || cfg.defaults.providerId || cfg.defaultProviderId
+  const defaultId = cfg.defaults.providerId || cfg.defaultProviderId
+  let providerId = hit || defaultId
+  if (!hit && cfg.providers[providerId]?.enabled === false) {
+    const fb = ['lmstudio', 'ollama', 'custom', 'openrouter', 'omlx', 'opencode', 'anthropic'].find((id) => cfg.providers[id]?.enabled !== false)
+    if (fb) providerId = fb
+  }
   const prov = (cfg.providers[providerId] || {}) as { baseURL?: string; apiKey?: string; model?: string }
-  const model = hit ? want.slice(hit.length + 1) : cfg.defaults.model || prov.model || ''
+  const model = hit ? want.slice(hit.length + 1) : providerId === defaultId ? cfg.defaults.model || prov.model || '' : prov.model || ''
   return { providerId, model, baseURL: prov.baseURL, apiKey: prov.apiKey }
 }
 
@@ -160,22 +165,26 @@ const env: ModEnv = {
     if (!parent) return { error: 'No agent run is active to spawn under.' }
     const type = String(req.subagentType || req.subagent_type || req.type || req.agentType || 'general-purpose')
     const custom = modHost.customAgent(type)
+    const specEffort = typeof custom?.effort === 'number' ? 'high' : custom?.effort
     const input: Record<string, unknown> = {
       description: req.description,
-      prompt: custom?.prompt ? `${custom.prompt}\n\nTask: ${String(req.prompt || req.message || '')}` : (req.prompt ?? req.message),
-      subagent_type: custom ? 'general-purpose' : type,
+      prompt: req.prompt ?? req.message,
+      subagent_type: custom?.fullName || type,
       model: req.model || custom?.model,
-      effort: req.effort,
+      effort: req.effort ?? specEffort,
       name: req.name,
       mode: req.mode,
       isolation: req.isolation,
       team_name: req.team_name,
-      run_in_background: req.run_in_background ?? req.background ?? req.runInBackground,
+      cwd: req.cwd,
+      // Reference: a plugin's spawn always runs in the background and resolves once started.
+      run_in_background: true,
     }
     const before = new Set(modHost.agents.keys())
     const out = await spawnAgent(parent, input, { id: 'mod-spawn' } as any)
+    if (out.isError) return { deny: out.output }
     const agentId = [...modHost.agents.keys()].find((id) => !before.has(id))
-    return { agentId, output: out.output, isError: !!out.isError }
+    return { agentId, model: agentId ? modHost.agents.get(agentId)?.model : undefined }
   },
   appendMessage: async (convId, message) => {
     const c = convId ? conversationById(convId) : null; if (!c) return null
@@ -269,6 +278,8 @@ export function initMods(): void {
   modsBridge.turnStep = (info, exec) => modHost.turnStep(info, exec)
   modsBridge.turnComplete = (info) => modHost.turnComplete(info)
   modsBridge.agentSpawn = (info) => modHost.agentSpawn(info)
+  modsBridge.agentOffer = (info) => modHost.agentOffer(info)
+  modsBridge.agentOfferList = (defs) => modHost.agentOfferList(defs)
   modsBridge.sessionAppend = (info, exec) => modHost.sessionAppend(info, exec)
   modsBridge.sessionCompact = (info, exec) => modHost.sessionCompact(info, exec)
   modsBridge.setSession = (convId, cwd) => modHost.setSession({ convId, cwd })

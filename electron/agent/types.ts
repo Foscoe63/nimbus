@@ -143,6 +143,8 @@ export interface CoreConfig {
   sandbox: 'off' | 'sandbox' | 'strict'
   autoBestModel: boolean
   rememberedPermissions: RememberedPermission[]
+  /** per-provider on/off (Settings → Providers); absent entry = on */
+  providersEnabled?: Record<string, boolean>
   computerUse: boolean
   iosSimulator: boolean
   mcpToolPolicies: Record<string, Record<string, 'allow' | 'ask' | 'deny'>>

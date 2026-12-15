@@ -57,7 +57,6 @@ async function execute(h: AgentHandle, ctx: RunContext, notify: AgentInstance, e
       for (const mm of o.messages) ctx.emitRoot({ type: 'notice', level: 'info', message: mm })
     }
   }
-  await modsBridge.agentSpawn({ agentId: h.id, description: h.description, subagentType: h.type, model: inst.model }).catch(() => undefined)
   try {
     h.status = 'running'
     inst.ended = false
@@ -137,9 +136,13 @@ async function execute(h: AgentHandle, ctx: RunContext, notify: AgentInstance, e
 export async function spawnAgent(parent: AgentInstance, input: Record<string, any>, _h: ToolHandle): Promise<ToolResult> {
   const ctx = parent.ctx
   const typeName = String(input.subagent_type || 'general-purpose')
-  const def: AgentDef | undefined = findAgent(ctx.agentDefs, typeName)
+  let def: AgentDef | undefined = findAgent(ctx.agentDefs, typeName)
   if (!def) {
     return { output: 'Unknown agent type "' + typeName + '". Available: ' + ctx.agentDefs.map((d) => d.name).join(', '), isError: true }
+  }
+  const offerRes: any = await modsBridge.agentOffer({ agent: def.name, description: def.description, source: def.source === 'builtin' ? 'built-in' : def.source, provider: def.source === 'builtin' ? { plugin: 'engine', tier: 'core' } : { plugin: 'engine', tier: 'community' } }).catch(() => ({ isOffered: true }))
+  if (offerRes && offerRes.isOffered === false) {
+    return { output: 'Agent type "' + def.name + '" is not offered right now.', isError: true }
   }
   let remoteTransport: SshTransport | null = null
   let remoteDest = ''
@@ -154,9 +157,9 @@ export async function spawnAgent(parent: AgentInstance, input: Record<string, an
     const pushed = await remoteTransport.rsyncPush(parent.cwd, remoteDest)
     if (!pushed.ok) return { output: 'Remote isolation setup failed (rsync to ' + target.dest + '): ' + pushed.error, isError: true }
   }
-  const prompt = String(input.prompt || '').trim()
+  let prompt = String(input.prompt || '').trim()
   if (!prompt) return { output: 'prompt is required', isError: true }
-  const isFork = def.name === 'fork'
+  let isFork = def.name === 'fork'
   if (parent.planMode && !['explore', 'plan'].includes(def.name.toLowerCase())) {
     return { output: 'In plan mode only the Explore and Plan agents may be used.', isError: true }
   }
@@ -165,15 +168,32 @@ export async function spawnAgent(parent: AgentInstance, input: Record<string, an
   }
 
   const id = ctx.newId('ag_')
-  const model = await resolveModel(ctx, parent, input.model || def.model)
+  let model = await resolveModel(ctx, parent, input.model || def.model)
   const effort = toEffort(input.effort, parent.effort)
+  // permission mode (resolved before the spawn event so hooks see the effective mode)
+  const mode: string = input.mode && input.mode !== 'default' ? String(input.mode) : def.permissionMode || 'default'
+  // agent.spawn event: hooks may rewrite prompt/description/type/model/background/cwd, or deny.
+  let spawnCwd = typeof input.cwd === 'string' && input.cwd ? input.cwd : ''
+  let background = Boolean(input.run_in_background) || isFork || def.background === true
+  {
+    const spawnRes: any = await modsBridge.agentSpawn({ tool_use_id: (_h as any)?.id || '', agentId: id, prompt, description: String(input.description || prompt.slice(0, 40)), subagentType: def.name, model, parentModel: parent.model, parentAgentId: parent.isRoot ? undefined : parent.id, permissionMode: mode, background, fork: isFork, name: input.name ? String(input.name) : undefined, cwd: spawnCwd || undefined }).catch(() => null)
+    if (spawnRes) {
+      if (spawnRes.deny) return { output: String(spawnRes.deny), isError: true }
+      if (typeof spawnRes.prompt === 'string' && spawnRes.prompt.trim()) prompt = spawnRes.prompt
+      if (typeof spawnRes.model === 'string' && spawnRes.model && spawnRes.model !== model) model = await resolveModel(ctx, parent, spawnRes.model)
+      if (typeof spawnRes.description === 'string' && spawnRes.description) input = { ...input, description: spawnRes.description }
+      if (spawnRes.background !== undefined) background = Boolean(spawnRes.background) || isFork || def.background === true
+      if (typeof spawnRes.cwd === 'string' && spawnRes.cwd) spawnCwd = spawnRes.cwd
+      if (typeof spawnRes.subagentType === 'string' && spawnRes.subagentType !== def.name && !isFork) {
+        const def2 = findAgent(ctx.agentDefs, spawnRes.subagentType)
+        if (!def2) return { output: 'Agent type "' + spawnRes.subagentType + '" is not available.', isError: true }
+        def = def2; isFork = def.name === 'fork'
+      }
+    }
+  }
   const controller = new AbortController()
-  const background = Boolean(input.run_in_background) || isFork
   // background agents outlive the call that spawned them: tie them to the whole run
   linkAbort(background ? ctx.abort.signal : parent.signal, controller)
-
-  // permission mode
-  const mode: string = input.mode && input.mode !== 'default' ? String(input.mode) : def.permissionMode || 'default'
   const parentBypass = ctx.req.bypassPermissions
   const policy = new PermissionPolicy({
     toolAllow: new Set(ctx.deps.mcp.tools().filter((t) => ctx.deps.config().mcpToolPolicies?.[t.serverId]?.[t.tool] === 'allow').map((t) => t.name)),
@@ -193,7 +213,7 @@ export async function spawnAgent(parent: AgentInstance, input: Record<string, an
   })
 
   // working directory (optionally an isolated worktree)
-  let cwd = parent.cwd
+  let cwd = spawnCwd || parent.cwd
   if (remoteTransport) cwd = sshUrlFor(remoteTransport.target, remoteDest)
   let worktree: AgentHandle['worktree']
   if (input.isolation === 'worktree') {
@@ -217,7 +237,7 @@ export async function spawnAgent(parent: AgentInstance, input: Record<string, an
     })
     system = buildSystemPrompt(parent)
   } else {
-    messages = [{ role: 'user', content: prompt }]
+    messages = [{ role: 'user', content: def.initialPrompt ? def.initialPrompt.replace('{{intent}}', prompt) : prompt }]
     system = buildChildSystem(def, ctx, cwd, worktree ? 'You are working in an isolated git worktree at ' + cwd + '.' : undefined)
   }
 
@@ -238,7 +258,7 @@ export async function spawnAgent(parent: AgentInstance, input: Record<string, an
     baseURL: parent.baseURL,
     apiKey: parent.apiKey,
     effort,
-    maxSteps: Math.min(parent.maxSteps, MAX_CHILD_STEPS),
+    maxSteps: def.maxTurns ? Math.min(parent.maxSteps, Math.max(1, def.maxTurns)) : Math.min(parent.maxSteps, MAX_CHILD_STEPS),
     policy,
     planMode: mode === 'plan' || def.permissionMode === 'plan' || (def.readOnly === true && def.name === 'Plan'),
     cwd,

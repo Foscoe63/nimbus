@@ -126,6 +126,7 @@ const ALWAYS_EXCLUDED_FOR_CHILDREN = new Set(['AskUserQuestion', 'EnterPlanMode'
 function allowedByDef(inst: AgentInstance, t: Tool): boolean {
   const def = inst.def
   if (!def) return true
+  if (def.disallowedTools && def.disallowedTools.some((x) => x.toLowerCase() === t.name.toLowerCase())) return false
   if (def.tools === 'all') return inst.isRoot ? true : !ALWAYS_EXCLUDED_FOR_CHILDREN.has(t.name)
   const list = def.tools.map((x) => x.toLowerCase())
   if (t.name.startsWith('mcp__')) return list.some((x) => x === 'mcp' || x === t.name.toLowerCase() || (x.startsWith('mcp__') && t.name.toLowerCase().startsWith(x)))

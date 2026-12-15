@@ -125,7 +125,7 @@ function countAvailableMcp(inst: AgentInstance): number {
 export function buildChildSystem(def: AgentDef, ctx: RunContext, cwd: string, extraNote?: string): string {
   const cfg = ctx.deps.config()
   const parts = [def.systemPrompt + SYSTEM_STATIC_BREAKPOINT, envBlock(ctx, cwd)]
-  if (cfg.projectMemory && ctx.projectInstructions) parts.push(ctx.projectInstructions)
+  if (cfg.projectMemory && ctx.projectInstructions && !def.omitClaudeMd) parts.push(ctx.projectInstructions)
   if (ctx.req.systemPrompt && ctx.req.systemPrompt.trim() && !def.readOnly) parts.push('# Instructions from the user and the app\n' + ctx.req.systemPrompt.trim())
   if (cfg.outputStyle === 'concise') parts.push('Keep your report short.')
   if (extraNote) parts.push(extraNote)

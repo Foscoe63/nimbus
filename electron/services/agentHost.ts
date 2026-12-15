@@ -7,6 +7,7 @@ import type { MemoryItem, SkillInfo } from '../../shared/types'
 import { getConfigSync, saveConfig } from '../store'
 import type { Memo } from '../agent/permissions'
 import { AgentHost } from '../agent/host'
+import { modHost } from '../mods/host'
 import { McpManager } from '../agent/mcp'
 import { Scheduler } from '../agent/scheduler'
 import { copySkillFolder, createSkillFile, discoverSkills, isInsideSkillsRoot, readSkill } from '../agent/skills'
@@ -255,7 +256,7 @@ export const agentHost: AgentHost = new AgentHost({
   chatWorkspaceDir: path.join(app.getPath('userData'), 'chat-workspace'),
   routinesHost,
   pluginHooksProvider: () => enabledPluginHooksList(),
-  listAgentDefs: (cwd: string) => allAgentsList(cwd),
+  listAgentDefs: (cwd: string) => [...allAgentsList(cwd), ...modHost.customAgentDefs()],
   buddy: (e) => postBuddy(e),
   rememberPermission: (memo) => persistRemembered(memo as Memo),
   workflowJournalDir: path.join(app.getPath('userData'), 'workflows'),
@@ -293,6 +294,7 @@ export const agentHost: AgentHost = new AgentHost({
       sandbox: c.code.sandbox || 'off',
       autoBestModel: c.code.autoBestModel,
       rememberedPermissions: c.code.rememberedPermissions || [],
+      providersEnabled: Object.fromEntries(Object.entries(c.providers).map(([id, p]) => [id, (p as any).enabled !== false])),
       computerUse: c.capabilities.computerUse,
       iosSimulator: c.capabilities.iosSimulator,
       mcpToolPolicies: c.capabilities.mcpToolPolicies || {},

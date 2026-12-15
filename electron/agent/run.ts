@@ -158,6 +158,7 @@ export function startAgentRun(reqIn: AgentRunRequest, depsIn: AgentDeps, emit: E
         ctx.effectiveHooks = eff
       }
       ctx.agentDefs = (deps.listAgentDefs ? deps.listAgentDefs(req.cwd) : loadAgents(req.cwd, deps.userAgentsDir)).filter((d) => !(deps.config().disabledAgents || []).some((x) => x.toLowerCase() === d.name.toLowerCase()))
+      try { const offered = await modsBridge.agentOfferList(ctx.agentDefs); if (offered.length) ctx.agentDefs = ctx.agentDefs.filter((d) => offered.includes(d.name)) } catch { /* keep all */ }
       if (root.effort === 'low') {
         const lastUser = [...root.messages].reverse().find((m) => m.role === 'user')
         const promptText = lastUser ? lastUser.content : ''

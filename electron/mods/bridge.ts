@@ -9,6 +9,8 @@ export interface ModsBridge {
   turnStep(info: Record<string, unknown>, exec: () => Promise<unknown>): Promise<unknown>
   turnComplete(info: Record<string, unknown>): Promise<void>
   agentSpawn(info: Record<string, unknown>): Promise<any>
+  agentOffer(info: Record<string, unknown>): Promise<{ isOffered: boolean }>
+  agentOfferList(defs: Array<{ name: string; description?: string; source?: string }>): Promise<string[]>
   sessionAppend(info: Record<string, unknown>, exec: () => Promise<unknown>): Promise<any>
   sessionCompact(info: Record<string, unknown>, exec: () => Promise<unknown>): Promise<any>
   setSession(convId: string, cwd: string): void
@@ -25,6 +27,8 @@ export const modsBridge: ModsBridge = {
   turnStep: async (_i, exec) => exec(),
   turnComplete: async () => undefined,
   agentSpawn: async (info: any) => ({ agentId: info.agentId, model: info.model }),
+  agentOffer: async () => ({ isOffered: true }),
+  agentOfferList: async (defs) => defs.map((d) => d.name),
   sessionAppend: async (_i, exec) => exec(),
   sessionCompact: async (_i, exec) => exec(),
   setSession: () => undefined,

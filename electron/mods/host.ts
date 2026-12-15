@@ -104,7 +104,7 @@ export class ModHost {
   lastContextTokens = 0
   agents = new Map<string, { id: string; description: string; type: string; status: string; model: string }>()
   transcript: { convId: string; messages: any[] } | null = null
-  customAgents = new Map<string, { name: string; description: string; prompt: string; model?: any }>()
+  customAgents = new Map<string, any>()
   extensions = new Set<string>()
   private enginePromise: Promise<void> | null = null
   promptText = ''
@@ -318,11 +318,52 @@ export class ModHost {
   }
   // The engine raises agent.spawn when a subagent starts; the bottom of the chain answers with its id and model.
   async agentSpawn(info: any): Promise<any> {
-    const r = await this.raise('agent.spawn', info, async () => ({ agentId: info.agentId, model: info.model }))
+    const r = await this.raise('agent.spawn', info, async (e) => ({ ...e }))
+    if (r?.deny) return r
     const id = String(r?.agentId || info.agentId || '')
-    if (id) this.agents.set(id, { id, description: String(info.description || ''), type: String(info.subagentType || info.type || 'subagent'), status: 'running', model: String(info.model || r?.model || '') })
+    if (id) this.agents.set(id, { id, description: String(r.description || info.description || ''), type: String(r.subagentType || info.subagentType || info.type || 'subagent'), status: 'running', model: String(r.model || info.model || '') })
     this.dirty()
     return r || { agentId: id }
+  }
+  private offerProvider(def: any): { plugin: string; tier: string } {
+    return def?.source === 'builtin' ? { plugin: 'engine', tier: 'core' } : { plugin: 'engine', tier: 'community' }
+  }
+  private offerSource(def: any): string { return def?.source === 'builtin' ? 'built-in' : String(def?.source || 'user') }
+  async agentOffer(info: any): Promise<any> {
+    const r = await this.raise('agent.offer', info, async () => ({ isOffered: true }))
+    return r && typeof r.isOffered === 'boolean' ? r : { isOffered: true }
+  }
+  async agentOfferList(defs: any[]): Promise<string[]> {
+    if (!this.hasHook('agent.offer')) return defs.map((d) => d.name)
+    const offered: string[] = []
+    for (const d of defs) {
+      const r = await this.agentOffer({ agent: d.name, description: d.description || '', source: this.offerSource(d), provider: this.offerProvider(d) }).catch(() => ({ isOffered: true }))
+      if (r?.isOffered !== false) offered.push(d.name)
+    }
+    return offered
+  }
+  customAgentDefs(): any[] {
+    const seen = new Set<string>(); const out: any[] = []
+    for (const spec of this.customAgents.values()) {
+      const full = spec.fullName || spec.name
+      if (!full || seen.has(full)) continue
+      seen.add(full)
+      out.push({
+        name: full,
+        description: String(spec.description || ''),
+        tools: Array.isArray(spec.tools) && spec.tools.length ? [...spec.tools] : 'all',
+        disallowedTools: Array.isArray(spec.disallowedTools) ? [...spec.disallowedTools] : undefined,
+        model: spec.model && spec.model !== 'inherit' ? String(spec.model) : undefined,
+        permissionMode: spec.permissionMode,
+        systemPrompt: String(spec.prompt || ''),
+        source: 'plugin',
+        maxTurns: typeof spec.maxTurns === 'number' ? spec.maxTurns : undefined,
+        initialPrompt: spec.initialPrompt ? String(spec.initialPrompt) : undefined,
+        background: spec.background === true ? true : undefined,
+        omitClaudeMd: spec.omitClaudeMd === true ? true : undefined,
+      })
+    }
+    return out
   }
 
   // ---------- session.append / session.compact / session.measure / engine.create ----------
@@ -354,7 +395,7 @@ export class ModHost {
     })()
     return this.enginePromise
   }
-  customAgent(name: string): { name: string; description: string; prompt: string; model?: any } | undefined { return this.customAgents.get(name) }
+  customAgent(name: string): any { return this.customAgents.get(name) }
 
   // ---------- mod tools ----------
   toolDefs(): Array<{ name: string; description: string; input_schema: any }> {
@@ -612,7 +653,20 @@ export class ModHost {
         if (!this.env.spawnAgent) throw new Error('$.agent.spawn is not available in Nimbus')
         return this.env.spawnAgent(this.session.convId, a[0] || {})
       }
-      case 'agent.register': { const s = a[0] || {}; const name = String(s.name || ''); if (!/^[A-Za-z0-9_-]{1,40}$/.test(name)) throw new Error('agent names are letters, digits, _ and -'); this.customAgents.set(name, { name, description: String(s.description || ''), prompt: String(s.prompt || s.systemPrompt || ''), model: s.model }); this.dirty(); return { name } }
+      case 'agent.register': {
+        const s = a[0] || {}; const short = String(s.name || '')
+        if (!/^[A-Za-z0-9_-]{1,64}$/.test(short)) throw new Error('agent.register: name must be 1-64 letters, digits, _ or -')
+        if (!String(s.description || '').trim()) throw new Error('agent.register: description is required')
+        if (!String(s.prompt || '').trim()) throw new Error('agent.register: prompt is required')
+        const fullName = rec.name + ':' + short
+        const spec: any = { ...s, name: short, fullName, plugin: rec.name }
+        const r = await this.raise('agent.register', { agent: fullName, ...spec }, async () => {
+          this.customAgents.set(fullName, spec); this.customAgents.set(short, spec); this.dirty()
+          return { agent: fullName }
+        }, { exclude: rec.name })
+        if (r?.deny) throw new Error(String(r.deny))
+        return r && typeof r === 'object' && 'agent' in r ? r : { agent: fullName }
+      }
       case 'engine.call': {
         const extName = String(a[0] || ''), method = String(a[1] || ''), callArgs = Array.isArray(a[2]) ? a[2] : []
         if (!extName || !method) throw new Error('engine.call needs a namespace and method')
