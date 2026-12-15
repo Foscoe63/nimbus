@@ -10,7 +10,7 @@
 [![Electron](https://img.shields.io/badge/Electron-45-47848F?logo=electron&logoColor=white)](https://www.electronjs.org/)
 [![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)](https://react.dev/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-7-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
-[![Version](https://img.shields.io/badge/version-0.7.0-blue)](#)
+[![Version](https://img.shields.io/badge/version-0.8.0-blue)](#)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 </div>
@@ -54,7 +54,7 @@ Point it at a local model server and it runs fully offline. Point it at Anthropi
 ### 💬 Chat
 
 - Agent-backed conversations with streaming replies, thinking, attachments, and tool use — Chat can read/write files, fetch pages, and call MCP tools when the task needs it.
-- **Artifacts window:** documents, pages, charts, and other standalone pieces open in a side window next to the chat — Preview/Code tabs, version history, copy, download, and full-screen present — and are saved into your artifact library on disk. Updating an artifact re-emits it as a new version under the same name. Agents (including scheduled routines) can also manage **live artifact folders** directly with `CreateArtifact`/`UpdateArtifact`/`ListArtifacts`/`ReadArtifact` — read one back and patch it in place on the next run. The folder location is yours to choose under Settings → Capabilities → Artifact folder. From any artifact you can also jump straight into the built-in browser (Open in Browser), and agents can `browser_open` artifact pages by their `file://` path.
+- **Artifacts window:** documents, pages, charts, and other standalone pieces open in a side window next to the chat — Preview/Code tabs, version history, copy, download, and full-screen present — and are saved into your artifact library on disk. Updating an artifact re-emits it as a new version under the same name. Agents (including scheduled routines) can also manage **live artifact folders** directly with `CreateArtifact`/`UpdateArtifact`/`ListArtifacts`/`ReadArtifact` — read one back and patch it in place on the next run. The folder location is yours to choose under Settings → Capabilities → Artifact folder. From any artifact you can also jump straight into the built-in browser (Open in Browser), and agents can `browser_open` artifact pages by their `file://` path. Opening an artifact's (even emptied) chat shows the artifact itself right in the panel.
 - **Voice:** microphone dictation in the Chat and Code composers, transcribed locally by Whisper on this Mac (whisper.cpp, MLX Whisper on Apple Silicon, or OpenAI Whisper — audio never leaves the machine), plus read-aloud replies with a macOS voice: a speaker button on any message, or automatically when a reply finishes. Configure under Settings → Capabilities → Voice.
 - Projects to group related chats, a library of saved conversations and artifacts, search, and a Quick Entry capture window.
 - A model picker grouped by provider — expand or collapse each provider's section, search across models, and pick an effort level (Low / Medium / High), remembered per provider.

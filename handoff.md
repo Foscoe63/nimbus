@@ -321,3 +321,12 @@ User report: clicking Morning Brief Artifact showed a blank chat (persistent acr
 Installed /Applications/Nimbus.app asar sha256 328ad679... matches dist (pre-release build).
 
 Release v0.7.0 (2026-12-15): sections 23-24 shipped. Installed /Applications/Nimbus.app app.asar sha256 6558bad1... matches dist; GitHub release v0.7.0 published.
+
+## 25. Empty chat opens its matching artifact (2026-12-15)
+
+User clarified the blank Morning Brief chat was intentional: they had removed the messages expecting a sidebar click to open the artifact in the browser. (The section 24 restore therefore raced their own clearing; the preserved 8-message copy is kept in the opencode tmp dir if ever wanted back.)
+- EmptyChatArtifact (ArtifactPanel.tsx): a chat with no messages looks up the artifact library for a name match (slug of chat title vs artifact id/title) and renders its index.html preview inline with an Open in Browser button (file:// entry -> Code Browser tab). Wired in ChatView when msgs.length===0.
+- Design artifact viewer gained the same Open in Browser button.
+Verification: typecheck clean; packaged CDP flow (empty 'Morning Brief Artifact' chat + saved morning-brief artifact -> inline preview iframe -> Open in Browser -> Code Browser webview src file://.../chat-morning-brief/index.html). Installed /Applications/Nimbus.app asar sha256 4cca52ec... matches dist (pre-release build).
+
+v0.8.0 (2026-12-15, not yet released): section 25 shipped to /Applications (asar sha256 ab3e42f6...); GitHub release pending on request.
