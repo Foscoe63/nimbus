@@ -154,6 +154,7 @@ const api: NimbusApi = {
   modsReveal: (name) => invoke('mods:reveal', name),
   modsExport: (name) => invoke('mods:export', name),
   modsPort: (name) => invoke('mods:port', name),
+  modsMigrate: (name) => invoke('mods:migrate', name),
   modsPublish: (name) => invoke('mods:publish', name),
   modsRemove: (name) => invoke('mods:remove', name),
   onModsDirty: (cb) => subscribe('mods:dirty', cb),

@@ -139,6 +139,7 @@ export interface NimbusApi {
   modsReveal(name: string): Promise<ModOpResult>
   modsExport(name: string): Promise<ModOpResult | null>
   modsPort(name: string): Promise<ModOpResult>
+  modsMigrate(name: string): Promise<ModOpResult>
   modsPublish(name: string): Promise<ModOpResult | null>
   modsRemove(name: string): Promise<ModOpResult>
   onModsDirty(cb: (info: ModsUiInfo) => void): () => void

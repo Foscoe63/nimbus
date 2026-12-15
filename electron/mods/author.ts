@@ -18,7 +18,7 @@ const SKIP = new Set(['.DS_Store', 'node_modules', '.git'])
 export const slugify = (s: unknown): string => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40).replace(/-+$/, '')
 
 function template(name: string, description: string): string {
-  return `import type { Register } from 'claude-code'
+  return `import type { Register } from 'nimbus'
 
 // ${name}: ${description}
 // A mod is a function that hooks into events: on('<event>', [matcher], async ($, event, next) => result).
@@ -56,8 +56,8 @@ export function create(spec: { name?: string; description?: string }, opts: { ta
   const root = path.join(dir, name)
   if (fs.existsSync(root)) return { error: `The folder ${root} already exists.` }
   const description = String(spec.description || '').trim().replace(/\s+/g, ' ').slice(0, 300) || `The ${name} mod`
-  fs.mkdirSync(path.join(root, '.claude-plugin'), { recursive: true }); fs.mkdirSync(path.join(root, 'hooks'), { recursive: true })
-  fs.writeFileSync(path.join(root, '.claude-plugin', 'plugin.json'), JSON.stringify({ name, version: '0.1.0', description, author: { name: os.userInfo().username } }, null, 2) + '\n')
+  fs.mkdirSync(path.join(root, 'hooks'), { recursive: true })
+  fs.writeFileSync(path.join(root, 'plugin.json'), JSON.stringify({ name, version: '0.1.0', description, author: { name: os.userInfo().username }, nimbus: true }, null, 2) + '\n')
   fs.writeFileSync(path.join(root, 'hooks', 'hooks.json'), JSON.stringify({ modules: ['./register.tsx'] }, null, 2) + '\n')
   fs.writeFileSync(path.join(root, 'hooks', 'register.tsx'), template(name, description))
   fs.writeFileSync(path.join(root, 'README.md'), `# ${name}\n\n${description}\n\nEdit \`hooks/register.tsx\`, then choose Reload on the mod in Nimbus → Settings → Mods.\n`)
@@ -82,9 +82,9 @@ export function install(src: string, inspect: (root: string) => ModSpec | null, 
   const dir = opts.dir || NATIVE_DIR
   let tmp: string | null = null, root = src
   try {
-    if (!fs.statSync(src).isDirectory()) { tmp = arc.extractToTemp(src, { prefix: 'nimbus-mod-' }); root = arc.root(tmp, ['.claude-plugin/plugin.json']) }
+    if (!fs.statSync(src).isDirectory()) { tmp = arc.extractToTemp(src, { prefix: 'nimbus-mod-' }); root = arc.root(tmp, ['plugin.json', '.claude-plugin/plugin.json']) }
     const m = inspect(root)
-    if (!m) return { error: 'That isn’t a mod: it needs .claude-plugin/plugin.json and hooks/hooks.json with a module.' }
+    if (!m) return { error: 'That isn’t a mod: it needs plugin.json and hooks/hooks.json with a module.' }
     const folder = m.name.replace(/[^\w.-]/g, '-')
     if (!SAFE_DIR.test(folder) || /^\.+$/.test(folder)) return { error: `“${m.name}” can’t be used as a mod name.` }
     const dest = path.join(dir, folder)
@@ -153,7 +153,7 @@ export function publish(m: ModSpec, marketDirIn: string): ModOpResult {
   let market: any = { name: p.marketName, owner: { name: os.userInfo().username }, description: '', plugins: [] }
   if (!p.isNew) market = JSON.parse(fs.readFileSync(marketFile(marketDir), 'utf8'))
   const stage = folder + '.new-' + process.pid; fs.rmSync(stage, { recursive: true, force: true })
-  try { fs.mkdirSync(path.join(marketDir, 'plugins'), { recursive: true }); copyMod(root, stage); fs.rmSync(folder, { recursive: true, force: true }); fs.renameSync(stage, folder) }
+  try { fs.mkdirSync(path.join(marketDir, 'plugins'), { recursive: true }); copyMod(root, stage); const nativeManifest = path.join(stage, 'plugin.json'); if (fs.existsSync(nativeManifest) && !fs.existsSync(path.join(stage, '.claude-plugin', 'plugin.json'))) { fs.mkdirSync(path.join(stage, '.claude-plugin'), { recursive: true }); fs.copyFileSync(nativeManifest, path.join(stage, '.claude-plugin', 'plugin.json')) } fs.rmSync(folder, { recursive: true, force: true }); fs.renameSync(stage, folder) }
   catch (e) { return { error: 'Could not copy the mod: ' + (e instanceof Error ? e.message : String(e)) } }
   finally { fs.rmSync(stage, { recursive: true, force: true }) }
   const entry = { name: m.name, source: `./plugins/${m.name}`, description: m.description, version: m.version || '0.1.0' }
@@ -170,4 +170,70 @@ export function removeNative(m: ModSpec, opts: { dir?: string } = {}): ModOpResu
   if (path.dirname(root) !== path.resolve(dir)) return { error: 'Only mods in Nimbus’s mods folder can be removed here. Use “Port to Nimbus” first if you want your own copy, or remove the original in its own app.' }
   fs.rmSync(root, { recursive: true, force: true })
   return { ok: true }
+}
+
+// ---------- migration to native Nimbus form ----------
+// A migrated mod carries its manifest at plugin.json with "nimbus": true, imports the engine as 'nimbus', and
+// computes every path under ~/.nimbus. It runs from its real folder with no ~/.claude present and no host
+// path-shimming. Only structural references are rewritten (paths, manifest location, import specifier, env
+// names); the mod's own words, logic and any CLAUDE.md/AGENTS.md file handling are left alone.
+const MIGRATE_EXT = /\.(ts|tsx|js|jsx|mjs|cjs|mts|cts|json|md)$/
+
+export function migrateSourceText(text: string): string {
+  return text
+    .replace(/(['"])claude-code((?:\/[^'"]*)?)\1/g, '$1nimbus$2$1')
+    .replaceAll('/.claude-plugin/plugin.json', '/plugin.json')
+    .replaceAll('.claude-plugin/', '')
+    .replaceAll('.claude-plugin', 'plugin.json')
+    .replaceAll('/.claude/', '/.nimbus/')
+    .replaceAll("'.claude/", "'.nimbus/")
+    .replaceAll('".claude/', '".nimbus/')
+    .replaceAll('`.claude/', '`.nimbus/')
+    .replaceAll('CLAUDE_CODE_', 'NIMBUS_')
+}
+
+function rewriteFolder(root: string): string[] {
+  const changed: string[] = []
+  const walk = (dir: string): void => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (SKIP.has(e.name) || e.isSymbolicLink()) continue
+      const p = path.join(dir, e.name)
+      if (e.isDirectory()) { walk(p); continue }
+      if (!e.isFile() || !MIGRATE_EXT.test(e.name)) continue
+      const before = fs.readFileSync(p, 'utf8')
+      const after = migrateSourceText(before)
+      if (after !== before) { fs.writeFileSync(p, after); changed.push(path.relative(root, p)) }
+    }
+  }
+  walk(root)
+  return changed
+}
+
+// Rewrite a mod into native Nimbus form. A mod that lives elsewhere is first copied into Nimbus's folder (the
+// original install is never touched); a mod already in Nimbus's folder is rewritten in place.
+export function migrateMod(m: ModSpec, opts: { dir?: string } = {}): ModOpResult {
+  const dir = opts.dir || NATIVE_DIR
+  let root = path.resolve(m.root)
+  if (path.dirname(root) !== path.resolve(dir)) {
+    const ported = portToNimbus(m, opts)
+    if (ported.error || !ported.root) return ported
+    root = path.resolve(ported.root)
+  }
+  try {
+    const changed = rewriteFolder(root)
+    const legacy = path.join(root, '.claude-plugin', 'plugin.json')
+    const native = path.join(root, 'plugin.json')
+    let manifest: any = null
+    try { manifest = JSON.parse(fs.readFileSync(native, 'utf8')) } catch { /* try legacy */ }
+    if (!manifest) { try { manifest = JSON.parse(fs.readFileSync(legacy, 'utf8')) } catch { /* keep null */ } }
+    if (!manifest || typeof manifest !== 'object') return { error: `“${m.name}” has no readable plugin.json, so it can’t be migrated.` }
+    manifest.nimbus = true
+    fs.writeFileSync(native, JSON.stringify(manifest, null, 2) + '\n')
+    if (fs.existsSync(legacy)) {
+      fs.rmSync(legacy)
+      try { fs.rmdirSync(path.join(root, '.claude-plugin')) } catch { /* other files live there; the host prefers plugin.json */ }
+      if (!changed.includes('.claude-plugin/plugin.json')) changed.push('.claude-plugin/plugin.json → plugin.json')
+    }
+    return { ok: true, name: m.name, root, migrated: true, changedFiles: changed }
+  } catch (e) { return { error: 'Migration failed: ' + (e instanceof Error ? e.message : String(e)) } }
 }
