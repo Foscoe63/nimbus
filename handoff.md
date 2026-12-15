@@ -290,3 +290,9 @@ Claude-style local live artifacts (cloud/server artifacts deliberately out of sc
 - Verification: tsc-compiled tool unit test (create/read-back/patch/replace/list, duplicate refusal, asset escape refusal with no partial folder, availability gate); packaged CDP folder-switch test both directions with copy-merge (custom tree + config persisted, reset restores ''). Installed /Applications/Nimbus.app asar sha256 45d7a080... matches dist (pre-release build).
 
 Release v0.4.0 (2026-12-15): section 20 shipped. Installed /Applications/Nimbus.app app.asar sha256 d6ebecce... matches dist; GitHub release v0.4.0 published.
+
+## 21. Chat scroll-strand fix (2026-12-15)
+
+User report: clicking a chat (Morning Brief Artifact) showed a blank transcript. Content/config verified fine in isolation; root cause was the viewport stranded past the thread end when message heights changed after opening (async mod masks). Fixes: ChatView pins to bottom on thread resize while stick-to-bottom is armed (ResizeObserver) + delayed re-pin on conv switch; re-clicking the already-open chat in the sidebar dispatches nimbus:chat-scroll-bottom to recall the thread.
+
+Release v0.5.0 (2026-12-15): artifactsDir dynamic-resolution fix (folder changes apply to agent runs without restart) + section 21 scroll fix. Installed /Applications/Nimbus.app app.asar sha256 48f67b20... matches dist; GitHub release v0.5.0 published.
