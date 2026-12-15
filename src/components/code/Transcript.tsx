@@ -11,6 +11,14 @@ import { canonTool, copyText, fmtDuration, isEditTool, str, toolFilePath } from 
 import { MaskedMarkdown, MaskedText } from '../mods/Masked'
 import { useModMask } from '../mods/useModMask'
 import { ModTree } from '../mods/ModTree'
+import { parseAntArtifacts } from '../../lib/antArtifact'
+
+function stripArtifactBlocks(text: string): string {
+  if (!text.includes('<antArtifact')) return text
+  return parseAntArtifacts(text)
+    .map((s) => s.kind === 'text' ? s.text : '\n\n*[artifact: ' + s.artifact.title + ']*\n\n')
+    .join('')
+}
 
 const PR_RE = /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/g
 
@@ -97,7 +105,7 @@ const MessageView = memo(function MessageView({ m, view, cwd, agentSubs, streami
     <div className="cd-msg cd-assistant">
       {showThink && <Thinking text={m.thinking!} defaultOpen={view === 'verbose'} />}
       {m.content && (
-        <MaskedMarkdown component="AssistantMessage" text={m.content} enabled={!streaming} className="cd-prose cd-response" />
+        <MaskedMarkdown component="AssistantMessage" text={stripArtifactBlocks(m.content)} enabled={!streaming} className="cd-prose cd-response" />
       )}
       {calls.length > 0 && hideTools && (
         <button type="button" className="cd-toolsum" onClick={() => setShowTools(true)}>

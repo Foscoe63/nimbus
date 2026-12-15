@@ -96,6 +96,12 @@ app.on('before-quit', () => {
 registerProtocol()
 
 app.whenReady().then(async () => {
+  // Voice dictation: grant microphone access to our own windows only (audio, never video).
+  session.defaultSession.setPermissionRequestHandler((_wc, permission, callback, details) => {
+    if (permission !== 'media') { callback(true); return }
+    const types = (details as { mediaTypes?: string[] } | undefined)?.mediaTypes || []
+    callback(types.length === 0 || (types.includes('audio') && !types.includes('video')))
+  })
   registerIpc()
   const cfg = await loadConfig()
   // resolve the login-shell PATH in the background (needed by git/gh/rg/MCP when launched from Finder)

@@ -27,6 +27,14 @@ import type {
 } from '../../shared/types'
 import type { MenuAction } from '../../shared/shortcuts'
 
+export interface VoiceStatusInfo {
+  engine: 'whisper-cli' | 'mlx-whisper' | 'openai-whisper' | 'none'
+  enginePath: string | null
+  ggmlModel: string | null
+  say: boolean
+  mic: string
+}
+
 export interface AppInfo {
   name: string
   version: string
@@ -173,6 +181,12 @@ coworkApply(sessionId: string): Promise<{ applied: string[]; skipped: string[]; 
   artifactRename(id: string, title: string): Promise<ArtifactInfo[]>
   artifactDelete(id: string): Promise<ArtifactInfo[]>
   artifactSetPinned(id: string, pinned: boolean): Promise<ArtifactInfo[]>
+  artifactSaveChat(input: { identifier: string; title: string; type: string; language?: string; content: string }): Promise<ArtifactInfo>
+  voiceStatus(): Promise<VoiceStatusInfo>
+  voiceVoices(): Promise<{ name: string; lang: string }[]>
+  voiceTranscribe(wav: ArrayBuffer, opts?: { language?: string; model?: string }): Promise<{ text: string; engine: string }>
+  voiceSpeak(text: string, opts?: { voiceName?: string; speed?: 'slow' | 'normal' | 'fast' }): Promise<{ engine: string; chunks: number }>
+  voiceStop(): Promise<void>
   simList(): Promise<SimDevice[]>
   simBoot(udid: string): Promise<void>
   simShutdown(udid: string): Promise<void>

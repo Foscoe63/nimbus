@@ -41,6 +41,9 @@ export const DEFAULT_CONFIG: AppConfig = {
   },
   capabilities: {
     artifacts: true,
+    charts: true,
+    createFiles: true,
+    voice: { dictation: true, readAloud: false, language: 'auto', voiceName: '', speed: 'normal', whisperModel: '', micDeviceId: '' },
     fileTools: true,
     shellTool: true,
     browserTools: true,

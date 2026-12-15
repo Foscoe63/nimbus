@@ -6,7 +6,7 @@ import { PROVIDERS_INFO } from './lib/providers'
 import { applyAppearance, watchSystemAppearance } from './lib/appearance'
 import { ConfirmDialog, ToastHost, toast } from './components/common'
 import { SettingsModal } from './components/settings'
-import { initModsStore, runModCommand, useModsInfo } from './components/mods/store'
+import { initModsStore, runModCommand, useActiveModPane, useModsInfo } from './components/mods/store'
 import { ModsOverlay } from './components/mods/ModsChrome'
 import { CodeMode, type PaneTab } from './components/code'
 import { ChatHome, ChatView, SideChat, useChatEngine, type ComposerHandle } from './components/chat'
@@ -740,6 +740,18 @@ function MainWindow() {
     [setSidePanelOpen]
   )
 
+  // Mod panes dock in the transcript column in Chat; in Code they belong to the
+  // resizable side panel — open its Mod tab when a pane appears there.
+  const activeModPaneId = useActiveModPane()
+  const modPaneOpenedFor = useRef<string | null>(null)
+  useEffect(() => {
+    if (loc.mode !== 'code' || loc.page) return
+    const panes = modInfo.panes || []
+    const effective = panes.some((p) => p.id === activeModPaneId) ? activeModPaneId : (panes.length ? panes[panes.length - 1].id : null)
+    if (!effective) { modPaneOpenedFor.current = null; return }
+    if (modPaneOpenedFor.current !== effective) { modPaneOpenedFor.current = effective; requestPane('mod') }
+  }, [loc.mode, loc.page, modInfo.panes, activeModPaneId, requestPane])
+
   const gotoSession = useCallback(
     (id: string) => {
       const c = convsRef.current.find((x) => x.id === id)
@@ -1354,7 +1366,7 @@ function MainWindow() {
         onConfigChange={updateConfig}
         initialPage={settings.page}
       />
-      <ModsOverlay />
+      <ModsOverlay inCode={loc.mode === 'code' && !loc.page} />
       <ToastHost />
     </div>
   )

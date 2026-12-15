@@ -12,8 +12,9 @@ import { TerminalPane, disposeTerminal } from './TerminalPane'
 import type { LiveState } from './useAgentRun'
 import { basename } from './util'
 import { accelFor } from '../../../shared/shortcuts'
+import { ModPaneView } from '../mods/ModsChrome'
 
-export type PaneKind = 'changes' | 'browser' | 'files' | 'terminal' | 'file' | 'artifact' | 'simulator'
+export type PaneKind = 'changes' | 'browser' | 'files' | 'terminal' | 'file' | 'artifact' | 'simulator' | 'mod'
 export interface PanelTab { id: string; kind: PaneKind; title: string; url?: string; path?: string }
 export interface PanelState { tabs: PanelTab[]; active: string } // active: 'details' | 'launcher' | tab id
 
@@ -21,12 +22,12 @@ export const newPanelState = (hasSession: boolean): PanelState => ({ tabs: [], a
 
 let seq = 0
 export function makeTab(kind: PaneKind, extra: Partial<PanelTab> = {}): PanelTab {
-  const titles: Record<PaneKind, string> = { changes: 'Changes', browser: 'New tab', files: 'Files', terminal: 'Terminal', file: 'File', artifact: 'Artifact preview', simulator: 'iOS Simulator' }
+  const titles: Record<PaneKind, string> = { changes: 'Changes', browser: 'New tab', files: 'Files', terminal: 'Terminal', file: 'File', artifact: 'Artifact preview', simulator: 'iOS Simulator', mod: 'Mod pane' }
   return { id: kind + '-' + Date.now().toString(36) + (seq++).toString(36), kind, title: titles[kind], ...extra }
 }
 
 const ICONS: Record<PaneKind, React.ReactNode> = {
-  changes: <FileDiff size={15} />, browser: <Globe size={15} />, files: <Folder size={15} />, terminal: <TerminalIcon size={15} />, file: <FileText size={15} />, artifact: <AppWindow size={15} />, simulator: <Smartphone size={15} />
+  changes: <FileDiff size={15} />, browser: <Globe size={15} />, files: <Folder size={15} />, terminal: <TerminalIcon size={15} />, file: <FileText size={15} />, artifact: <AppWindow size={15} />, simulator: <Smartphone size={15} />, mod: <LayoutPanelLeft size={15} />
 }
 const LAUNCH: Array<{ kind: Exclude<PaneKind, 'file'>; label: string; shortcutId: string }> = [
   { kind: 'changes', label: 'Changes', shortcutId: 'show-changes' },
@@ -230,6 +231,7 @@ export function SidePanel(p: SidePanelProps) {
               {t.kind === 'terminal' && <TerminalPane tabId={t.id} cwd={p.cwd} active={t.id === active} config={p.config} />}
               {t.kind === 'artifact' && <ArtifactPane path={t.path || ''} active={t.id === active} />}
               {t.kind === 'simulator' && <SimulatorPane active={t.id === active} enabled={p.config.capabilities.iosSimulator} onOpenSettings={p.onOpenSettings} />}
+              {t.kind === 'mod' && <ModPaneView bare />}
             </div>
           </Fragment>
         ))}

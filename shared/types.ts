@@ -433,7 +433,18 @@ export interface AppConfig {
   }
 
   capabilities: {
-    artifacts: boolean // preview button on html/svg code blocks
+    artifacts: boolean // open code/docs/designs in a side window next to chat (model `<antArtifact>` blocks)
+    charts: boolean // let Nimbus draw interactive charts/diagrams in chat artifacts
+    createFiles: boolean // let Nimbus make downloadable files (docs, sheets, decks, PDFs, reports)
+    voice: {
+      dictation: boolean // microphone button in composers (local Whisper transcription)
+      readAloud: boolean // automatically read assistant replies aloud when they finish
+      language: string // spoken language for dictation + voice: 'auto' or a whisper/Google code ('en', 'es', ...)
+      voiceName: string // macOS `say` voice name (the Style picker); '' = system default
+      speed: 'slow' | 'normal' | 'fast'
+      whisperModel: string // '' = auto (small); an MLX model id or a ggml .bin path/name
+      micDeviceId: string // selected microphone deviceId; '' = system default
+    }
     fileTools: boolean // agent may read/write files
     shellTool: boolean // agent may run shell commands
     browserTools: boolean // agent may fetch/browse

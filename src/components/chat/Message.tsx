@@ -1,5 +1,5 @@
-import { memo, useEffect, useRef, useState } from 'react'
-import { AlertTriangle, Brain, Check, ChevronRight, Clock, Copy, FileText, Loader2, Pencil, RotateCw, Trash2, X } from 'lucide-react'
+import { memo, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { AlertTriangle, Brain, Check, ChevronRight, Clock, Copy, FileText, Loader2, Pencil, RotateCw, Trash2, Volume2, VolumeX, X } from 'lucide-react'
 import { Button, IconButton } from '../common'
 import type { ChatMessage, ToolCall } from '../../lib/types'
 import { ERROR_PREFIX, copyText, isErrorMessage, splitThinking, toolSummary } from './util'
@@ -8,6 +8,9 @@ import { MaskedMarkdown, MaskedText } from '../mods/Masked'
 import { useModMask } from '../mods/useModMask'
 import { ModTree } from '../mods/ModTree'
 import { TypingIndicator } from './TypingIndicator'
+import { speakText, stopSpeakingAll, type VoiceCfg } from '../../lib/voice'
+import { parseAntArtifacts } from '../../lib/antArtifact'
+import { ArtifactChip, ChatArtifactsContext } from './ArtifactPanel'
 
 export interface MessageProps {
   message: ChatMessage
@@ -17,6 +20,8 @@ export interface MessageProps {
   streaming: boolean
   /** Some reply is streaming: editing / retrying is paused. */
   busy: boolean
+  /** Voice settings for the read-aloud button; absent hides it. */
+  voice?: VoiceCfg
   onRetry(index: number): void
   onEdit(index: number, text: string): void
   onDelete(index: number): void
@@ -38,6 +43,44 @@ function CopyButton({ text }: { text: string }) {
         }
       }}
     />
+  )
+}
+
+function AssistantAnswer({ text, streaming }: { text: string; streaming: boolean }) {
+  const artCtx = useContext(ChatArtifactsContext)
+  const enabled = artCtx ? artCtx.enabled : true
+  const segments = useMemo(() => (enabled ? parseAntArtifacts(text) : null), [text, enabled])
+  if (!text) return null
+  if (!segments || !segments.some((s) => s.kind === 'artifact')) {
+    return <MaskedMarkdown component="AssistantMessage" text={text} enabled={!streaming} className="ch-prose" attrs={{ 'data-selectable': '' }} />
+  }
+  if (!enabled) {
+    const fenced = segments.map((s) => s.kind === 'text' ? s.text : '\n\n```' + (s.artifact.language || '') + '\n' + s.artifact.content + '\n```\n\n').join('')
+    return <MaskedMarkdown component="AssistantMessage" text={fenced} enabled={!streaming} className="ch-prose" attrs={{ 'data-selectable': '' }} />
+  }
+  return (
+    <>
+      {segments.map((seg, i) => {
+        if (seg.kind === 'text') {
+          if (!seg.text.trim()) return null
+          return <MaskedMarkdown key={i} component="AssistantMessage" text={seg.text} enabled={!streaming} className="ch-prose" attrs={{ 'data-selectable': '' }} />
+        }
+        const a = seg.artifact
+        const entry = artCtx?.registry.get(a.id)
+        if (!entry) return null
+        let versionIdx = entry.versions.findIndex((v) => v.content === a.content)
+        if (versionIdx < 0) versionIdx = entry.versions.length - 1
+        return (
+          <ArtifactChip
+            key={i}
+            entry={entry}
+            versionIdx={versionIdx}
+            creating={!a.closed}
+            onOpen={() => artCtx?.open(a.id, versionIdx)}
+          />
+        )
+      })}
+    </>
   )
 }
 
@@ -113,6 +156,22 @@ function UserMessage({ message, index, busy, onEdit, onDelete }: MessageProps) {
   )
 }
 
+function ListenButton({ text, cfg }: { text: string; cfg: VoiceCfg }) {
+  const [speaking, setSpeaking] = useState(false)
+  useEffect(() => () => { if (speaking) stopSpeakingAll() }, [speaking])
+  return (
+    <IconButton
+      label={speaking ? 'Stop reading' : 'Read aloud'}
+      icon={speaking ? <VolumeX size={15} /> : <Volume2 size={15} />}
+      onClick={() => {
+        if (speaking) { stopSpeakingAll(); setSpeaking(false); return }
+        setSpeaking(true)
+        void speakText(text, cfg).finally(() => setSpeaking(false))
+      }}
+    />
+  )
+}
+
 function Thinking({ text, open }: { text: string; open: boolean }) {
   return (
     <details className="ch-think" open={open || undefined}>
@@ -179,12 +238,11 @@ function AssistantMessage(p: MessageProps) {
             <Button size="sm" icon={<RotateCw size={13} />} disabled={busy} onClick={() => p.onRetry(index)}>Retry</Button>
           </div>
         ) : (
-          answerText && (
-            <MaskedMarkdown component="AssistantMessage" text={answerText} enabled={!streaming} className="ch-prose" attrs={{ 'data-selectable': '' }} />
-          )
+          <AssistantAnswer text={answerText} streaming={streaming} />
         )}
         {!streaming && (
           <div className="ch-actions">
+            {!err && p.voice && <ListenButton text={answerText} cfg={p.voice} />}
             {!err && <CopyButton text={answerText} />}
             {!err && isLast && <IconButton label="Regenerate" icon={<RotateCw size={15} />} disabled={busy} onClick={() => p.onRetry(index)} />}
             <IconButton label="Delete message" icon={<Trash2 size={15} />} disabled={busy} onClick={() => p.onDelete(index)} />

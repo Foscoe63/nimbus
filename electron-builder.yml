@@ -13,6 +13,8 @@ asarUnpack:
 npmRebuild: false
 mac:
   extendInfo:
+    NSMicrophoneUsageDescription: Nimbus needs your microphone for voice dictation.
+    NSSpeechRecognitionUsageDescription: Nimbus needs speech recognition for voice dictation.
     CFBundleURLTypes:
       - CFBundleURLName: Nimbus
         CFBundleURLSchemes:

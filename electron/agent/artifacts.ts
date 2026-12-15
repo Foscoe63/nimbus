@@ -45,7 +45,7 @@ export function listArtifacts(root: string): ArtifactInfo[] {
   return out.sort((x, y) => y.updatedAt - x.updatedAt)
 }
 
-function writeMeta(root: string, meta: ArtifactMeta): ArtifactInfo {
+export function writeMeta(root: string, meta: ArtifactMeta): ArtifactInfo {
   const dir = path.join(root, meta.id)
   fs.mkdirSync(dir, { recursive: true })
   fs.writeFileSync(path.join(dir, 'artifact.json'), JSON.stringify(meta, null, 1))

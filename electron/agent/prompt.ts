@@ -50,9 +50,29 @@ const ENGINE = `You are Nimbus, an agentic coding assistant working directly in 
 
 const CHAT_ENGINE = 'You are Nimbus, a helpful conversational assistant. Answer questions clearly and concisely, use tools when they genuinely help (looking things up, reading or writing files you are asked about, fetching pages), and say plainly when you cannot do something. Refer to files by path when relevant. No code-editing agendas: do not make changes unless the user asks.'
 
+export function artifactInstructions(inst: AgentInstance): string {
+  let caps: { artifacts?: boolean; charts?: boolean; createFiles?: boolean } = {}
+  try { caps = inst.ctx.deps.config() } catch { /* defaults below */ }
+  if (caps.artifacts === false) return ''
+  const lines = [
+    '# Artifacts (side window next to chat)',
+    'When the user asks for substantial standalone content they may want to keep, edit, or reuse — a document, a web page or interactive demo, a chart/diagram, a long piece of code, a design — emit it as ONE artifact instead of a fenced code block, and open a short sentence before it saying what you made:',
+    '<antArtifact identifier="kebab-case-stable-id" type="text/html" title="Short Title">…full content…</antArtifact>',
+    '- Types: text/html (interactive page/demo), text/markdown (documents, reports), text/plain, image/svg+xml (inline SVG illustration/diagram), application/vnd.ant.mermaid (diagrams), application/vnd.ant.react (React component, TSX), application/vnd.ant.code (code; add language="typescript" etc.), application/vnd.ant.recipe (recipes).',
+    '- Put the FULL self-contained content inside the tags (complete HTML documents for text/html; CDN libraries such as Tailwind/Chart.js are fine). Never wrap the artifact in a code fence. One artifact per reply.',
+    '- Do not use artifacts for short answers, snippets the user asked to see inline, or content that belongs in project files (use files/tools instead).',
+    '- To revise an artifact, re-emit the whole block with the SAME identifier and the newer complete content — the app shows it as the next version. Never emit old_str/new_str patches for inline artifacts.'
+  ]
+  if (caps.charts !== false) lines.push('- For charts and diagrams, prefer an interactive text/html artifact (e.g. Chart.js via CDN) or application/vnd.ant.mermaid for flow/architecture diagrams.')
+  if (caps.createFiles !== false) lines.push('- Artifacts can be downloaded by the user (docs, sheets, decks, PDFs, reports): when they ask for a downloadable file, make the closest artifact type (text/markdown for documents) and mention they can download it from the artifact window.')
+  return lines.join('\n')
+}
+
 export function buildChatSystemPrompt(inst: AgentInstance): string {
   const { ctx } = inst
   const parts: string[] = [CHAT_ENGINE + SYSTEM_STATIC_BREAKPOINT, envBlock(ctx, inst.cwd)]
+  const art = artifactInstructions(inst)
+  if (art) parts.push(art)
   parts.push('# Your own app\n- Config file: ' + (ctx.appDataDir ? ctx.appDataDir + '/nimbus-config.json' : 'nimbus-config.json') + ' \u2014 you can Read/Edit it when the user asks (small patches; the app reloads it live), re-read to verify after editing. Mods: ~/.nimbus/mods/<name>/ (Claude Code mod format; ~/.claude/mods and ~/.GrizzyCode/mods are also discovered). To port a Claude mod, copy its folder to ~/.nimbus/mods/<name>/ and tell the user to enable it in Settings → Mods. Key shapes: capabilities.mcpServers [{id,name,command,args,env,cwd,enabled} | {id,name,url,headers,transport,enabled}], code.hooks [{event,matcher?,command,timeoutMs?}], capabilities.mcpToolPolicies {[serverId]:{[tool]:allow|ask|deny}}, defaults {providerId,model,effort,permissionMode}, profile.name.\n- Mods live in ~/.nimbus/mods/<name>/ (Claude Code mod format; ~/.claude/mods and ~/.GrizzyCode/mods are also discovered read-only). To port a Claude mod, copy its folder to ~/.nimbus/mods/<name>/ and tell the user to enable it in Settings → Mods; load the mod-authoring skill before creating or changing a mod.\n- Importing Claude configs: read ~/.claude.json, ~/Library/Application Support/Claude/claude_desktop_config.json, ~/.claude/settings.json (mcpServers+hooks), convert to the shapes above, dedupe by name, edit them in yourself \u2014 act within a few steps, then verify; do not search project code or app bundles for shapes documented here.')
   if (ctx.req.systemPrompt && ctx.req.systemPrompt.trim()) parts.push('# Instructions from the user and the app\n' + ctx.req.systemPrompt.trim())
   if (ctx.modPromptSections && ctx.modPromptSections.length) parts.push('# Mods\n' + ctx.modPromptSections.join('\n\n'))

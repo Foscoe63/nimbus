@@ -1,7 +1,9 @@
 // Artifacts service: CRUD over <userData>/artifacts using the pure helpers in agent/artifacts.ts.
 import { app } from 'electron'
+import fs from 'fs'
+import path from 'path'
 import type { ArtifactInfo, ArtifactKind } from '../../shared/types'
-import { createArtifact, deleteArtifact, listArtifacts, listTemplates, readTemplateHtml, templateCreateFromArtifact as createTemplateFromArtifact, templateDelete as deleteTemplate, updateArtifactMeta } from '../agent/artifacts'
+import { createArtifact, deleteArtifact, listArtifacts, listTemplates, readArtifact, readTemplateHtml, templateCreateFromArtifact as createTemplateFromArtifact, templateDelete as deleteTemplate, updateArtifactMeta, writeMeta } from '../agent/artifacts'
 import { getConfigSync } from '../store'
 
 export function artifactsDir(): string {
@@ -47,4 +49,80 @@ export function artifactDelete(id: string): ArtifactInfo[] {
 
 export function artifactSetPinned(id: string, pinned: boolean): ArtifactInfo[] {
   return updateArtifactMeta(artifactsDir(), id, { pinned: Boolean(pinned) })
+}
+
+// --- chat artifacts (model <antArtifact> blocks) ---
+// Persisted as a real folder like every other artifact: artifact.json meta, the
+// raw source file, and an index.html preview shim (the Design page previews entry).
+
+export interface ChatArtifactSave { identifier: string; title: string; type: string; language?: string; content: string }
+
+function chatKind(type: string): ArtifactKind {
+  switch (type) {
+    case 'text/html': return 'website'
+    case 'text/markdown':
+    case 'application/vnd.ant.recipe':
+    case 'text/plain': return 'doc'
+    case 'image/svg+xml': return 'design'
+    case 'application/vnd.ant.mermaid': return 'data'
+    case 'application/vnd.ant.react':
+    case 'application/vnd.ant.code': return 'tool'
+    default: return 'doc'
+  }
+}
+
+const CHAT_EXT: Record<string, string> = { typescript: 'ts', tsx: 'tsx', javascript: 'js', jsx: 'jsx', python: 'py', json: 'json', css: 'css', xml: 'xml', bash: 'sh', shell: 'sh', rust: 'rs', go: 'go', sql: 'sql', yaml: 'yml', swift: 'swift' }
+
+function chatExt(type: string, language?: string): string {
+  switch (type) {
+    case 'text/html': return 'html'
+    case 'text/markdown':
+    case 'application/vnd.ant.recipe': return 'md'
+    case 'image/svg+xml': return 'svg'
+    case 'application/vnd.ant.mermaid': return 'mmd'
+    case 'application/vnd.ant.react': return 'tsx'
+    default: return CHAT_EXT[(language || '').toLowerCase()] || 'txt'
+  }
+}
+
+function escHtml(s: string): string {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+}
+
+function previewShim(type: string, content: string): string {
+  if (type === 'text/html') return content
+  if (type === 'image/svg+xml') {
+    return '<!doctype html><meta charset="utf-8"><body style="margin:0;min-height:100vh;display:grid;place-items:center;background:#fff">' + content + '</body>'
+  }
+  const dark = isDark()
+  const bg = dark ? '#1a1714' : '#f7f5f0'
+  const fg = dark ? '#ece7dd' : '#201a15'
+  return '<!doctype html><meta charset="utf-8"><title>Artifact</title><body style="margin:0;padding:24px;background:' + bg + ';color:' + fg + ';font-family:-apple-system,BlinkMacSystemFont,sans-serif"><pre style="white-space:pre-wrap;margin:0">' + escHtml(content) + '</pre></body>'
+}
+
+export function saveChatArtifact(input: ChatArtifactSave): ArtifactInfo {
+  const content = String(input?.content ?? '')
+  if (!content.trim()) throw new Error('Artifact content is empty')
+  const type = String(input.type || 'text/plain')
+  const title = String(input.title || '').trim() || 'Untitled artifact'
+  const slug = String(input.identifier || '').replace(/[^a-zA-Z0-9-_]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'artifact'
+  const id = 'chat-' + slug
+  const root = artifactsDir()
+  const dir = path.join(root, id)
+  fs.mkdirSync(dir, { recursive: true })
+  const ext = chatExt(type, input.language)
+  const fileSlug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || slug
+  fs.writeFileSync(path.join(dir, fileSlug + '.' + ext), content, 'utf8')
+  fs.writeFileSync(path.join(dir, 'index.html'), previewShim(type, content), 'utf8')
+  const existing = readArtifact(root, id)
+  const now = Date.now()
+  return writeMeta(root, {
+    id,
+    kind: existing?.kind || chatKind(type),
+    title,
+    createdAt: existing?.createdAt || now,
+    updatedAt: now,
+    owner: existing?.owner || 'you',
+    pinned: existing?.pinned || false
+  })
 }

@@ -45,17 +45,19 @@ export function ModStatusLine() {
   return <div className="mx-status">{lines.join(' · ')}</div>
 }
 
-/** App-level mod surfaces: side panes opened with $.ui.open, and $.ui.ask dialogs. Mount once in the shell. */
-export function ModsOverlay() {
+export function useActiveModPaneInfo() {
   const info = useModsInfo()
   const activePane = useActiveModPane()
-  const ask = useModAsk()
-  const [tree, setTree] = useState<ModNode | null>(null)
-  const seq = useRef(0)
-
   const panes = info.panes || []
   const effective = panes.some((p) => p.id === activePane) ? activePane : (panes.length ? panes[panes.length - 1].id : null)
   const pane = panes.find((p) => p.id === effective) || null
+  return { panes, pane, info }
+}
+
+export function useModPane() {
+  const { panes, pane, info } = useActiveModPaneInfo()
+  const [tree, setTree] = useState<ModNode | null>(null)
+  const seq = useRef(0)
 
   const refresh = useCallback(() => {
     const my = ++seq.current
@@ -67,33 +69,52 @@ export function ModsOverlay() {
 
   useEffect(() => { refresh() }, [info, refresh])
 
+  return { panes, pane, tree, refresh }
+}
+
+/** The active mod pane (tabs + body). Docked standalone in Chat; embedded bare as a Code-mode SidePanel tab. */
+export function ModPaneView({ bare }: { bare?: boolean }) {
+  const { panes, pane, tree, refresh } = useModPane()
+  if (!pane) return bare ? <div className="mod-pane-empty">No mod pane is open.</div> : null
+  const inner = (
+    <>
+      <div className="mod-pane-tabs" role="tablist" aria-label="Mod panes">
+        {panes.map((pn) => (
+          <button
+            key={pn.id}
+            type="button"
+            role="tab"
+            aria-selected={pn.id === pane.id}
+            className={'mod-pane-tab' + (pn.id === pane.id ? ' is-on' : '')}
+            onClick={() => setActiveModPane(pn.id)}
+          >
+            <span>{pn.title}</span>
+          </button>
+        ))}
+        <span className="mod-spacer" />
+        <button type="button" className="mod-pane-x" aria-label="Close pane" onClick={() => void api.modsClosePane(pane.id)}>
+          <X size={14} />
+        </button>
+      </div>
+      <div className="mod-pane-body">
+        <ModTree node={tree} ctx={{ component: 'Pane', requestId: pane.id }} onAfter={refresh} />
+      </div>
+    </>
+  )
+  if (bare) return <div className="mod-pane-bare">{inner}</div>
+  return (
+    <aside className="mod-pane" aria-label={`Mod pane: ${pane.title}`} data-testid="mod-pane">
+      {inner}
+    </aside>
+  )
+}
+
+/** App-level mod surfaces: docked side panes (outside Code mode) and $.ui.ask dialogs. Mount once in the shell. */
+export function ModsOverlay({ inCode }: { inCode?: boolean }) {
+  const ask = useModAsk()
   return (
     <>
-      {pane && (
-        <aside className="mod-pane" aria-label={`Mod pane: ${pane.title}`} data-testid="mod-pane">
-          <div className="mod-pane-tabs" role="tablist" aria-label="Mod panes">
-            {panes.map((pn) => (
-              <button
-                key={pn.id}
-                type="button"
-                role="tab"
-                aria-selected={pn.id === pane.id}
-                className={'mod-pane-tab' + (pn.id === pane.id ? ' is-on' : '')}
-                onClick={() => setActiveModPane(pn.id)}
-              >
-                <span>{pn.title}</span>
-              </button>
-            ))}
-            <span className="mod-spacer" />
-            <button type="button" className="mod-pane-x" aria-label="Close pane" onClick={() => void api.modsClosePane(pane.id)}>
-              <X size={14} />
-            </button>
-          </div>
-          <div className="mod-pane-body">
-            <ModTree node={tree} ctx={{ component: 'Pane', requestId: pane.id }} onAfter={refresh} />
-          </div>
-        </aside>
-      )}
+      {!inCode && <ModPaneView />}
       {ask && <ModAskDialog key={ask.id} />}
     </>
   )

@@ -7,6 +7,8 @@ import { ModelPicker, PermissionPicker } from './Pickers'
 import { filterCommands, type SlashCommand } from './slash'
 import type { QueuedMessage } from './useAgentRun'
 import { basename, fmtTokens, readAsDataURL, readAsText } from './util'
+import { MicButton } from '../chat/MicButton'
+import { appendDictation } from '../../lib/voice'
 
 export interface ComposerHandle {
   focus(): void
@@ -352,6 +354,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             spellCheck
           />
           <div className="cd-send-group">
+            <MicButton cfg={p.config.capabilities.voice} onText={(t) => { setText((cur) => appendDictation(cur, t)); requestAnimationFrame(() => ta.current?.focus()) }} />
             {p.running && (
               <Tooltip label="Stop" shortcut="Escape" side="top">
                 <button type="button" className="cd-send is-stop" aria-label="Stop" onClick={p.onStop}><Square size={12} fill="currentColor" /></button>

@@ -5,6 +5,36 @@ import { api } from '../../../lib/api'
 import type { McpServerState } from '../../../lib/types'
 import { Dot, Link, Notice, SRow, errMsg, type PageCtx } from '../kit'
 import { AllowedSitesModal, siteSummary } from '../managers'
+import { listMicrophones, speakText, stopSpeakingAll, type MicDevice } from '../../../lib/voice'
+import type { VoiceStatusInfo } from '../../../types/preload'
+
+const VOICE_LANGS = [
+  { value: 'auto', label: 'Automatic' },
+  { value: 'en', label: 'English' },
+  { value: 'es', label: 'Spanish' },
+  { value: 'fr', label: 'French' },
+  { value: 'de', label: 'German' },
+  { value: 'it', label: 'Italian' },
+  { value: 'pt', label: 'Portuguese' },
+  { value: 'ja', label: 'Japanese' },
+  { value: 'zh', label: 'Chinese' },
+  { value: 'ko', label: 'Korean' },
+  { value: 'ar', label: 'Arabic' },
+  { value: 'hi', label: 'Hindi' }
+]
+const VOICE_SPEEDS = [
+  { value: 'slow', label: 'Slow' },
+  { value: 'normal', label: 'Normal' },
+  { value: 'fast', label: 'Fast' }
+]
+const WHISPER_MODELS = [
+  { value: '', label: 'Auto (MLX small)' },
+  { value: 'mlx-community/whisper-tiny', label: 'MLX Tiny (fastest)' },
+  { value: 'mlx-community/whisper-base-mlx', label: 'MLX Base' },
+  { value: 'mlx-community/whisper-small-mlx', label: 'MLX Small' },
+  { value: 'mlx-community/whisper-medium', label: 'MLX Medium' },
+  { value: 'mlx-community/whisper-large-v3-turbo', label: 'MLX Large v3 Turbo (best, ~1.6 GB)' }
+]
 
 export const COOKIE_OPTIONS = [
   { value: 'quit' as const, label: 'Until quit' },
@@ -26,6 +56,10 @@ export function CapabilitiesPage({ ctx }: { ctx: PageCtx }) {
   const [sites, setSites] = useState(false)
   const [mcp, setMcp] = useState<McpServerState[] | null>(null)
   const [perms, setPerms] = useState<Perms | null>(null)
+  const [vStatus, setVStatus] = useState<VoiceStatusInfo | null>(null)
+  const [vVoices, setVoices] = useState<{ name: string; lang: string }[]>([])
+  const [vBusy, setVBusy] = useState(false)
+  const [mics, setMics] = useState<MicDevice[]>([])
   const [permsBusy, setPermsBusy] = useState(false)
   const [permsErr, setPermsErr] = useState('')
 
@@ -50,6 +84,18 @@ export function CapabilitiesPage({ ctx }: { ctx: PageCtx }) {
   }, [])
   useEffect(() => { void loadPerms() }, [loadPerms])
 
+  const loadVoice = useCallback(async (): Promise<void> => {
+    setVBusy(true)
+    try {
+      const [st, vs, ms] = await Promise.all([api.voiceStatus(), api.voiceVoices().catch(() => []), listMicrophones().catch(() => [])])
+      setVStatus(st)
+      setVoices(vs)
+      setMics(ms)
+    } catch { setVStatus(null) } finally { setVBusy(false) }
+  }, [])
+  useEffect(() => { void loadVoice() }, [loadVoice])
+  useEffect(() => () => { stopSpeakingAll() }, [])
+
   const total = c.mcpServers.length
   const enabled = c.mcpServers.filter((s) => s.enabled).length
   const ready = mcp ? mcp.filter((s) => s.status === 'ready').length : 0
@@ -57,13 +103,49 @@ export function CapabilitiesPage({ ctx }: { ctx: PageCtx }) {
   const t = (k: string) => (v: boolean) => ctx.patch('capabilities.' + k, v)
   const deniedHint = ' Grant it in System Settings › Privacy & Security.'
 
+  const v = c.voice
+  const micOptions = [
+    { value: '', label: 'System default' },
+    ...(v.micDeviceId && !mics.some((m) => m.deviceId === v.micDeviceId) ? [{ value: v.micDeviceId, label: 'Selected microphone' }] : []),
+    ...mics.map((m, i) => ({ value: m.deviceId, label: m.label || 'Microphone ' + (i + 1) }))
+  ]
+  const voiceOptions = [
+    { value: '', label: 'Default voice' },
+    ...(v.voiceName && !vVoices.some((x) => x.name === v.voiceName) ? [{ value: v.voiceName, label: v.voiceName }] : []),
+    ...vVoices.map((x) => ({ value: x.name, label: x.name + ' (' + x.lang + ')' }))
+  ]
+  const engineText = !vStatus
+    ? 'Checking for a local Whisper engine…'
+    : vStatus.engine === 'none'
+      ? 'No local Whisper engine found. Install whisper.cpp (`brew install whisper-cpp`) with a ggml model, or MLX Whisper (`uv tool install mlx-whisper`). First MLX use downloads the model.'
+      : vStatus.engine === 'whisper-cli'
+        ? 'whisper.cpp' + (vStatus.ggmlModel ? ' · ' + vStatus.ggmlModel.split('/').pop() : ' · no ggml model found — add one to ~/.cache/whisper.cpp')
+        : vStatus.engine === 'mlx-whisper'
+          ? 'MLX Whisper (Apple Silicon, runs locally)'
+          : 'OpenAI Whisper (Python, runs locally)'
+  const micText = vStatus?.mic === 'denied'
+    ? ' Microphone is blocked — allow Nimbus in System Settings › Privacy & Security › Microphone.'
+    : vStatus?.mic === 'not-determined'
+      ? ' macOS will ask for microphone access the first time you dictate.'
+      : ''
+
   return (
     <>
       <Section title="Capabilities">
         <SRow
           title="Artifacts"
-          description="Show a Preview button on HTML and SVG code blocks, so you can see the result right in the chat."
+          description={'Let Nimbus open code, documents, and designs in its own window next to your chat.' + (c.createFiles ? ' Required for “Create and edit files”.' : '')}
           control={<Toggle checked={c.artifacts} label="Artifacts" onChange={t('artifacts')} />}
+        />
+        <SRow
+          title="Charts and diagrams in chat"
+          description="Let Nimbus draw interactive charts and diagrams right in your chat."
+          control={<Toggle checked={c.charts} label="Charts and diagrams in chat" onChange={t('charts')} />}
+        />
+        <SRow
+          title="Create and edit files"
+          description={'Let Nimbus make and edit files you can download: docs, spreadsheets, presentations, PDFs, and data reports.' + (c.createFiles ? '' : ' When this is off, Nimbus can still run code and create files in your sessions, including the cloud.')}
+          control={<Toggle checked={c.createFiles} label="Create and edit files" onChange={t('createFiles')} />}
         />
       </Section>
 
@@ -163,6 +245,57 @@ export function CapabilitiesPage({ ctx }: { ctx: PageCtx }) {
             </span>
           }
           control={<Button onClick={() => ctx.goto('plugins')}>Open Plugins</Button>}
+        />
+      </Section>
+      <Section
+        title="Voice"
+        description="Dictation and read-aloud run locally: Whisper transcribes on this Mac, and replies are spoken with a macOS voice."
+        action={<Button size="sm" icon={vBusy ? <Spinner size={13} /> : <RefreshCw size={13} />} onClick={() => void loadVoice()}>Refresh</Button>}
+      >
+        <SRow
+          title="Dictation"
+          description="Show a microphone button in the composer. Audio is transcribed locally by Whisper."
+          control={<Toggle checked={v.dictation} label="Dictation" onChange={(val) => ctx.patch('capabilities.voice.dictation', val)} />}
+        />
+        <SRow
+          title="Microphone"
+          description="Which microphone dictation records from. Labels appear after macOS microphone permission is granted."
+          control={<Select width={240} value={v.micDeviceId} aria-label="Microphone" options={micOptions} onChange={(val) => ctx.patch('capabilities.voice.micDeviceId', val)} />}
+        />
+        <SRow
+          title="Read replies aloud"
+          description="Speak each reply when it finishes. You can also use the speaker button on any message."
+          control={<Toggle checked={v.readAloud} label="Read replies aloud" onChange={(val) => ctx.patch('capabilities.voice.readAloud', val)} />}
+        />
+        <SRow
+          title="Spoken language"
+          description="Language for dictation and speech. Automatic lets Whisper detect it."
+          control={<Select width={190} value={v.language} aria-label="Spoken language" options={VOICE_LANGS} onChange={(val) => ctx.patch('capabilities.voice.language', val)} />}
+        />
+        <SRow
+          title="Style"
+          description="The macOS voice used to read replies aloud."
+          control={<Select width={230} value={v.voiceName} aria-label="Voice style" options={voiceOptions} onChange={(val) => ctx.patch('capabilities.voice.voiceName', val)} />}
+        />
+        <SRow
+          title="Speed"
+          description="How fast replies are spoken."
+          control={<Select width={150} value={v.speed} aria-label="Speaking speed" options={VOICE_SPEEDS} onChange={(val) => ctx.patch('capabilities.voice.speed', val)} />}
+        />
+        <SRow
+          title="Whisper model"
+          description={engineText + micText}
+          control={<Select width={240} value={v.whisperModel} aria-label="Whisper model" options={WHISPER_MODELS} onChange={(val) => ctx.patch('capabilities.voice.whisperModel', val)} />}
+        />
+        <SRow
+          title="Test voice"
+          description="Hear the selected voice and speed."
+          control={(
+            <>
+              <Button size="sm" onClick={() => { void speakText('Hi, I’m Nimbus. This is how I sound.', v) }}>Play sample</Button>{' '}
+              <Button size="sm" variant="ghost" onClick={() => stopSpeakingAll()}>Stop</Button>
+            </>
+          )}
         />
       </Section>
       <AllowedSitesModal open={sites} onClose={() => setSites(false)} ctx={ctx} />

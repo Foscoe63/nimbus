@@ -12,8 +12,9 @@ import { agentHost, allAgentsList, createSkill, deleteSkill, importSkillFromFold
 import { prepareForRun, coworkApply } from '../services/cowork'
 import { sshTest } from '../agent/ssh'
 import { electronComputerDriver } from '../services/computer'
-import { artifactCreate, artifactDelete, artifactRename, artifactSetPinned, artifactsList, templateCreateFromArtifact, templateDelete, templatesList } from '../services/artifacts'
+import { artifactCreate, artifactDelete, artifactRename, artifactSetPinned, artifactsList, saveChatArtifact, templateCreateFromArtifact, templateDelete, templatesList } from '../services/artifacts'
 import { routineCreate, routineDelete, routineUpdate, routinesList, runRoutineById } from '../services/routines'
+import { listVoices, speak, stopSpeaking, transcribeWav, voiceStatus } from '../services/voice'
 import { importClaudeConfig } from '../services/claudeImport'
 import { googleConnect, googleDisconnect, googleStatus } from '../services/google'
 import { googleServerConfigs } from '../services/agentHost'
@@ -221,6 +222,7 @@ export function registerIpc(): void {
   h('artifact:rename', (_e, id: string, title: string) => artifactRename(id, title))
   h('artifact:delete', (_e, id: string) => artifactDelete(id))
   h('artifact:set-pinned', (_e, id: string, pinned: boolean) => artifactSetPinned(id, pinned))
+  h('artifact:save-chat', (_e, input: any) => saveChatArtifact(input))
   h('sim:list', () => simList())
   h('sim:boot', (_e, udid: string) => simBoot(udid))
   h('sim:shutdown', (_e, udid: string) => simShutdown(udid))
@@ -229,5 +231,10 @@ export function registerIpc(): void {
   h('sim:install', (_e, udid: string, appPath: string) => simInstall(udid, appPath))
   h('sim:launch', (_e, udid: string, bundleId: string) => simLaunch(udid, bundleId))
   h('sim:open-url', (_e, udid: string, url: string) => simOpenUrl(udid, url))
+  h('voice:status', () => voiceStatus(getConfigSync().capabilities.voice?.whisperModel))
+  h('voice:voices', () => listVoices())
+  h('voice:transcribe', (_e, data: ArrayBuffer | Uint8Array, opts?: { language?: string; model?: string }) => transcribeWav(Buffer.from(data as any), opts || {}))
+  h('voice:speak', (_e, text: string, opts?: { voiceName?: string; speed?: 'slow' | 'normal' | 'fast' }) => speak(String(text || ''), opts || {}))
+  h('voice:stop', () => { stopSpeaking() })
   void showMainWindow
 }

@@ -14,6 +14,10 @@ import { NimbusMark } from './NimbusMark'
 import { runModCommand, useModsInfo } from '../mods/store'
 import { ModBand, ModStatusLine } from '../mods/ModsChrome'
 import { ArtifactsContext } from './CodeBlock'
+import { speakText } from '../../lib/voice'
+import { splitThinking, isErrorMessage } from './util'
+import { buildArtifactRegistry, contentHash, type ArtifactEntry } from '../../lib/antArtifact'
+import { ArtifactPanel, ChatArtifactsContext } from './ArtifactPanel'
 
 export interface ChatViewProps {
   config: AppConfig
@@ -111,6 +115,73 @@ export const ChatView = forwardRef<ComposerHandle, ChatViewProps>(function ChatV
   const edit = useCallback((i: number, t: string) => onEdit(conv.id, i, t), [onEdit, conv.id])
   const del = useCallback((i: number) => onDelete(conv.id, i), [onDelete, conv.id])
 
+  // Voice: read the finished reply aloud when the user turned that on.
+  const wasStreaming = useRef(false)
+  useEffect(() => {
+    const was = wasStreaming.current
+    wasStreaming.current = p.streaming
+    if (!was || p.streaming || !config.capabilities.voice.readAloud) return
+    const lastMsg = [...conv.messages].reverse().find((m) => m.role === 'assistant')
+    if (!lastMsg) return
+    const answer = splitThinking(lastMsg.content).answer.trim()
+    if (answer) void speakText(answer, config.capabilities.voice)
+  }, [p.streaming, conv.id, conv.messages, config.capabilities.voice])
+
+  // Artifacts: derive the registry from assistant messages (persisted in the
+  // message text itself, so history rebuilds it), auto-open new versions, and
+  // mirror finished artifacts into the on-disk artifact store (Design page).
+  const artifactRegistry = useMemo(() => {
+    const answers = conv.messages.flatMap((m, i) =>
+      m.role === 'assistant' && !isErrorMessage(m)
+        ? [{ msgKey: m.id || String(i), text: splitThinking(m.content).answer }]
+        : [])
+    return buildArtifactRegistry(answers)
+  }, [conv.messages])
+  const [openArt, setOpenArt] = useState<{ id: string; version: number } | null>(null)
+  const dismissedArt = useRef<Map<string, number>>(new Map())
+  const seenArt = useRef<Set<string>>(new Set())
+  const savedArt = useRef<Set<string>>(new Set())
+  useEffect(() => {
+    setOpenArt(null)
+    dismissedArt.current.clear()
+    seenArt.current = new Set([...artifactRegistry.values()].flatMap((e) => e.versions.map((_, i) => e.id + '@' + i)))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [conv.id])
+  useEffect(() => {
+    if (!config.capabilities.artifacts) return
+    for (const entry of artifactRegistry.values()) {
+      const latest = entry.versions.length - 1
+      const key = entry.id + '@' + latest
+      if (seenArt.current.has(key)) continue
+      seenArt.current.add(key)
+      const dismissedAt = dismissedArt.current.get(entry.id)
+      if (dismissedAt === undefined || latest > dismissedAt) setOpenArt({ id: entry.id, version: latest })
+    }
+  }, [artifactRegistry, config.capabilities.artifacts])
+  useEffect(() => {
+    if (!config.capabilities.artifacts) return
+    for (const entry of artifactRegistry.values()) {
+      entry.versions.forEach((v, i) => {
+        if (!v.closed) return
+        const key = conv.id + ':' + entry.id + '@' + i + ':' + contentHash(v.content)
+        if (savedArt.current.has(key)) return
+        savedArt.current.add(key)
+        void api.artifactSaveChat({ identifier: entry.id, title: entry.title, type: entry.type, language: entry.language, content: v.content })
+          .catch(() => { savedArt.current.delete(key) })
+      })
+    }
+  }, [artifactRegistry, config.capabilities.artifacts, conv.id])
+  const artifactsCtx = useMemo(() => ({
+    enabled: config.capabilities.artifacts,
+    registry: artifactRegistry,
+    open: (id: string, version: number) => setOpenArt({ id, version })
+  }), [config.capabilities.artifacts, artifactRegistry])
+  const openEntry: ArtifactEntry | null = openArt ? artifactRegistry.get(openArt.id) || null : null
+  const closeArtifact = (): void => {
+    if (openArt) dismissedArt.current.set(openArt.id, openArt.version)
+    setOpenArt(null)
+  }
+
   const [renaming, setRenaming] = useState(false)
   const [draft, setDraft] = useState(conv.title)
   useEffect(() => { setRenaming(false) }, [conv.id])
@@ -124,7 +195,8 @@ export const ChatView = forwardRef<ComposerHandle, ChatViewProps>(function ChatV
   const waitingForReply = p.streaming && last?.role === 'user'
 
   return (
-    <div className="ch-view">
+    <div className={'ch-view' + (openEntry ? ' has-artifact' : '')}>
+      <div className="ch-main">
       <PageHeader
         left={
           <>
@@ -167,6 +239,7 @@ export const ChatView = forwardRef<ComposerHandle, ChatViewProps>(function ChatV
       />
       <div className="ch-scroll" ref={scroller} onScroll={onScroll} role="log" aria-live="polite" aria-label="Conversation">
         <ArtifactsContext.Provider value={config.capabilities.artifacts}>
+        <ChatArtifactsContext.Provider value={artifactsCtx}>
           <div className="ch-thread">
             {msgs.map(({ m, i }) => {
               if (m.role === 'assistant' && !m.content && !(p.streaming && i === lastIdx)) return null
@@ -178,6 +251,7 @@ export const ChatView = forwardRef<ComposerHandle, ChatViewProps>(function ChatV
                   isLast={i === lastIdx}
                   streaming={p.streaming && i === lastIdx && m.role === 'assistant'}
                   busy={p.streaming}
+                  voice={config.capabilities.voice}
                   onRetry={retry}
                   onEdit={edit}
                   onDelete={del}
@@ -191,6 +265,7 @@ export const ChatView = forwardRef<ComposerHandle, ChatViewProps>(function ChatV
               </div>
             )}
           </div>
+        </ChatArtifactsContext.Provider>
         </ArtifactsContext.Provider>
       </div>
       {p.interaction?.notices?.map((n, i) => (
@@ -248,6 +323,16 @@ export const ChatView = forwardRef<ComposerHandle, ChatViewProps>(function ChatV
           </div>
         </div>
       </div>
+      </div>
+      {openEntry && openArt && (
+        <ArtifactPanel
+          entry={openEntry}
+          versionIdx={openArt.version}
+          onVersion={(v) => setOpenArt({ id: openArt.id, version: v })}
+          onClose={closeArtifact}
+          canDownload={config.capabilities.createFiles}
+        />
+      )}
     </div>
   )
 })

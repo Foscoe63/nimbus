@@ -297,6 +297,9 @@ export const agentHost: AgentHost = new AgentHost({
       providersEnabled: Object.fromEntries(Object.entries(c.providers).map(([id, p]) => [id, (p as any).enabled !== false])),
       computerUse: c.capabilities.computerUse,
       iosSimulator: c.capabilities.iosSimulator,
+      artifacts: c.capabilities.artifacts !== false,
+      charts: c.capabilities.charts !== false,
+      createFiles: c.capabilities.createFiles !== false,
       mcpToolPolicies: c.capabilities.mcpToolPolicies || {},
       disabledAgents: c.capabilities.disabledAgents || []
     }

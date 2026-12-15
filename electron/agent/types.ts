@@ -147,6 +147,10 @@ export interface CoreConfig {
   providersEnabled?: Record<string, boolean>
   computerUse: boolean
   iosSimulator: boolean
+  /** chat artifacts capability (Settings → Capabilities); absent = on */
+  artifacts?: boolean
+  charts?: boolean
+  createFiles?: boolean
   mcpToolPolicies: Record<string, Record<string, 'allow' | 'ask' | 'deny'>>
   disabledAgents: string[]
   projectMemory: boolean

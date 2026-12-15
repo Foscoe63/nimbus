@@ -11,8 +11,10 @@ import { api } from '../../lib/api'
 import { toast } from '../common'
 import { knownEnvironments } from './NewSession'
 import { basename, transcriptToMarkdown } from './util'
+import { buildArtifactRegistry, contentHash } from '../../lib/antArtifact'
+import { isErrorMessage, splitThinking } from '../chat/util'
 
-export type PaneTab = 'details' | 'changes' | 'browser' | 'files' | 'terminal' | 'artifact' | 'simulator'
+export type PaneTab = 'details' | 'changes' | 'browser' | 'files' | 'terminal' | 'artifact' | 'simulator' | 'mod'
 
 export interface CodeModeProps {
   config: AppConfig
@@ -125,10 +127,46 @@ export function CodeMode(props: CodeModeProps) {
   const toggleFocus = (): void => setView(view === 'focus' ? (config.code.defaultTranscriptView === 'focus' ? 'normal' : config.code.defaultTranscriptView) : 'focus')
 
   const openArtifact = (path: string): void => {
-    const t = makeTab('artifact', { path, title: basename(path) })
-    setPanel({ tabs: [...state.tabs, t], active: t.id })
+    const cur = getPanel(key)
+    const ex = cur.tabs.find((t) => t.kind === 'artifact' && t.path === path)
+    if (ex) setPanel({ ...cur, active: ex.id })
+    else { const t = makeTab('artifact', { path, title: basename(path) }); setPanel({ tabs: [...cur.tabs, t], active: t.id }) }
     if (!props.sidePanelOpen) props.onSidePanelOpenChange(true)
   }
+
+  const sessionMessages = session ? (live.messages.length && live.sessionId === session.id && (live.running || live.pendingPersist) ? live.messages : session.messages) : []
+
+  // Chat artifacts in Code mode: persist finished <antArtifact> versions and
+  // open them in the (resizable) side panel's Artifact tab.
+  const seenArtifacts = useRef<Set<string>>(new Set())
+  const savedArtifacts = useRef<Set<string>>(new Set())
+  const artifactSession = useRef<string | null>(null)
+  useEffect(() => {
+    if (!session || !config.capabilities.artifacts) return
+    const registry = buildArtifactRegistry(sessionMessages.flatMap((m, i) =>
+      m.role === 'assistant' && !isErrorMessage(m)
+        ? [{ msgKey: m.id || String(i), text: splitThinking(m.content).answer }]
+        : []))
+    const isFirstView = artifactSession.current !== session.id
+    if (isFirstView) {
+      artifactSession.current = session.id
+      seenArtifacts.current = new Set([...registry.values()].flatMap((e) => e.versions.map((_, i) => e.id + '@' + i + ':' + contentHash(e.versions[i].content))))
+    }
+    for (const entry of registry.values()) {
+      entry.versions.forEach((v, i) => {
+        if (!v.closed) return
+        const key = entry.id + '@' + i + ':' + contentHash(v.content)
+        const saveKey = session.id + ':' + key
+        if (!savedArtifacts.current.has(saveKey)) {
+          savedArtifacts.current.add(saveKey)
+          void api.artifactSaveChat({ identifier: entry.id, title: entry.title, type: entry.type, language: entry.language, content: v.content })
+            .then((info) => { if (!isFirstView) openArtifact(info.entry) })
+            .catch(() => { savedArtifacts.current.delete(saveKey) })
+        }
+      })
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session?.id, sessionMessages, config.capabilities.artifacts])
 
   return (
     <div className={'cd-root' + (expanded && props.sidePanelOpen ? ' is-panel-expanded' : '')} data-code-root>
@@ -182,7 +220,7 @@ export function CodeMode(props: CodeModeProps) {
           sessionKey={key}
           config={config}
           live={live}
-          messages={session ? (live.messages.length && live.sessionId === session.id && (live.running || live.pendingPersist) ? live.messages : session.messages) : []}
+          messages={sessionMessages}
           cwd={cwd}
           expanded={expanded}
           onExpand={setExpanded}
