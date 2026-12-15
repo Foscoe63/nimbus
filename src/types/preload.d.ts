@@ -182,6 +182,7 @@ coworkApply(sessionId: string): Promise<{ applied: string[]; skipped: string[]; 
   artifactDelete(id: string): Promise<ArtifactInfo[]>
   artifactSetPinned(id: string, pinned: boolean): Promise<ArtifactInfo[]>
   artifactSaveChat(input: { identifier: string; title: string; type: string; language?: string; content: string }): Promise<ArtifactInfo>
+  setArtifactsFolder(folder: string): Promise<ArtifactInfo[]>
   voiceStatus(): Promise<VoiceStatusInfo>
   voiceVoices(): Promise<{ name: string; lang: string }[]>
   voiceTranscribe(wav: ArrayBuffer, opts?: { language?: string; model?: string }): Promise<{ text: string; engine: string }>

@@ -1,0 +1,185 @@
+// Live artifact tools: real folders under the artifacts root (user-chosen in
+// Settings → Capabilities → Artifacts folder), Claude-style create/update/list/read.
+// Later runs (e.g. tomorrow's routine) read an artifact back and update it in place.
+import fs from 'fs'
+import path from 'path'
+import type { Tool } from '../instance'
+import { ARTIFACT_KINDS, createArtifact, isInsideDir, listArtifacts, readArtifact, writeMeta, type ArtifactMeta } from '../artifacts'
+import type { ArtifactKind } from '../../../shared/types'
+import { errText } from './util'
+
+function rootOf(inst: import('../instance').AgentInstance): string | null {
+  return inst.ctx.artifactsDir || null
+}
+
+function artifactsEnabled(inst: import('../instance').AgentInstance): boolean {
+  try { return inst.ctx.deps.config().artifacts !== false } catch { return true }
+}
+
+const available = (inst: import('../instance').AgentInstance): boolean => !!rootOf(inst) && artifactsEnabled(inst)
+
+function slugId(raw: string, fallbackTitle: string): string {
+  const base = (raw || fallbackTitle || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 64)
+  return base || 'artifact'
+}
+
+function writeAssets(dir: string, root: string, assets: unknown): string[] {
+  const written: string[] = []
+  if (!assets || typeof assets !== 'object' || Array.isArray(assets)) return written
+  for (const [rel, content] of Object.entries(assets as Record<string, unknown>)) {
+    if (typeof content !== 'string') continue
+    const target = path.resolve(dir, rel)
+    if (!isInsideDir(target, dir) || !isInsideDir(target, root)) throw new Error('Asset path escapes the artifact folder: ' + rel)
+    fs.mkdirSync(path.dirname(target), { recursive: true })
+    fs.writeFileSync(target, content, 'utf8')
+    written.push(rel)
+  }
+  return written
+}
+
+function bumpMeta(root: string, meta: ArtifactMeta, patch: Partial<ArtifactMeta>): ArtifactMeta {
+  const next: ArtifactMeta = { ...meta, ...patch, updatedAt: Date.now(), schemaVersion: meta.schemaVersion ?? 1 }
+  writeMeta(root, next)
+  return next
+}
+
+export const CreateArtifact: Tool = {
+  name: 'CreateArtifact',
+  group: 'files',
+  readOnly: false,
+  parallel: false,
+  available,
+  description: () =>
+    'Create a live artifact: a self-contained page/report in its own folder under the artifacts root. The user opens it from the artifact library; later runs can ReadArtifact + UpdateArtifact the same id to evolve it in place. Use for substantial standalone output (reports, dashboards, interactive pages, routine digests) instead of dumping everything into chat. Fails if the id already exists — use UpdateArtifact.',
+  schema: {
+    type: 'object',
+    properties: {
+      id: { type: 'string', description: 'Stable kebab-case id (default: slug of title). Reuse the same id on later runs to update the same artifact.' },
+      title: { type: 'string', description: 'Short human title' },
+      content: { type: 'string', description: 'Full index.html content (complete HTML document).' },
+      kind: { type: 'string', enum: ARTIFACT_KINDS, description: 'Artifact kind for library sorting (default: app)' },
+      assets: { type: 'object', description: 'Optional extra files: relative path -> text content (e.g. "style.css"). Paths must stay inside the artifact folder.' }
+    },
+    required: ['title', 'content']
+  },
+  async run(inst, input) {
+    const root = rootOf(inst)
+    if (!root) return { output: 'Artifacts root is not configured.', isError: true }
+    const title = String(input.title || '').trim()
+    if (!title) return { output: 'title is required.', isError: true }
+    const content = String(input.content || '')
+    if (!content.trim()) return { output: 'content is required.', isError: true }
+    const id = slugId(String(input.id || ''), title)
+    if (readArtifact(root, id)) return { output: 'Artifact "' + id + '" already exists. Use UpdateArtifact to change it, or ReadArtifact first.', isError: true }
+    if (input.assets && typeof input.assets === 'object' && !Array.isArray(input.assets)) {
+      const dir = path.join(root, id)
+      for (const rel of Object.keys(input.assets as Record<string, unknown>)) {
+        const target = path.resolve(dir, rel)
+        if (!isInsideDir(target, dir) || !isInsideDir(target, root)) return { output: 'Asset path escapes the artifact folder: ' + rel, isError: true }
+      }
+    }
+    const kind = (ARTIFACT_KINDS.includes(input.kind as ArtifactKind) ? input.kind : 'app') as ArtifactKind
+    try {
+      const info = createArtifact(root, kind, { title, id, templateHtml: content })
+      const written = writeAssets(info.dir, root, input.assets)
+      const meta = readArtifact(root, id)
+      if (meta) bumpMeta(root, { id: meta.id, kind: meta.kind, title: meta.title, createdAt: meta.createdAt, updatedAt: meta.updatedAt, owner: meta.owner, pinned: meta.pinned }, { schemaVersion: 1 })
+      return { output: 'Created artifact "' + id + '" (' + title + ')\nFolder: ' + info.dir + '\nEntry: ' + info.entry + (written.length ? '\nAssets: ' + written.join(', ') : '') }
+    } catch (e) { return { output: 'CreateArtifact failed: ' + errText(e), isError: true } }
+  }
+}
+
+export const UpdateArtifact: Tool = {
+  name: 'UpdateArtifact',
+  group: 'files',
+  readOnly: false,
+  parallel: false,
+  available,
+  description: () =>
+    'Update a live artifact created earlier (often by a previous run). Give either content (replace index.html wholesale) or old_str/new_str (replace one exact snippet; falls back to trimmed match). Optionally retitle. Read it back with ReadArtifact before patching.',
+  schema: {
+    type: 'object',
+    properties: {
+      id: { type: 'string', description: 'Artifact id from CreateArtifact/ListArtifacts' },
+      content: { type: 'string', description: 'New full index.html content (replaces everything)' },
+      old_str: { type: 'string', description: 'Exact snippet to replace (with new_str)' },
+      new_str: { type: 'string', description: 'Replacement snippet' },
+      title: { type: 'string', description: 'New title (optional)' }
+    },
+    required: ['id']
+  },
+  async run(inst, input) {
+    const root = rootOf(inst)
+    if (!root) return { output: 'Artifacts root is not configured.', isError: true }
+    const id = slugId(String(input.id || ''), '')
+    const meta = readArtifact(root, id)
+    if (!meta) return { output: 'Artifact not found: ' + id + '. Use ListArtifacts.', isError: true }
+    try {
+      const entryPath = path.join(meta.dir, 'index.html')
+      let note = ''
+      if (typeof input.content === 'string' && input.content) {
+        fs.writeFileSync(entryPath, input.content, 'utf8')
+        note = 'replaced index.html (' + input.content.length + ' chars)'
+      } else if (typeof input.old_str === 'string' && input.old_str && typeof input.new_str === 'string') {
+        const cur = fs.readFileSync(entryPath, 'utf8')
+        let next: string
+        if (cur.includes(input.old_str)) next = cur.replace(input.old_str, input.new_str)
+        else if (cur.includes(input.old_str.trim())) next = cur.replace(input.old_str.trim(), input.new_str)
+        else return { output: 'old_str not found in artifact "' + id + '". ReadArtifact it and retry with an exact snippet, or pass full content.', isError: true }
+        fs.writeFileSync(entryPath, next, 'utf8')
+        note = 'patched index.html (' + cur.length + ' -> ' + next.length + ' chars)'
+      } else if (!String(input.title || '').trim()) {
+        return { output: 'Nothing to update: pass content, or old_str + new_str, or a new title.', isError: true }
+      }
+      const title = String(input.title || '').trim() || meta.title
+      bumpMeta(root, { id: meta.id, kind: meta.kind, title: meta.title, createdAt: meta.createdAt, updatedAt: meta.updatedAt, owner: meta.owner, pinned: meta.pinned }, { title })
+      return { output: 'Updated artifact "' + id + '"' + (note ? ' — ' + note : '') + '\nEntry: ' + entryPath }
+    } catch (e) { return { output: 'UpdateArtifact failed: ' + errText(e), isError: true } }
+  }
+}
+
+export const ListArtifacts: Tool = {
+  name: 'ListArtifacts',
+  group: 'files',
+  readOnly: true,
+  parallel: true,
+  available,
+  description: () =>
+    'List live artifacts in the artifacts root (id, title, kind, last updated, folder). Use before creating/updating so recurring output (routine reports) reuses the same artifact id.',
+  schema: { type: 'object', properties: {} },
+  async run(inst) {
+    const root = rootOf(inst)
+    if (!root) return { output: 'Artifacts root is not configured.', isError: true }
+    const list = listArtifacts(root)
+    if (!list.length) return { output: 'No artifacts yet in ' + root }
+    return { output: list.map((a) => a.id + ' | ' + a.title + ' | ' + a.kind + ' | updated ' + new Date(a.updatedAt).toISOString() + ' | ' + a.dir).join('\n') }
+  }
+}
+
+export const ReadArtifact: Tool = {
+  name: 'ReadArtifact',
+  group: 'files',
+  readOnly: true,
+  parallel: true,
+  available,
+  description: () =>
+    'Read a live artifact back: its metadata JSON plus index.html content. Use before UpdateArtifact (especially old_str patches) and on later runs to continue yesterday\'s artifact.',
+  schema: {
+    type: 'object',
+    properties: { id: { type: 'string', description: 'Artifact id' } },
+    required: ['id']
+  },
+  async run(inst, input) {
+    const root = rootOf(inst)
+    if (!root) return { output: 'Artifacts root is not configured.', isError: true }
+    const id = slugId(String(input.id || ''), '')
+    const meta = readArtifact(root, id)
+    if (!meta) return { output: 'Artifact not found: ' + id + '. Use ListArtifacts.', isError: true }
+    try {
+      let html = fs.readFileSync(path.join(meta.dir, 'index.html'), 'utf8')
+      const MAX = 200_000
+      if (html.length > MAX) html = html.slice(0, MAX) + '\n…[truncated, ' + html.length + ' chars total]'
+      return { output: JSON.stringify({ id: meta.id, kind: meta.kind, title: meta.title, createdAt: meta.createdAt, updatedAt: meta.updatedAt, dir: meta.dir }) + '\n--- index.html ---\n' + html }
+    } catch (e) { return { output: 'ReadArtifact failed: ' + errText(e), isError: true } }
+  }
+}

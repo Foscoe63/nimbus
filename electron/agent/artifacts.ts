@@ -19,7 +19,7 @@ export const DEFAULT_TITLES: Record<ArtifactKind, string> = {
   tool: 'Untitled tool'
 }
 
-export interface ArtifactMeta { id: string; kind: ArtifactKind; title: string; createdAt: number; updatedAt: number; owner: 'you' | 'shared'; pinned?: boolean }
+export interface ArtifactMeta { id: string; kind: ArtifactKind; title: string; createdAt: number; updatedAt: number; owner: 'you' | 'shared'; pinned?: boolean; schemaVersion?: number }
 
 export function artifactsRoot(userDataDir: string): string { return path.join(userDataDir, 'artifacts') }
 

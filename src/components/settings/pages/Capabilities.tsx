@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { RefreshCw } from 'lucide-react'
-import { Badge, Button, Section, Select, Spinner, Toggle } from '../../common'
+import { Badge, Button, Section, Select, Spinner, Toggle, toast } from '../../common'
 import { api } from '../../../lib/api'
 import type { McpServerState } from '../../../lib/types'
 import { Dot, Link, Notice, SRow, errMsg, type PageCtx } from '../kit'
@@ -103,6 +103,16 @@ export function CapabilitiesPage({ ctx }: { ctx: PageCtx }) {
   const t = (k: string) => (v: boolean) => ctx.patch('capabilities.' + k, v)
   const deniedHint = ' Grant it in System Settings › Privacy & Security.'
 
+  const chooseFolder = async (): Promise<void> => {
+    const f = await api.pickFolder()
+    if (!f) return
+    try { await api.setArtifactsFolder(f); toast({ title: 'Artifact folder updated', body: f, kind: 'success' }) }
+    catch (e) { toast({ title: 'Could not move artifact folder', body: errMsg(e), kind: 'error' }) }
+  }
+  const resetFolder = async (): Promise<void> => {
+    try { await api.setArtifactsFolder(''); toast({ title: 'Artifact folder reset to the default', kind: 'success' }) }
+    catch (e) { toast({ title: 'Could not reset artifact folder', body: errMsg(e), kind: 'error' }) }
+  }
   const v = c.voice
   const micOptions = [
     { value: '', label: 'System default' },
@@ -136,6 +146,16 @@ export function CapabilitiesPage({ ctx }: { ctx: PageCtx }) {
           title="Artifacts"
           description={'Let Nimbus open code, documents, and designs in its own window next to your chat.' + (c.createFiles ? ' Required for “Create and edit files”.' : '')}
           control={<Toggle checked={c.artifacts} label="Artifacts" onChange={t('artifacts')} />}
+        />
+        <SRow
+          title="Artifact folder"
+          description={ctx.config.artifacts.folder ? 'Live artifacts save to ' + ctx.config.artifacts.folder + '. Existing artifacts were copied over when you moved the folder.' : 'Where live artifact folders are saved (default: inside Nimbus’s own data folder). Choose your own folder and existing artifacts are copied over.'}
+          control={(
+            <>
+              <Button size="sm" onClick={() => void chooseFolder()}>Choose…</Button>
+              {ctx.config.artifacts.folder && <Button size="sm" variant="ghost" onClick={() => void resetFolder()}>Reset</Button>}
+            </>
+          )}
         />
         <SRow
           title="Charts and diagrams in chat"

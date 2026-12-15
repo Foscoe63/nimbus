@@ -184,6 +184,7 @@ const api: NimbusApi = {
   artifactDelete: (id) => invoke('artifact:delete', id),
   artifactSetPinned: (id, pinned) => invoke('artifact:set-pinned', id, pinned),
   artifactSaveChat: (a) => invoke('artifact:save-chat', a),
+  setArtifactsFolder: (folder) => invoke('artifact:set-folder', folder),
   voiceStatus: () => invoke('voice:status'),
   voiceVoices: () => invoke('voice:voices'),
   voiceTranscribe: (wav, opts) => invoke('voice:transcribe', wav, opts),

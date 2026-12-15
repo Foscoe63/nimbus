@@ -12,7 +12,7 @@ import { agentHost, allAgentsList, createSkill, deleteSkill, importSkillFromFold
 import { prepareForRun, coworkApply } from '../services/cowork'
 import { sshTest } from '../agent/ssh'
 import { electronComputerDriver } from '../services/computer'
-import { artifactCreate, artifactDelete, artifactRename, artifactSetPinned, artifactsList, saveChatArtifact, templateCreateFromArtifact, templateDelete, templatesList } from '../services/artifacts'
+import { artifactCreate, artifactDelete, artifactRename, artifactSetPinned, artifactsList, saveChatArtifact, setArtifactsFolder, templateCreateFromArtifact, templateDelete, templatesList } from '../services/artifacts'
 import { routineCreate, routineDelete, routineUpdate, routinesList, runRoutineById } from '../services/routines'
 import { listVoices, speak, stopSpeaking, transcribeWav, voiceStatus } from '../services/voice'
 import { importClaudeConfig } from '../services/claudeImport'
@@ -223,6 +223,7 @@ export function registerIpc(): void {
   h('artifact:delete', (_e, id: string) => artifactDelete(id))
   h('artifact:set-pinned', (_e, id: string, pinned: boolean) => artifactSetPinned(id, pinned))
   h('artifact:save-chat', (_e, input: any) => saveChatArtifact(input))
+  h('artifact:set-folder', (_e, folder: string) => setArtifactsFolder(String(folder || '')))
   h('sim:list', () => simList())
   h('sim:boot', (_e, udid: string) => simBoot(udid))
   h('sim:shutdown', (_e, udid: string) => simShutdown(udid))

@@ -464,6 +464,10 @@ export interface AppConfig {
     googleConnectors: { clientId: string; clientSecret: string }
   }
 
+  artifacts: {
+    folder: string // '' = default <userData>/artifacts; live artifact folders live here
+  }
+
   notifications: {
     sound: boolean // legacy master switch for the chime
     desktop: boolean // legacy master switch for desktop alerts

@@ -60,6 +60,7 @@ export const DEFAULT_CONFIG: AppConfig = {
     iosSimulator: true,
     googleConnectors: { clientId: '', clientSecret: '' }
   },
+  artifacts: { folder: '' },
   notifications: {
     sound: true,
     desktop: true,

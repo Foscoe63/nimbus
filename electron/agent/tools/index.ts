@@ -19,6 +19,7 @@ import { ComputerClick, ComputerDrag, ComputerKey, ComputerMove, ComputerScroll,
 import { SimulatorBoot, SimulatorInstall, SimulatorLaunch, SimulatorList, SimulatorOpenUrl, SimulatorScreenshot, SimulatorShutdown } from './simulator'
 import { ListAgents, PushNotification, ReadNotifications } from './agentsNotify'
 import { McpEvents, McpTaskCheck, McpTaskResumePolling, McpTaskShowQuestion, ReadMcpResourceDir, RefreshMcpTools, WaitForMcpServers } from './mcpTasks'
+import { CreateArtifact, ListArtifacts, ReadArtifact, UpdateArtifact } from './artifacts'
 
 export const DEFER_THRESHOLD = 40
 
@@ -78,6 +79,7 @@ export const STATIC_TOOLS: Tool[] = [
   BrowserClick, BrowserType, BrowserEvaluate,
   ComputerClick, ComputerDrag, ComputerType, ComputerKey, ComputerScroll, ComputerMove,
   WaitForMcpServers, RefreshMcpTools, McpTaskCheck, McpTaskResumePolling, McpTaskShowQuestion, ReadMcpResourceDir, McpEvents,
+  CreateArtifact, UpdateArtifact, ListArtifacts, ReadArtifact,
   SimulatorList, SimulatorBoot, SimulatorShutdown, SimulatorInstall, SimulatorLaunch, SimulatorScreenshot, SimulatorOpenUrl
 ]
 

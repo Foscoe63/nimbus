@@ -7,7 +7,41 @@ import { createArtifact, deleteArtifact, listArtifacts, listTemplates, readArtif
 import { getConfigSync } from '../store'
 
 export function artifactsDir(): string {
-  return app.getPath('userData') + '/artifacts'
+  const folder = getConfigSync().artifacts?.folder
+  return folder ? path.resolve(folder) : app.getPath('userData') + '/artifacts'
+}
+
+function copyMerge(src: string, dest: string): number {
+  let copied = 0
+  if (!fs.existsSync(src)) return 0
+  const walk = (rel: string): void => {
+    const from = path.join(src, rel)
+    for (const e of fs.readdirSync(from, { withFileTypes: true })) {
+      const r = rel ? path.join(rel, e.name) : e.name
+      if (e.isDirectory()) walk(r)
+      else if (e.isFile() && !fs.existsSync(path.join(dest, r))) {
+        fs.mkdirSync(path.dirname(path.join(dest, r)), { recursive: true })
+        fs.copyFileSync(path.join(src, r), path.join(dest, r))
+        copied++
+      }
+    }
+  }
+  fs.mkdirSync(dest, { recursive: true })
+  walk('')
+  return copied
+}
+
+/** Move the artifacts root ('' = default). Existing artifacts are copied over (merge, never overwrite), then config is saved. */
+export async function setArtifactsFolder(folder: string): Promise<ArtifactInfo[]> {
+  const { setConfig } = await import('./appConfig')
+  const oldRoot = artifactsDir()
+  const target = folder?.trim() ? path.resolve(folder) : app.getPath('userData') + '/artifacts'
+  let copied = 0
+  if (path.resolve(oldRoot) !== path.resolve(target)) copied = copyMerge(oldRoot, target)
+  const cfg = getConfigSync()
+  await setConfig({ ...cfg, artifacts: { folder: folder?.trim() ? target : '' } })
+  void copied
+  return artifactsList()
 }
 
 function isDark(): boolean {

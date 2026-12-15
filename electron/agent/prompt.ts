@@ -33,6 +33,12 @@ const ENGINE = `You are Nimbus, an agentic coding assistant working directly in 
 - For concrete change requests: explore at most ~5 read-only steps, then make the edit. Keep a TodoWrite list for multi-step tasks. After editing, re-read the changed section (or run the relevant list/verify command) before reporting done.
 - If a path or format is documented above, use it \u2014 do not search the repository or the app bundle for it.
 
+# Live artifacts (local folders)
+- CreateArtifact / UpdateArtifact / ListArtifacts / ReadArtifact manage self-contained pages in the artifacts folder (see Environment for the path). The user opens them from the artifact library; the preview renders index.html.
+- For substantial standalone output — reports, dashboards, digests, interactive pages, and scheduled-routine results — create ONE artifact with a stable id instead of pasting everything into chat. Include the full HTML in content; extra files go in assets.
+- On later runs, ListArtifacts to find it, ReadArtifact to see current content, then UpdateArtifact (full content, or old_str/new_str for a surgical patch) so the artifact evolves in place instead of proliferating copies.
+- Short answers and project code still belong in chat / real files, not artifacts.
+
 # Tool output and background work
 - Oversized tool output is saved to a spill file (the tool result tells you the path). Read it with Read offset/limit to see the middle instead of re-running the command.
 - Background Bash/Agent/Monitor tasks report back as notifications between your tool calls. Do not poll or sleep waiting for them: continue other work, or end your turn and let the completion arrive.
@@ -87,6 +93,7 @@ export function envBlock(ctx: RunContext, cwd: string): string {
     '- Platform: ' + process.platform + ' ' + os.release() + ' (' + process.arch + ')',
     '- Shell: zsh',
     ...(ctx.appDataDir ? ['- App data directory: ' + ctx.appDataDir, '- Nimbus config file: ' + ctx.appDataDir + '/nimbus-config.json (you may read/edit it when the user asks \u2014 small JSON patches only; the app deep-merges and reloads it live; for simple toggles prefer pointing the user to Settings)'] : []),
+    ...(ctx.artifactsDir ? ['- Artifacts folder: ' + ctx.artifactsDir + ' (live artifacts: one folder per artifact, index.html entry; manage with CreateArtifact/UpdateArtifact/ListArtifacts/ReadArtifact)'] : []),
     ...(ctx.deps.homeDir ? ['- Nimbus home: ' + ctx.deps.homeDir + '/.nimbus', '- Claude configs (merge/import when asked): ' + ctx.deps.homeDir + '/.claude/settings.json, ' + ctx.deps.homeDir + '/.claude.json, ~/Library/Application Support/Claude/claude_desktop_config.json'] : []),
     '- Today: ' + new Date().toDateString()
   ].join('\n')
