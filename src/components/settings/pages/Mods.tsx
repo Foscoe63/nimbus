@@ -13,6 +13,7 @@ export function ModsPage(_p: { ctx: PageCtx }) {
   const [confirmEnable, setConfirmEnable] = useState<ModInfo | null>(null)
   const [confirmDelete, setConfirmDelete] = useState<ModInfo | null>(null)
   const [confirmPort, setConfirmPort] = useState<ModInfo | null>(null)
+  const [confirmMigrate, setConfirmMigrate] = useState<ModInfo | null>(null)
 
   const load = useCallback(async (): Promise<void> => {
     try { setList(await api.modsList()) } catch { /* keep last */ }
@@ -62,6 +63,17 @@ export function ModsPage(_p: { ctx: PageCtx }) {
     } catch (e) { setMsg(errMsg(e)) }
     await load()
   }
+  const doMigrate = async (): Promise<void> => {
+    const m = confirmMigrate
+    setConfirmMigrate(null)
+    if (!m) return
+    try {
+      const r = await api.modsMigrate(m.name)
+      const n = Array.isArray((r as any)?.changedFiles) ? (r as any).changedFiles.length : 0
+      setMsgFrom(r, (r as any)?.unchanged ? `${m.name} is already in native Nimbus form.` : `Migrated “${m.name}” to native Nimbus form (${n} file${n === 1 ? '' : 's'} rewritten) — it now runs from ${r.root} with no Claude Code files involved.`)
+    } catch (e) { setMsg(errMsg(e)) }
+    await load()
+  }
   const create = async (): Promise<void> => {
     try {
       const r = await api.modsCreate({ name: newName, description: newDesc })
@@ -102,7 +114,7 @@ export function ModsPage(_p: { ctx: PageCtx }) {
             <Button variant="default" size="md" onClick={() => setNewOpen(false)}>Cancel</Button>
             <Button variant="primary" size="md" onClick={() => void create()}>Create mod</Button>
           </div>
-          <p className="st-hint">Creates <code>~/.nimbus/mods/&lt;name&gt;/</code> with <code>.claude-plugin/plugin.json</code>, <code>hooks/hooks.json</code> and a starter <code>hooks/register.tsx</code>. Or ask Nimbus to build you a mod — it will write the folder for you.</p>
+          <p className="st-hint">Creates <code>~/.nimbus/mods/&lt;name&gt;/</code> with a native <code>plugin.json</code>, <code>hooks/hooks.json</code> and a starter <code>hooks/register.tsx</code> (importing the engine as <code>'nimbus'</code>). Or ask Nimbus to build you a mod — it will write the folder for you.</p>
         </div>
       )}
       {msg && <div className="st-mod-msg" role="status">{msg}</div>}
@@ -149,6 +161,9 @@ export function ModsPage(_p: { ctx: PageCtx }) {
               {m.source !== 'Nimbus' && (
                 <button type="button" className="nb-btn nb-btn-md nb-btn-default" onClick={() => setConfirmPort(m)}>Port to Nimbus…</button>
               )}
+              {!m.native && (
+                <button type="button" className="nb-btn nb-btn-md nb-btn-default" onClick={() => setConfirmMigrate(m)}>Migrate to Nimbus…</button>
+              )}
               {m.source === 'Nimbus' && (
                 <button type="button" className="nb-btn nb-btn-md nb-btn-default" onClick={() => setConfirmDelete(m)}>Delete</button>
               )}
@@ -180,6 +195,16 @@ export function ModsPage(_p: { ctx: PageCtx }) {
         confirmLabel="Port to Nimbus"
         onConfirm={() => void doPort()}
         onCancel={() => setConfirmPort(null)}
+      />
+      <ConfirmDialog
+        open={!!confirmMigrate}
+        title={`Migrate “${confirmMigrate?.name}” to Nimbus?`}
+        description={confirmMigrate?.source === 'Nimbus'
+          ? `This rewrites this copy in place into native Nimbus form: its manifest moves to plugin.json (marked “nimbus”: true), the engine import becomes 'nimbus', and every ~/.claude path the mod computes becomes ~/.nimbus. After this it runs standalone from ${confirmMigrate?.root || ''} — no Claude Code files involved, and Nimbus's path mapping for it stops. The mod's own logic and words are unchanged.\n\nTip: Export a .zip first if you want a backup of the current form.`
+          : `This copies the ${confirmMigrate?.source || ''} mod into Nimbus’s own mods folder (~/.nimbus/mods/${confirmMigrate?.name || ''}) and rewrites the copy into native Nimbus form: manifest at plugin.json (marked “nimbus”: true), engine import 'nimbus', and every ~/.claude path becomes ~/.nimbus. The original install is left untouched, and the migrated copy runs standalone — no Claude Code files involved. The mod's own logic and words are unchanged.`}
+        confirmLabel="Migrate to Nimbus"
+        onConfirm={() => void doMigrate()}
+        onCancel={() => setConfirmMigrate(null)}
       />
     </div>
   )

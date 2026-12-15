@@ -295,7 +295,7 @@ async function execTool(inst: AgentInstance, set: ToolSet, c: { id: string; name
       execErr = !!r.isError
       execImage = r.image
       return r.output
-    })
+    }, inst.isRoot ? undefined : inst.id)
     const res = { output: outText, isError: execErr, image: execImage }
     if (inst.signal.aborted && res.isError) return finish('error', res.output || 'Aborted')
     const fin = finish(res.isError ? 'error' : 'done', res.output, res.image)
@@ -380,7 +380,7 @@ export async function runLoop(inst: AgentInstance): Promise<LoopResult> {
           if (err) throw err
           try { out = await streamTurn(inst, set); return out.turn.usage } catch (e) { err = e; throw e }
         }
-        try { await modsBridge.turnStep({ turnId: ctx.req.runId, index: step, model: inst.model, messageCount: inst.messages.length }, exec) } catch { /* mods failed; fall through to out/err */ }
+        try { await modsBridge.turnStep({ turnId: ctx.req.runId, index: step, model: inst.model, messageCount: inst.messages.length, effort: inst.effort, ...(inst.isRoot ? {} : { agentId: inst.id }) }, exec) } catch { /* mods failed; fall through to out/err */ }
         if (err) throw err
         if (!out) out = await streamTurn(inst, set)
         return out
@@ -420,6 +420,7 @@ export async function runLoop(inst: AgentInstance): Promise<LoopResult> {
         if (!c.id || seen.has(c.id)) c.id = rid()
         seen.add(c.id)
       }
+      await modsBridge.sessionAppend({ door: 'assistant', ...(inst.isRoot ? {} : { agentId: inst.id }), message: { role: 'assistant', content: [{ type: 'text', text }] } }, async () => ({ uuid: rid() })).catch(() => undefined)
       inst.messages.push({
         role: 'assistant',
         content: text,

@@ -50,6 +50,13 @@ export function initModsStore(): void {
     if (!p?.text) return
     window.dispatchEvent(new CustomEvent('nimbus:mod-send', { detail: p }))
   })
+  api.onModsSuggest((p) => {
+    if (!p?.text) return
+    window.dispatchEvent(new CustomEvent('nimbus:mod-suggest', { detail: p }))
+  })
+  window.addEventListener('nimbus:prompt-box', (e) => {
+    try { void api.modsPromptBox((e as CustomEvent).detail) } catch { /* ignore */ }
+  })
 }
 
 export function useModsInfo(): ModsUiInfo {

@@ -90,10 +90,10 @@ const timers = new Set();
 const timer = (id) => ({ cancel() { clearTimeout(id); clearInterval(id); timers.delete(id); } });
 const guard = (fn) => () => { Promise.resolve().then(fn).catch((e) => log(`timer callback failed: ${e && e.message || e}`)); };
 const noun = (n, methods) => Object.fromEntries(methods.map((m) => [m, (...args) => rpc(n, m, args)]));
-const $ = Object.freeze({
+const $base = Object.freeze({
   plugin: Object.freeze({ name: PLUGIN, root: PLUGIN_ROOT || ROOT }),
   ui: Object.freeze({
-    ...noun('ui', ['ask', 'notify', 'open', 'close', 'panes', 'scroll', 'focus', 'copy', 'selection', 'view', 'blit']),
+    ...noun('ui', ['ask', 'notify', 'open', 'close', 'panes', 'scroll', 'focus', 'copy', 'selection', 'view', 'blit', 'mount']),
     status: (text) => { rpcVoid('ui', 'status', [text]); },
     toast: (text, o) => { rpcVoid('ui', 'toast', [text, o]); },
     log: (text, o) => { rpcVoid('ui', 'log', [text, o]); },
@@ -125,6 +125,16 @@ const $ = Object.freeze({
   process: Object.freeze(noun('process', ['run', 'spawn'])),
   settings: Object.freeze(noun('settings', ['read'])),
   env: Object.freeze(noun('env', ['get', 'set'])),
+});
+// Engine extensions (engine.create): namespaces other mods contributed, e.g. $.skins.markdown(...).
+// A call RPCs the host, which raises "<ns>.<method>" in the contributing mod's worker.
+const extensions = new Set();
+const $ = new Proxy($base, {
+  get(t, p) {
+    if (p in t) return t[p];
+    if (typeof p === 'string' && extensions.has(p)) return new Proxy({}, { get: (_t, m) => (...args) => rpc('engine', 'call', [p, String(m), args]) });
+    return undefined;
+  },
 });
 
 // ---------- the `claude-code` module's runtime exports: state atoms ----------
@@ -179,8 +189,8 @@ function load(file) {
   const code = transform(src, { transforms: ['typescript', 'jsx', 'imports'], jsxPragma: 'h', jsxFragmentPragma: 'Fragment', production: true, filePath: file }).code;
   const mod = { exports: {} }; cache.set(file, mod);
   const req = (spec) => {
-    if (spec === 'claude-code') return CLAUDE_CODE;
-    if (spec.startsWith('claude-code/')) return {};
+    if (spec === 'claude-code' || spec === 'nimbus') return CLAUDE_CODE;
+    if (spec.startsWith('claude-code/') || spec.startsWith('nimbus/')) return {};
     if (!spec.startsWith('.')) throw new Error(`Imports of packages are not available to a mod: ${spec}`);
     return load(resolveFile(file, spec));
   };
@@ -205,6 +215,7 @@ parentPort.on('message', async (m) => {
       if (f) { try { await f(rehome(m.arg)); post({ t: 'pressRet', id: m.id }); } catch (err) { log(`press handler failed: ${err && err.message || err}`); post({ t: 'pressRet', id: m.id, error: String(err && err.message || err) }); } }
       else post({ t: 'pressRet', id: m.id, error: 'stale' });
     }
+    else if (m.t === 'extensions') { for (const n of m.names || []) extensions.add(n); }
     else if (m.t === 'summary') post({ t: 'summary', id: m.id, hooks: hooks.map((x) => ({ event: x.event, matcher: x.matcher ? Object.fromEntries(Object.entries(x.matcher).map(([k, v]) => [k, isRe(v) ? String(v) : v])) : null })) });
   } catch (err) { log(`worker message failed: ${err && err.message || err}`); }
 });

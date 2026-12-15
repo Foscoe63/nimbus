@@ -68,6 +68,21 @@ mod tools as `mcp__<mod>__<tool>`).
   then Reload on the card. Claude/GrizzyCode originals are never edited in place —
   Port first.
 - **Delete:** Delete on a Nimbus card removes `~/.nimbus/mods/<name>/`.
+## Migrating a mod to native Nimbus form
+
+**Migrate to Nimbus…** on a mod card (Settings → Mods) rewrites a Claude Code mod so it no longer depends on
+Claude Code at all. If the mod lives in Claude Code's or GrizzyCode's folders, it is first copied into
+`~/.nimbus/mods/` (the original is never touched); a mod already in Nimbus's folder is rewritten in place.
+The rewrite moves the manifest from `.claude-plugin/plugin.json` to a root `plugin.json` marked
+`"nimbus": true`, changes the engine import from `'claude-code'` to `'nimbus'`, and rewrites every
+`/.claude/` path and `CLAUDE_CODE_*` env name the mod computes to its `/.nimbus/` / `NIMBUS_*` form.
+The mod's own logic and words are unchanged (including any CLAUDE.md/AGENTS.md handling).
+
+The host runs a migrated mod from its real folder: `$.plugin.root` is the real `~/.nimbus/mods/<name>`,
+so no `~/.claude` path mapping is involved, and the mod works with `~/.claude` absent. Unmigrated mods
+keep the legacy layout and the mapping described above. New mods created in Nimbus are born native, and
+`Publish…` synthesizes the legacy manifest in the staged copy so Claude Code marketplaces still accept it.
+
 ## Transcript masking (ui.render message hooks)
 
 Mods can hook `ui.render` for `UserMessage`, `AssistantMessage`, `CommandOutput`,

@@ -13,7 +13,7 @@ description: Create, edit, port or publish a Nimbus mod — a Claude Code-format
 **Layout** (the same format Claude Code uses):
 
 ```
-<name>/.claude-plugin/plugin.json   {"name": "<name>", "version": "0.1.0", "description": "..."}
+<name>/plugin.json  (native Nimbus form, marked "nimbus": true; Nimbus also reads the legacy <name>/.claude-plugin/plugin.json)   {"name": "<name>", "version": "0.1.0", "description": "..."}
 <name>/hooks/hooks.json             {"modules": ["./register.tsx"]}
 <name>/hooks/register.tsx           export const register = (on) => { ... }
 ```

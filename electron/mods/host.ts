@@ -20,6 +20,19 @@ const NATIVE_DATA = path.join(HOME, '.nimbus', 'mods-data')        // Nimbus's c
 const NATIVE_LOGS = path.join(HOME, '.nimbus', 'mods-logs')
 const EVENT_TIMEOUT = 15000
 
+type ModUsage = { input_tokens: number; output_tokens: number; cache_read_input_tokens: number; cache_creation_input_tokens: number }
+const ZERO_USAGE: ModUsage = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }
+/** Engine-shaped usage (snake_case), whatever shape the loop hands us. */
+function normalizeUsage(raw: any): ModUsage {
+  if (!raw || typeof raw !== 'object') return { ...ZERO_USAGE }
+  return {
+    input_tokens: raw.input_tokens ?? raw.inputTokens ?? 0,
+    output_tokens: raw.output_tokens ?? raw.outputTokens ?? 0,
+    cache_read_input_tokens: raw.cache_read_input_tokens ?? raw.cacheReadTokens ?? 0,
+    cache_creation_input_tokens: raw.cache_creation_input_tokens ?? raw.cacheCreationTokens ?? 0,
+  }
+}
+
 export interface ModRecord {
   name: string
   version: string
@@ -30,6 +43,7 @@ export interface ModRecord {
   source: string
   options: Record<string, any>
   userConfig: Record<string, any>
+  native: boolean
   id?: string
 }
 
@@ -49,8 +63,17 @@ export interface ModEnv {
   mcpCall(server: string, tool: string, args: any): Promise<string>
   sessionUsage(convId: string): any
   modelComplete(req: any): Promise<any>
-  modelFork(convId: string, req: any): Promise<any>
+  modelFork(convId: string, req: any, liveMessages?: any[]): Promise<any>
   modelClassify(text: string, labels: string[], o?: any): Promise<string | undefined>
+  configRows?(): any[]
+  configSet?(key: string, value: any): Promise<any>
+  toolCheck?(tool: string, input: any, cwd: string): Promise<any>
+  spawnAgent?(convId: string, req: any): Promise<any>
+  appendMessage?(convId: string, message: any): Promise<any>
+  compactSession?(convId: string): Promise<any>
+  abortTurn?(convId: string): Promise<any>
+  toolCall?(convId: string, name: string, input: any): Promise<any>
+  settingsRead?(): Promise<any>
 }
 
 interface RunningMod extends ModRecord {
@@ -77,6 +100,18 @@ export class ModHost {
   chains = 0
   dirtyTimer: ReturnType<typeof setTimeout> | null = null
   working = false
+  stepUsage = new Map<string, ModUsage>()
+  lastContextTokens = 0
+  agents = new Map<string, { id: string; description: string; type: string; status: string; model: string }>()
+  transcript: { convId: string; messages: any[] } | null = null
+  customAgents = new Map<string, { name: string; description: string; prompt: string; model?: any }>()
+  extensions = new Set<string>()
+  private enginePromise: Promise<void> | null = null
+  promptText = ''
+  promptCursor = 0
+  promptBoxMounted = false
+  currentTurnId = ''
+  mountSeq = 0
   workerPath: string
 
   constructor(workerPath?: string) {
@@ -90,15 +125,18 @@ export class ModHost {
     try { return JSON.parse(fs.readFileSync(p, 'utf8')) } catch { return null }
   }
   inspectRoot(root: string, source: string, extra: { id?: string } = {}): ModRecord | null {
-    const m = this.readJson(path.join(root, '.claude-plugin', 'plugin.json'))
+    const legacyM = this.readJson(path.join(root, '.claude-plugin', 'plugin.json'))
+    const nativeM = this.readJson(path.join(root, 'plugin.json'))
+    const m = source === 'Claude Code' ? legacyM || nativeM : nativeM || legacyM
     const hk = this.readJson(path.join(root, 'hooks', 'hooks.json'))
     if (!m || !m.name || !hk || !Array.isArray(hk.modules) || !hk.modules.length) return null
+    const native = m.nimbus === true || m.engine === 'nimbus'
     const base = path.resolve(root)
     const entries = hk.modules.map((x: string) => path.resolve(path.join(base, 'hooks'), String(x)))
     if (entries.some((e: string) => !e.startsWith(base + path.sep) || !fs.existsSync(e))) return null
     const options: Record<string, any> = {}
     for (const [k, def] of Object.entries<any>(m.userConfig || {})) if (def && def.default !== undefined) options[k] = def.default
-    return { name: String(m.name), version: String(m.version || ''), description: String(m.description || ''), root: base, entry: entries[0], source, options, entries, userConfig: m.userConfig || {}, ...extra }
+    return { name: String(m.name), version: String(m.version || ''), description: String(m.description || ''), root: base, entry: entries[0], source, options, entries, userConfig: m.userConfig || {}, native, ...extra }
   }
   discover(): ModRecord[] {
     const found = new Map<string, ModRecord>()
@@ -116,7 +154,7 @@ export class ModHost {
   enabledMap(): Record<string, boolean> { return this.env.getSettings().modsEnabled || {} }
   list(): ModInfo[] {
     const en = this.enabledMap()
-    return this.discover().map((m) => { const r = this.mods.get(m.name); return { name: m.name, version: m.version, description: m.description, source: m.source, root: m.root, enabled: !!en[m.name], status: r?.status || 'off', error: r?.error || null, hooks: r?.hooks?.length || 0 } })
+    return this.discover().map((m) => { const r = this.mods.get(m.name); return { name: m.name, version: m.version, description: m.description, source: m.source, root: m.root, enabled: !!en[m.name], status: r?.status || 'off', error: r?.error || null, hooks: r?.hooks?.length || 0, native: !!m.native } })
   }
 
   // ---------- lifecycle ----------
@@ -150,7 +188,7 @@ export class ModHost {
       }
       const timeout = setTimeout(() => fail('timed out while loading'), 10000)
       w.on('message', (msg: any) => {
-        if (msg.t === 'ready') { clearTimeout(timeout); rec.status = 'running'; rec.hooks = msg.hooks || []; this.dirty(); resolve(rec); void this.raiseOne(rec, 'session.start', this.sessionStartInput()) }
+        if (msg.t === 'ready') { clearTimeout(timeout); rec.status = 'running'; rec.hooks = msg.hooks || []; this.dirty(); resolve(rec); void this.raiseOne(rec, 'session.start', this.sessionStartInput()); this.invalidateEngine(); void this.buildEngine() }
         else if (msg.t === 'failed') { clearTimeout(timeout); fail(msg.error) }
         else if (msg.t === 'log') this.log(`mod ${m.name}: ${msg.msg}`)
         else if (msg.t === 'rpc') void this.onRpc(rec, msg)
@@ -164,7 +202,7 @@ export class ModHost {
   }
   async stop(name: string, quiet = false): Promise<void> {
     const rec = this.mods.get(name); if (!rec) return
-    this.mods.delete(name)
+    this.mods.delete(name); this.invalidateEngine()
     try { rec.status = 'stopped'; await rec.worker?.terminate() } catch { /* ignore */ }
     for (const c of rec.chains.values()) c.fail(new Error('mod stopped')); rec.chains.clear()
     this.statusLines.delete(name)
@@ -198,8 +236,8 @@ export class ModHost {
       try { rec.worker?.postMessage({ t: 'event', chain, event, input }) } catch { c.fail(new Error('worker gone')) }
     })
   }
-  async raise(event: string, input: any, bottom: (e: any) => Promise<any>, o: { timeoutMs?: number } = {}): Promise<any> {
-    const mods = this.running().filter((m) => m.hooks.some((h) => h.event === event))
+  async raise(event: string, input: any, bottom: (e: any) => Promise<any>, o: { timeoutMs?: number; exclude?: string } = {}): Promise<any> {
+    const mods = this.running().filter((m) => m.name !== o.exclude && m.hooks.some((h) => h.event === event))
     const run = (i: number, e: any): Promise<any> => (i >= mods.length ? bottom(e) : this.callMod(mods[i], event, e, (e2) => run(i + 1, e2), o.timeoutMs))
     return run(0, input)
   }
@@ -208,8 +246,13 @@ export class ModHost {
 
   // ---------- engine-side behaviours the app calls ----------
   setSession(s: { convId?: string; cwd?: string }): void {
-    const changed = s.convId !== this.session.convId; this.session = { convId: s.convId || '', cwd: s.cwd || '' }
-    if (changed) { void this.raiseAll('session.start', this.sessionStartInput()); this.dirty() }
+    // An empty id never overwrites a real session: the renderer re-reports the session on every
+    // conversation-state change, and a report that lands before navigation settles would orphan
+    // mod state written under the real id mid-run.
+    const convId = s.convId || this.session.convId
+    const changed = convId !== this.session.convId
+    this.session = { convId, cwd: s.cwd || this.session.cwd }
+    if (changed) { this.lastContextTokens = 0; this.agents.clear(); void this.raiseAll('session.start', this.sessionStartInput()); void this.raiseMeasure().catch(() => undefined); this.dirty() }
   }
   async promptSubmit(text: string, origin: any = { kind: 'composer' }): Promise<{ text: string; drop?: string }> {
     if (!this.hasHook('prompt.submit')) return { text }
@@ -224,22 +267,94 @@ export class ModHost {
     try { return await this.raise('command.run', input, async () => ({ text: `No mod handled /${command}.` }), { timeoutMs: 60000 }) } catch (e) { return { text: `/${command} failed: ${e instanceof Error ? e.message : String(e)}` } }
   }
   // Wrap a tool execution so mods see (and may rewrite or refuse) the call. exec() performs it; returns the tool's text.
-  async toolCall(name: string, input: any, toolUseId: string, exec: (input: any) => Promise<string>): Promise<string> {
+  async toolCall(name: string, input: any, toolUseId: string, exec: (input: any) => Promise<string>, agentId?: string, exclude?: string): Promise<string> {
     if (!this.hasHook('tool.call')) return exec(input)
     const ranBox: { current: { text?: string; error?: any } | null } = { current: null }
-    const e = { tool: name, tool_use_id: toolUseId, ...input }
+    const e = { tool: name, tool_use_id: toolUseId, ...input, ...(agentId ? { agentId } : {}) }
     const r = await this.raise('tool.call', e, async () => {
       try { const out = await exec(input); ranBox.current = { text: String(out) }; return { result: { text: String(out) }, text: String(out) } }
       catch (err) { ranBox.current = { error: err }; return { isError: true, result: { error: String(err instanceof Error ? err.message : err) }, text: 'ERROR: ' + (err instanceof Error ? err.message : String(err)) } }
-    }, { timeoutMs: 20000 })
+    }, { timeoutMs: 20000, exclude })
     if (r && r.deny) throw new Error(String(r.deny))
     if (ranBox.current?.error) throw ranBox.current.error
     if (ranBox.current) return ranBox.current.text as string
     return r?.text ?? (r?.result !== undefined ? JSON.stringify(r.result) : '')
   }
-  async turnStart(info: any): Promise<void> { this.working = true; await Promise.race([this.raiseAll('turn.start', info), new Promise((r) => setTimeout(r, 2000))]); this.dirty() }
-  async turnComplete(info: any): Promise<void> { this.working = false; await this.raise('turn.complete', info, async () => ({})); this.dirty() }
-  async turnStep(info: any, exec: () => Promise<any>): Promise<any> { return this.raise('turn.step', info, async () => ({ usage: await exec() })) }
+  async turnStart(info: any): Promise<void> { this.working = true; this.currentTurnId = String(info.turnId || ''); await Promise.race([this.raiseAll('turn.start', info), new Promise((r) => setTimeout(r, 2000))]); this.dirty() }
+  setPromptBox(detail: any): void {
+    this.promptBoxMounted = detail?.mounted !== false
+    this.promptText = this.promptBoxMounted ? String(detail?.text || '') : ''
+    this.promptCursor = this.promptBoxMounted ? Number(detail?.cursor || 0) : 0
+  }
+  async turnComplete(info: any): Promise<void> {
+    this.working = false
+    if (!info.agentId && this.currentTurnId && String(info.turnId || '') === this.currentTurnId) this.currentTurnId = ''
+    let input = info
+    const key = `${info.turnId || ''}|${info.agentId || ''}`
+    const acc = this.stepUsage.get(key)
+    if (acc) { this.stepUsage.delete(key); if (!input.usage) input = { ...info, usage: { ...acc } } }
+    if (info.agentId) { const a = this.agents.get(String(info.agentId)); if (a) a.status = info.isAborted ? 'killed' : info.reason === 'error' || info.reason === 'refusal' ? 'failed' : 'completed' }
+    if (!info.agentId && Array.isArray(info.messages)) {
+      // Snapshot the finished turn's transcript for $.model.fork / $.session.messages: the renderer's
+      // persisted copy races the fork (it is saved on 'done', the fork runs on turn.complete).
+      this.transcript = { convId: this.session.convId, messages: (info.messages as any[]).map((m) => ({ ...m })) }
+      const { messages: _drop, ...rest } = input as any
+      input = rest
+    }
+    await this.raise('turn.complete', input, async () => ({}))
+    if (!info.agentId) await this.raiseMeasure().catch(() => undefined)
+    this.dirty()
+  }
+  async turnStep(info: any, exec: () => Promise<any>): Promise<any> {
+    return this.raise('turn.step', info, async () => {
+      const usage = normalizeUsage(await exec())
+      const key = `${info.turnId || ''}|${info.agentId || ''}`
+      const acc = this.stepUsage.get(key) || { ...ZERO_USAGE }
+      acc.input_tokens += usage.input_tokens; acc.output_tokens += usage.output_tokens; acc.cache_read_input_tokens += usage.cache_read_input_tokens; acc.cache_creation_input_tokens += usage.cache_creation_input_tokens
+      this.stepUsage.set(key, acc)
+      if (!info.agentId) this.lastContextTokens = usage.input_tokens + usage.cache_read_input_tokens + usage.cache_creation_input_tokens
+      return { usage }
+    })
+  }
+  // The engine raises agent.spawn when a subagent starts; the bottom of the chain answers with its id and model.
+  async agentSpawn(info: any): Promise<any> {
+    const r = await this.raise('agent.spawn', info, async () => ({ agentId: info.agentId, model: info.model }))
+    const id = String(r?.agentId || info.agentId || '')
+    if (id) this.agents.set(id, { id, description: String(info.description || ''), type: String(info.subagentType || info.type || 'subagent'), status: 'running', model: String(info.model || r?.model || '') })
+    this.dirty()
+    return r || { agentId: id }
+  }
+
+  // ---------- session.append / session.compact / session.measure / engine.create ----------
+  async sessionAppend(info: any, exec: () => Promise<any>): Promise<any> { return this.raise('session.append', info, exec) }
+  async sessionCompact(info: any, exec: () => Promise<any>): Promise<any> { return this.raise('session.compact', info, exec) }
+  usageNow(): any {
+    const u = this.env.sessionUsage(this.session.convId) || {}
+    if (this.lastContextTokens > 0 && u.context) { const window = u.context.window || 200000; u.context = { tokens: this.lastContextTokens, window, percent: Math.round((this.lastContextTokens / window) * 100) } }
+    return u
+  }
+  async raiseMeasure(): Promise<void> {
+    if (!this.hasHook('session.measure')) return
+    const u = this.usageNow()
+    await this.raise('session.measure', { context: u.context, cost: u.cost }, async () => ({}))
+  }
+  // engine.create: mods augment the built engine object with namespaces (e.g. skins adds $.skins);
+  // the host records the names and proxies "<ns>.<method>(...)" calls back as events in the owner's worker.
+  invalidateEngine(): void { this.enginePromise = null; this.extensions.clear() }
+  buildEngine(): Promise<void> {
+    if (this.enginePromise) return this.enginePromise
+    this.enginePromise = (async () => {
+      try {
+        const r = await this.raise('engine.create', {}, async () => ({}))
+        if (r && typeof r === 'object') for (const k of Object.keys(r)) this.extensions.add(k)
+      } catch { /* ignore */ }
+      const names = [...this.extensions]
+      for (const m of this.running()) { try { m.worker?.postMessage({ t: 'extensions', names }) } catch { /* ignore */ } }
+      this.dirty()
+    })()
+    return this.enginePromise
+  }
+  customAgent(name: string): { name: string; description: string; prompt: string; model?: any } | undefined { return this.customAgents.get(name) }
 
   // ---------- mod tools ----------
   toolDefs(): Array<{ name: string; description: string; input_schema: any }> {
@@ -248,8 +363,8 @@ export class ModHost {
     return out
   }
   isModTool(full: string): boolean { const [, plugin, ...rest] = String(full).split('__'); return !!(plugin && this.mods.get(plugin)?.tools.has(rest.join('__'))) }
-  async callModTool(full: string, input: any, toolUseId: string): Promise<string> {
-    const r = await this.raise('tool.call', { tool: full, tool_use_id: toolUseId, ...input }, async () => ({ isError: true, result: 'This tool has no handler.', text: 'This tool has no handler.' }), { timeoutMs: 30000 })
+  async callModTool(full: string, input: any, toolUseId: string, agentId?: string): Promise<string> {
+    const r = await this.raise('tool.call', { tool: full, tool_use_id: toolUseId, ...input, ...(agentId ? { agentId } : {}) }, async () => ({ isError: true, result: 'This tool has no handler.', text: 'This tool has no handler.' }), { timeoutMs: 30000 })
     if (r?.deny) throw new Error(String(r.deny))
     const text = r?.text ?? (typeof r?.result === 'string' ? r.result : JSON.stringify(r?.result ?? ''))
     return r?.isError ? 'ERROR: ' + text : text
@@ -265,6 +380,7 @@ export class ModHost {
       panes: [...this.panes].map(([id, p]) => ({ id, plugin: p.plugin, title: p.title })),
       status: [...this.statusLines].map(([plugin, text]) => ({ plugin, text })),
       commands: [...this.commands.values()].map((c) => ({ name: c.name, description: c.description, plugin: c.plugin, argumentHint: c.argumentHint || '' })),
+      extensions: [...this.extensions],
     }
   }
   async render(component: string, requestId?: string, props?: any): Promise<any> {
@@ -288,7 +404,7 @@ export class ModHost {
   // switches stay separate from Claude Code's. Likewise ~/.claude/mods-data (mod settings) maps to
   // ~/.nimbus/mods-data and ~/.claude/mods-logs to ~/.nimbus/mods-logs. Nothing is written to ~/.claude by a
   // Nimbus/GrizzyCode mod; a genuine Claude Code mod keeps its real paths.
-  pluginRoot(m: ModRecord): string { return m.source === 'Claude Code' ? m.root : path.join(CC_MODS, path.basename(m.root)) }
+  pluginRoot(m: ModRecord): string { return m.source === 'Claude Code' || m.native ? m.root : path.join(CC_MODS, path.basename(m.root)) }
   nativeFolders(dir: string): string[] {
     try { return fs.readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory() && fs.existsSync(path.join(dir, d.name, '.claude-plugin', 'plugin.json'))).map((d) => d.name) } catch { return [] }
   }
@@ -325,7 +441,13 @@ export class ModHost {
     try { reply(await this.service(rec, msg.noun, msg.method, msg.args || [])) } catch (e) { reply(undefined, String((e as any)?.message || e)) } finally { rec.rpcCount-- }
   }
   convRows(): Array<{ role: string; text: string; toolUses: any[]; toolResults?: any[] }> {
-    const c = this.session.convId ? this.env.getConversation(this.session.convId) : null; if (!c) return []
+    const c = this.session.convId ? this.env.getConversation(this.session.convId) : null
+    if (!c && this.transcript && this.transcript.convId === this.session.convId) {
+      return (this.transcript.messages as any[]).map((m: any) => m.role === 'tool'
+        ? { role: 'user', text: '', toolUses: [], toolResults: [{ tool_use_id: m.toolCallId || '', text: String(m.content || ''), isError: !!m.isError }] }
+        : { role: m.role, text: String(m.content || ''), toolUses: (m.toolCalls || []).filter((t: any) => t && t.name).map((b: any) => ({ tool_use_id: b.id, tool: b.name, input: b.input || {} })) })
+    }
+    if (!c) return []
     const rows: Array<{ role: string; text: string; toolUses: any[]; toolResults?: any[] }> = []
     for (const m of c.messages || []) {
       if (m.role === 'tool') {
@@ -351,13 +473,63 @@ export class ModHost {
       case 'ui.open': { const p = a[0] || {}; if (!p.id) throw new Error('ui.open needs an id'); this.panes.set(String(p.id), { plugin: rec.name, title: String(p.title || p.id) }); this.env.push('mods:openPane', { id: String(p.id) }); this.dirty(); return { isPlaced: true } }
       case 'ui.close': { const id = String(a[0]?.id || ''); const had = this.panes.delete(id); if (had) void this.raiseAll('ui.close', { id, origin: 'plugin' }); this.dirty(); return undefined }
       case 'ui.panes': return [...this.panes].map(([id, p]) => ({ id, title: p.title, isShown: true, isFocused: false, isPlaced: true }))
+      case 'ui.mount': {
+        const req = a[0] || {}
+        const id = String(req.id || `${rec.name}:${++this.mountSeq}`)
+        const tree = await this.render(String(req.component || 'Pane'), String(req.requestId || req.plugin || rec.name), req.props || {})
+        return { id, component: req.component, surface: req.surface, tree }
+      }
+      case 'turn.abort': {
+        const req = a[0] || {}; const turnId = String(req.turnId || '')
+        if (!this.currentTurnId || turnId !== this.currentTurnId) throw new Error(`turn.abort: turn ${turnId || '(none)'} is not the running turn (${this.currentTurnId || 'none'})`)
+        await this.raise('turn.abort', { turnId }, async () => { if (this.env.abortTurn) await this.env.abortTurn(this.session.convId); return {} }, { exclude: rec.name })
+        return {}
+      }
       case 'ui.scroll': case 'ui.focus': case 'ui.copy': case 'ui.view': case 'ui.blit': return {}
       // prompt.*: hand text back to the app's composer. submit sends it as the user's next message, fill only places it there.
-      case 'prompt.submit': case 'prompt.fill': {
+      case 'prompt.submit': {
+        const req = a[0] || {}
+        const text = String(req.text ?? (typeof a[0] === 'string' ? a[0] : '') ?? '')
+        if (!text.trim()) return { text: '', isSent: false }
+        const r = await this.raise('prompt.submit', { text, wait: false, origin: { kind: 'plugin', name: rec.name } }, async (e) => ({ text: e.text }), { exclude: rec.name })
+        if (r && r.drop !== undefined) return { text: typeof r.text === 'string' ? r.text : text, isSent: false, drop: r.drop }
+        const finalText = typeof r?.text === 'string' ? r.text : text
+        this.env.push('mods:sendPrompt', { convId: this.session.convId, text: finalText })
+        return { text: finalText, isSent: true, ...(r?.context ? { context: r.context } : {}) }
+      }
+      case 'prompt.fill': {
+        const req = a[0] || {}
+        const text = String(req.text ?? '')
+        const mode = String(req.mode || 'replace')
+        return this.raise('prompt.fill', { text, mode, origin: { kind: 'plugin', name: rec.name } }, async (e) => {
+          if (!this.promptBoxMounted) return { isFilled: false, text: this.promptText, cursor: this.promptCursor }
+          const m = String(e.mode || 'replace'); const t = String(e.text || '')
+          this.env.push('mods:prefill', { convId: this.session.convId, text: t, mode: m })
+          const next = m === 'append' ? this.promptText + t : m === 'insert' ? this.promptText.slice(0, this.promptCursor) + t + this.promptText.slice(this.promptCursor) : t
+          return { isFilled: true, text: next, cursor: m === 'insert' ? this.promptCursor + t.length : next.length }
+        }, { exclude: rec.name })
+      }
+      case 'prompt.read': return { text: this.promptBoxMounted ? this.promptText : '', cursor: this.promptBoxMounted ? this.promptCursor : 0 }
+      case 'prompt.suggest': {
+        const req = a[0] || {}
+        const text = String(req.text ?? '')
+        return this.raise('prompt.suggest', { text, origin: { kind: 'plugin', name: rec.name } }, async () => {
+          if (!text.trim() || this.promptText || this.working || !this.promptBoxMounted) return { isShown: false }
+          this.env.push('mods:suggest', { convId: this.session.convId, text })
+          return { isShown: true }
+        }, { exclude: rec.name })
+      }
+      case 'prompt.compose': {
+        const args = (a[0] && typeof a[0] === 'object') ? a[0] : {}
+        const model = String(args.model || args.promptModel || this.env.getSettings().model || '')
+        const r = await this.raise('prompt.compose', { model, promptModel: model, surfaces: args.surfaces || ['desktop'], tools: args.tools || [], outputStyle: args.outputStyle ?? null, traits: args.traits || [] }, async () => ({ sections: [] }), { exclude: rec.name })
+        return { sections: (Array.isArray(r?.sections) ? r.sections : []).filter((s: any) => s && typeof s.text === 'string') }
+      }
+      case 'session.send': {
         const text = String(a[0]?.text ?? (typeof a[0] === 'string' ? a[0] : '') ?? '')
-        if (!text.trim()) return { isSent: false, isFilled: false, reason: 'empty' }
-        this.env.push(k === 'prompt.submit' ? 'mods:sendPrompt' : 'mods:prefill', { convId: this.session.convId, text })
-        return k === 'prompt.fill' ? { isSent: true, isFilled: true } : { isSent: true }
+        if (!text.trim()) return { isSent: false, reason: 'empty' }
+        this.env.push('mods:sendPrompt', { convId: this.session.convId, text })
+        return { isSent: true }
       }
       case 'ui.selection': return undefined
       // session
@@ -370,25 +542,91 @@ export class ModHost {
       case 'session.surfaces': return ['desktop']
       case 'session.surface': return 'desktop'
       case 'session.version': return { version: this.env.version(), build: 'Nimbus' }
-      case 'session.usage': return this.env.sessionUsage(this.session.convId)
+      case 'session.usage': return this.usageNow()
+      case 'session.append': {
+        const req = a[0] || {}
+        const message = req.message || { role: req.role || 'user', content: req.content ?? req.text ?? '' }
+        return this.raise('session.append', { door: String(req.door || 'mod'), message }, async () => {
+          const stored = this.env.appendMessage ? await this.env.appendMessage(this.session.convId, message) : null
+          return stored || { uuid: '' }
+        })
+      }
+      case 'session.compact': {
+        const req = a[0] || {}
+        return this.raise('session.compact', { trigger: String(req.trigger || 'manual') }, async () => {
+          const r = this.env.compactSession ? await this.env.compactSession(this.session.convId) : { compacted: false }
+          return r?.compacted ? { tokensBefore: req.tokensBefore ?? null, tokensAfter: req.tokensAfter ?? null } : { skip: true }
+        })
+      }
       case 'session.identity': return { name: this.env.getSettings().displayName || '', email: '' }
       case 'session.authorize': return { isAuthorized: true }
       // model
       case 'model.complete': return this.env.modelComplete(a[0] || {})
-      case 'model.fork': return this.env.modelFork(this.session.convId, a[0] || {})
+      case 'model.fork': return this.env.modelFork(this.session.convId, a[0] || {}, this.transcript && this.transcript.convId === this.session.convId ? this.transcript.messages : undefined)
       case 'model.classify': return this.env.modelClassify(String(a[0] || ''), a[1] || [], a[2])
+      case 'config.list': return this.env.configRows ? this.env.configRows() : []
+      case 'config.set': {
+        const row = a[0] || {}; const key = String(row.key || ''), value = row.value
+        return this.raise('config.set', { key, value }, async () => {
+          const r = this.env.configSet ? await this.env.configSet(key, value) : { isApplied: false }
+          const applied = !(r && r.isApplied === false)
+          return applied ? { key, value, isApplied: true } : { key, value, isApplied: false, deny: String(r?.error || r?.deny || 'Config write was refused.') }
+        })
+      }
+      case 'tool.check': {
+        const req = a[0] || {}; const tool = String(req.tool || req.name || ''); const input = req.input || {}
+        return this.raise('tool.check', { tool, input, origin: { kind: 'plugin', name: rec.name } }, async () => {
+          if (!this.env.toolCheck) return { decision: 'ask', reason: 'tool check unavailable' }
+          try { return await this.env.toolCheck(tool, input, this.session.cwd || HOME) } catch (e) { return { decision: 'ask', reason: String((e as any)?.message || e) } }
+        }, { exclude: rec.name })
+      }
+      case 'tool.call': {
+        const req = a[0] || {}; const toolName = String(req.tool || req.name || '')
+        const toolInput: any = (req.input && typeof req.input === 'object') ? { ...req.input } : { ...req }
+        delete toolInput.tool; delete toolInput.name; delete toolInput.tool_use_id; delete toolInput.input
+        const toolUseId = String(req.tool_use_id || `modcall_${(++this.mountSeq).toString(36)}`)
+        const out = await this.toolCall(toolName, toolInput, toolUseId, async (inp) => {
+          if (!this.env.toolCall) throw new Error('$.tool.call is not available in Nimbus')
+          const r = await this.env.toolCall(this.session.convId, toolName, inp)
+          if (r?.isError) throw new Error(String(r.text || r.output || 'Tool call failed'))
+          return String(r?.text ?? r?.output ?? '')
+        }, undefined, rec.name)
+        return { text: out }
+      }
+      case 'http.fetch': {
+        const arg = a[0] || {}
+        const url = typeof arg === 'string' ? arg : String(arg.url || '')
+        if (!url) throw new Error('http.fetch needs a url')
+        const res = await fetch(url, { method: typeof arg === 'string' ? undefined : arg.method, headers: typeof arg === 'string' ? undefined : arg.headers, body: typeof arg === 'string' ? undefined : arg.body, signal: AbortSignal.timeout(30000) })
+        const text = (await res.text()).slice(0, 2_000_000)
+        return { ok: res.ok, status: res.status, statusText: res.statusText, text }
+      }
       // tools and commands
       case 'tool.register': { const s = a[0] || {}; if (!/^[A-Za-z0-9_-]{1,40}$/.test(s.name || '')) throw new Error('tool names are letters, digits, _ and -'); rec.tools.set(s.name, s); return { name: `mcp__${rec.name}__${s.name}` } }
       case 'tool.list': return [...this.env.builtinToolNames().map((n) => ({ name: n, description: '', mcp: false })), ...this.toolDefs().map((t) => ({ name: t.name, description: t.description, mcp: true }))]
       case 'command.register': { const s = a[0] || {}; if (!/^[A-Za-z0-9_-]{1,40}$/.test(s.name || '')) throw new Error('command names are letters, digits, _ and -'); this.commands.set(`${rec.name}:${s.name}`, { ...s, plugin: rec.name }); this.dirty(); return {} }
       case 'command.list': return [...this.env.builtinCommands(), ...[...this.commands.values()].map((c) => ({ name: c.name, description: c.description, source: 'plugin', plugin: c.plugin }))]
-      case 'agent.list': return []
+      case 'command.run': { const r = a[0] || {}; return this.commandRun(String(r.plugin || ''), String(r.name || r.command || ''), String(r.args || '')) }
+      case 'agent.list': return [...this.agents.values()].map((a) => ({ ...a }))
+      case 'agent.spawn': {
+        if (!this.env.spawnAgent) throw new Error('$.agent.spawn is not available in Nimbus')
+        return this.env.spawnAgent(this.session.convId, a[0] || {})
+      }
+      case 'agent.register': { const s = a[0] || {}; const name = String(s.name || ''); if (!/^[A-Za-z0-9_-]{1,40}$/.test(name)) throw new Error('agent names are letters, digits, _ and -'); this.customAgents.set(name, { name, description: String(s.description || ''), prompt: String(s.prompt || s.systemPrompt || ''), model: s.model }); this.dirty(); return { name } }
+      case 'engine.call': {
+        const extName = String(a[0] || ''), method = String(a[1] || ''), callArgs = Array.isArray(a[2]) ? a[2] : []
+        if (!extName || !method) throw new Error('engine.call needs a namespace and method')
+        await this.buildEngine()
+        const r = await this.raise(`${extName}.${method}`, callArgs[0] ?? {}, async () => ({ value: undefined }))
+        return r && typeof r === 'object' && 'value' in r ? r.value : r
+      }
       // files
       case 'fs.read': return fs.readFileSync(this.mapPath(a[0]), 'utf8')
       case 'fs.write': { const p = this.mapPath(a[0]); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, String(a[1] ?? '')); return undefined }
       case 'fs.exists': return fs.existsSync(this.mapPath(a[0]))
       case 'fs.list': return this.listDir(String(a[0] || this.session.cwd || '.'))
       case 'fs.stat': { const p = this.mapPath(a[0]); const l = fs.lstatSync(p), s = fs.statSync(p); return { kind: s.isDirectory() ? 'dir' : s.isFile() ? 'file' : 'other', size: s.size, mtimeMs: s.mtimeMs, isLink: l.isSymbolicLink() } }
+      case 'fs.ancestors': { let d = path.resolve(this.mapPath(String(a[0] || this.session.cwd || '.'))); const out: string[] = []; for (let i = 0; i < 64; i++) { out.push(d); const parent = path.dirname(d); if (parent === d) break; d = parent } return out }
       // storage
       case 'store.get': return this.storeRead()[rec.name]?.[String(a[0])]
       case 'store.set': { const s = this.storeRead(); (s[rec.name] ||= {})[String(a[0])] = a[1]; this.storeWrite(s); return undefined }
@@ -397,9 +635,9 @@ export class ModHost {
       case 'state.get': { const v = this.state.get(this.stKey(rec, a[0] || {})); return { value: v?.value, version: v?.version || 0 } }
       case 'state.set': { const key = this.stKey(rec, a[0] || {}); const cur = this.state.get(key); if (a[2]?.ifVersion !== undefined && (cur?.version || 0) !== a[2].ifVersion) return { isApplied: false, version: cur?.version || 0 }; const next = { value: a[1], version: (cur?.version || 0) + 1 }; this.state.set(key, next); this.dirty(); return { isApplied: true, version: next.version } }
       // environment
-      case 'env.get': return process.env[String(a[0])]
-      case 'env.set': return { isApplied: false }
-      case 'settings.read': return {}
+      case 'env.get': { const k = String(a[0]); return process.env[k] ?? (k.startsWith('NIMBUS_') ? process.env[k.replace('NIMBUS_', 'CLAUDE_CODE_')] : undefined) }
+      case 'env.set': { const k = String(a[0]); if (a[1] === undefined) delete process.env[k]; else process.env[k] = String(a[1]); return undefined }
+      case 'settings.read': return this.env.settingsRead ? this.env.settingsRead() : {}
       case 'process.run': return this.run(a[0], a[1] || {})
       case 'mcp.call': return { text: await this.env.mcpCall(String(a[0]), String(a[1]), a[2] || {}) }
       case 'audio.play': case 'audio.speak': return {}
