@@ -296,3 +296,12 @@ Release v0.4.0 (2026-12-15): section 20 shipped. Installed /Applications/Nimbus.
 User report: clicking a chat (Morning Brief Artifact) showed a blank transcript. Content/config verified fine in isolation; root cause was the viewport stranded past the thread end when message heights changed after opening (async mod masks). Fixes: ChatView pins to bottom on thread resize while stick-to-bottom is armed (ResizeObserver) + delayed re-pin on conv switch; re-clicking the already-open chat in the sidebar dispatches nimbus:chat-scroll-bottom to recall the thread.
 
 Release v0.5.0 (2026-12-15): artifactsDir dynamic-resolution fix (folder changes apply to agent runs without restart) + section 21 scroll fix. Installed /Applications/Nimbus.app app.asar sha256 48f67b20... matches dist; GitHub release v0.5.0 published.
+
+## 22. Open artifacts in the built-in browser (2026-12-15)
+
+User report: opening the Morning Brief artifact failed with 'Only http(s) (or data:) URLs can be opened.' (electron/agent/tools/browsert.ts URL gate; the Browser pane webview itself already allowed file:).
+- BrowserOpen now accepts file: URLs contained in the artifacts root or app-data dir (isInsideDir check); other file: URLs still refused. Hidden-window driver (host.ts per-run ElectronBrowserDriver) then loads it for text/screenshot in any mode.
+- Artifact pane gains an Open in Browser button (Globe): dispatches nimbus:open-browser-url with file://<entry>; App switches to Code mode and requests a Browser pane tab for that URL (CodeMode paneRequest browser+path branch dedupes by URL). Entry path tracked in ChatView from artifactSaveChat results.
+Verification: browsert unit test (inside/outside/traversal/https); packaged CDP flow (chat artifact -> Open in Browser -> Code Browser tab webview src=file://.../chat-morning-brief/index.html, tab titled by page). Installed /Applications/Nimbus.app asar sha256 3e62ecb4... matches dist (pre-release build).
+
+Release v0.6.0 (2026-12-15): section 22 shipped. Installed /Applications/Nimbus.app app.asar sha256 22017547... matches dist; GitHub release v0.6.0 published.
