@@ -83,6 +83,10 @@ export async function loadConversations(): Promise<Conversation[]> {
   if (!convosCache) convosCache = await readJsonList<Conversation>(convoPath())
   return convosCache
 }
+/** The in-memory conversation list (kept current by every upsert, even when history-saving is off and nothing reaches disk). */
+export function getConversationsSync(): Conversation[] {
+  return convosCache || []
+}
 export async function saveConversations(list: Conversation[]): Promise<void> {
   convosCache = list
   if (persist) await fs.writeFile(convoPath(), JSON.stringify(list, null, 2), 'utf8')

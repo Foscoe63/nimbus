@@ -3,6 +3,7 @@ import type { AgentInstance } from './instance'
 import type { LoopMessage } from './types'
 import { isAnthropic, oneShot } from './oneshot'
 import { truncateMiddle } from './tools/util'
+import { modsBridge } from '../mods/bridge'
 
 export const COMPACT_THRESHOLD = 0.8
 const KEEP_TAIL = 6
@@ -63,6 +64,8 @@ export async function maybeCompact(inst: AgentInstance, force: boolean, system =
   const tail = msgs.slice(cut)
   const { fireHooks, hookPayloadBase } = await import('./hooks')
   await fireHooks(hooks, 'PreCompact', { ...hookPayloadBase(inst, inst.ctx.req.runId, inst.def?.name), message_count: head.length }, inst.emit, inst.ctx.hookWarned)
+  const tokensBefore = est
+  const compacted = await modsBridge.sessionCompact({ trigger: force ? 'manual' : 'auto', ...(inst.isRoot ? {} : { agentId: inst.id }) }, async () => {
   let transcript = head.map(render).join('\n\n')
   if (transcript.length > 80000) transcript = transcript.slice(0, 30000) + '\n… [middle omitted] …\n' + transcript.slice(transcript.length - 50000)
   let summary: string
@@ -80,11 +83,14 @@ export async function maybeCompact(inst: AgentInstance, force: boolean, system =
     )
     summary = r.text.trim()
   } catch {
-    return false
+    return { skip: true }
   }
-  if (!summary) return false
+  if (!summary) return { skip: true }
   inst.messages = [{ role: 'user', content: '[Summary of the earlier part of this conversation, generated automatically to free up context]\n\n' + summary }, ...tail]
   inst.lastInputTokens = 0
+  return { tokensBefore, tokensAfter: estimateTokens(system, inst.messages) }
+  })
+  if (!compacted || typeof compacted.tokensAfter !== 'number') return false
   await fireHooks(hooks, 'PostCompact', { ...hookPayloadBase(inst, inst.ctx.req.runId, inst.def?.name), message_count: head.length }, inst.emit, inst.ctx.hookWarned)
   inst.emit({ type: 'notice', level: 'info', message: 'Context was getting full, so earlier turns were summarised (' + head.length + ' messages).' })
   return true

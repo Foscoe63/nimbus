@@ -526,6 +526,8 @@ export interface ModInfo {
   status: string // 'off' | 'starting' | 'running' | 'failed' | 'stopped'
   error: string | null
   hooks: number
+  /** Native Nimbus form (root plugin.json with "nimbus": true); absent/false = legacy Claude Code layout. */
+  native?: boolean
 }
 
 export interface ModCommandInfo {
@@ -548,6 +550,7 @@ export interface ModsUiInfo {
   panes: ModPaneInfo[]
   status: Array<{ plugin: string; text: string }>
   commands: ModCommandInfo[]
+  extensions?: string[]
 }
 
 export interface ModOpResult {
@@ -564,6 +567,8 @@ export interface ModOpResult {
   marketName?: string
   folder?: string
   install?: string[]
+  migrated?: boolean
+  changedFiles?: string[]
 }
 
 /** A mod element tree (Box/Text/Button/…), JSON-safe as sent by the mod worker. */

@@ -109,7 +109,7 @@ function modToolObjects(): Tool[] {
     schema: d.schema,
     async run(_i, input, h) {
       try {
-        const out = await modsBridge.callModTool(d.name, input as Record<string, unknown>, h?.id || '')
+        const out = await modsBridge.callModTool(d.name, input as Record<string, unknown>, h?.id || '', _i.isRoot ? undefined : _i.id)
         return { output: out || '(empty result)', isError: out.startsWith('ERROR:') }
       } catch (e) { return { output: 'ERROR: ' + (e instanceof Error ? e.message : String(e)), isError: true } }
     }

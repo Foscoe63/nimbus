@@ -208,6 +208,11 @@ export function startAgentRun(reqIn: AgentRunRequest, depsIn: AgentDeps, emit: E
         }
         try { ctx.modPromptSections = (await modsBridge.promptCompose(root.model || '')).map((s) => s.text) } catch { ctx.modPromptSections = [] }
         await modsBridge.turnStart({ text: lastUser ? lastUser.content : '', turnId: req.runId })
+        if (lastUser) {
+          const blocks: any[] = [{ type: 'text', text: lastUser.content }]
+          for (const a of lastUser.attachments || []) if (a.kind === 'image') blocks.push({ type: 'image' })
+          await modsBridge.sessionAppend({ door: 'prompt', message: { role: 'user', content: blocks } }, async () => ({ uuid: (lastUser as any).id || '' })).catch(() => undefined)
+        }
       }
       const last = root.messages[root.messages.length - 1]
       if (last && last.role === 'user' && /^\/compact(\s|$)/.test(last.content.trim())) {
@@ -239,10 +244,12 @@ export function startAgentRun(reqIn: AgentRunRequest, depsIn: AgentDeps, emit: E
           if (reason === 'stop' || reason === 'max_steps') await runHooks(hooks, 'SessionEnd', { ...hookPayloadBase(root, req.runId), reason })
         }
       } catch { /* hooks never crash the run */ }
-      await modsBridge.turnComplete({ answer: finalText, durationMs: Date.now() - runStartedAt, isAborted: ac.signal.aborted, turnId: req.runId, reason: reason === 'aborted' ? 'aborted' : reason === 'error' ? 'error' : 'answer' }).catch(() => undefined)
       try { deps.buddy?.({ event: reason === 'error' ? 'run_error' : 'run_finished', sessionId: req.runId, title: 'Code session ' + reason, status: reason, time: new Date().toISOString() }) } catch { /* ignore */ }
       root.ended = true
       emit({ type: 'done', reason })
+      // Mods hear the turn is complete after 'done': the renderer has persisted the final text by then,
+      // so a mod that forks the conversation (next-steps, handoff) sees the finished turn.
+      await modsBridge.turnComplete({ answer: finalText, durationMs: Date.now() - runStartedAt, isAborted: ac.signal.aborted, turnId: req.runId, reason: reason === 'aborted' ? 'aborted' : reason === 'error' ? 'error' : 'answer', messages: root.messages }).catch(() => undefined)
       // stop anything still running (background agents) now that the run is over
       ac.abort()
     }

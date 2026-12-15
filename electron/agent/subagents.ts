@@ -5,6 +5,7 @@ import { findAgent } from './agents'
 import { buildChildSystem, buildSystemPrompt } from './prompt'
 import { PermissionPolicy } from './permissions'
 import { runLoop } from './loop'
+import { modsBridge } from '../mods/bridge'
 import type { BgTask, LoopMessage } from './types'
 import { commonRoot, currentBranch, dirtyFiles, gitCreateWorktree, gitRemoveWorktree, headSha, repoRoot } from '../services/git'
 import { registerTeammate, isTeammateMessage } from './teams'
@@ -56,6 +57,7 @@ async function execute(h: AgentHandle, ctx: RunContext, notify: AgentInstance, e
       for (const mm of o.messages) ctx.emitRoot({ type: 'notice', level: 'info', message: mm })
     }
   }
+  await modsBridge.agentSpawn({ agentId: h.id, description: h.description, subagentType: h.type, model: inst.model }).catch(() => undefined)
   try {
     h.status = 'running'
     inst.ended = false
@@ -70,6 +72,7 @@ async function execute(h: AgentHandle, ctx: RunContext, notify: AgentInstance, e
       text = 'Agent failed: ' + (e instanceof Error ? e.message : String(e))
     }
     inst.ended = true
+    await modsBridge.turnComplete({ agentId: h.id, turnId: ctx.req.runId, answer: text, reason: reason === 'aborted' ? 'aborted' : reason === 'error' ? 'error' : 'answer', isAborted: reason === 'aborted', durationMs: Date.now() - h.startedAt }).catch(() => undefined)
     h.endedAt = Date.now()
     h.status = reason === 'aborted' ? 'aborted' : reason === 'error' ? 'error' : 'done'
     let result = text.trim() || (reason === 'max_steps' ? '(the agent stopped after reaching its step limit without a final message)' : '(the agent returned no text)')

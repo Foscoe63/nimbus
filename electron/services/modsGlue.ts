@@ -7,13 +7,16 @@ import type { IpcMainInvokeEvent } from 'electron'
 import { modHost, NATIVE_DIR, type ModEnv } from '../mods/host'
 import * as author from '../mods/author'
 import { modsBridge } from '../mods/bridge'
-import { dataDir, getConfigSync } from '../store'
+import { dataDir, getConfigSync, getConversationsSync, upsertConversation } from '../store'
 import { updateConfig } from './appConfig'
 import { broadcast } from './windows'
 import { notify } from './notify'
 import { log } from './log'
-import { mcpManager } from './agentHost'
+import { mcpManager, agentHost } from './agentHost'
+import { spawnAgent } from '../agent/subagents'
+import { maybeCompact } from '../agent/compact'
 import { oneShot } from '../agent/oneshot'
+import { PermissionPolicy } from '../agent/permissions'
 import { STATIC_TOOLS } from '../agent/tools'
 import type { Conversation } from '../../shared/types'
 // @ts-ignore - raw text asset bundled into the main process
@@ -34,6 +37,10 @@ const asks = new Map<string, { resolve: (v: string) => void; reject: (e: Error) 
 // Conversations, cached by file mtime (the store keeps its own async cache; mods read synchronously).
 let convCache: { mtime: number; list: Conversation[] } = { mtime: 0, list: [] }
 function conversationById(id: string): Conversation | null {
+  // The store's in-memory list is authoritative: it is updated by every renderer upsert even when
+  // history-saving is off (then the on-disk file is stale or absent and must not be trusted).
+  const cached = getConversationsSync()
+  if (cached.length) return cached.find((c) => c.id === id) || null
   try {
     const file = path.join(dataDir(), 'nimbus-conversations.json')
     const mt = fs.statSync(file).mtimeMs
@@ -54,15 +61,17 @@ function fullPath(): string {
 function seedSwitchboard(): void {
   try {
     const dest = path.join(NATIVE_DIR, 'mods')
-    if (fs.existsSync(path.join(dest, '.claude-plugin', 'plugin.json'))) return
+    if (fs.existsSync(path.join(dest, 'plugin.json')) || fs.existsSync(path.join(dest, '.claude-plugin', 'plugin.json'))) return
     const home = app.getPath('home')
     if (fs.existsSync(path.join(home, '.GrizzyCode', 'mods', 'mods', '.claude-plugin', 'plugin.json'))) return
     if (fs.existsSync(path.join(home, '.claude', 'mods', 'mods', '.claude-plugin', 'plugin.json'))) return
     fs.mkdirSync(path.join(dest, 'hooks'), { recursive: true })
-    fs.mkdirSync(path.join(dest, '.claude-plugin'), { recursive: true })
-    fs.writeFileSync(path.join(dest, 'hooks', 'register.tsx'), String(seedRegister))
+    // Seeded in native Nimbus form: the bundled legacy source is rewritten like any other migration.
+    fs.writeFileSync(path.join(dest, 'hooks', 'register.tsx'), author.migrateSourceText(String(seedRegister)))
     fs.writeFileSync(path.join(dest, 'hooks', 'hooks.json'), String(seedHooks))
-    fs.writeFileSync(path.join(dest, '.claude-plugin', 'plugin.json'), String(seedPlugin))
+    const manifest = JSON.parse(String(seedPlugin)) as Record<string, unknown>
+    manifest.nimbus = true
+    fs.writeFileSync(path.join(dest, 'plugin.json'), JSON.stringify(manifest, null, 2) + '\n')
   } catch (e) { log.warn('mod switchboard seed failed', e) }
 }
 
@@ -115,7 +124,73 @@ const env: ModEnv = {
     const c = convId ? conversationById(convId) : null
     const used = c?.usage?.inputTokens || 0
     const window = 200000
-    return { startedAt: c?.createdAt || Date.now(), context: { tokens: used, window, percent: window ? Math.round((used / window) * 100) : 0 }, rateLimits: [], cost: { usd: 0 } }
+    // No pricing ledger: cost is unknown (null), never a fake $0. The host overlays the live context size.
+    return { startedAt: c?.createdAt || Date.now(), context: { tokens: used, window, percent: window ? Math.round((used / window) * 100) : 0 }, rateLimits: [], cost: { usd: null } }
+  },
+  configRows: () => {
+    const c = getConfigSync()
+    return [
+      { key: 'effort', label: 'Effort', kind: 'choice', options: ['low', 'medium', 'high'], value: c.defaults.effort, isLocked: false },
+      { key: 'theme', label: 'Theme', kind: 'choice', options: ['system', 'light', 'dark'], value: c.theme, isLocked: false },
+    ]
+  },
+  configSet: async (key, value) => {
+    if (key === 'effort' && ['low', 'medium', 'high'].includes(value)) { await updateConfig((c) => { c.defaults.effort = value }); return { isApplied: true } }
+    if (key === 'theme' && ['system', 'light', 'dark'].includes(value)) { await updateConfig((c) => { c.theme = value }); return { isApplied: true } }
+    return { isApplied: false }
+  },
+  toolCheck: async (tool, input, cwd) => {
+    const cfg = getConfigSync()
+    const policy = new PermissionPolicy({
+      mode: cfg.defaults.permissionMode,
+      bypass: false,
+      cwd: cwd || dataDir(),
+      trusted: cfg.code.trustedFolders || [],
+      appDirs: [dataDir(), path.join(process.env.HOME || '', '.nimbus')],
+      allowedSites: () => cfg.capabilities?.allowedSites || [],
+    })
+    const v = policy.evaluate(tool, input || {})
+    return { decision: v.decision, reason: 'reason' in v ? v.reason : undefined }
+  },
+  // $.agent.spawn: run a subagent under the active run for this conversation (the agent.spawn event fires from execute()).
+  spawnAgent: async (convId, req) => {
+    const runs = [...agentHost.runs.values()]
+    const run = runs.find((r) => r.ctx.req.conversationId === convId) || runs[0]
+    const parent = run?.ctx?.root as any
+    if (!parent) return { error: 'No agent run is active to spawn under.' }
+    const type = String(req.subagentType || req.subagent_type || req.type || req.agentType || 'general-purpose')
+    const custom = modHost.customAgent(type)
+    const input: Record<string, unknown> = {
+      description: req.description,
+      prompt: custom?.prompt ? `${custom.prompt}\n\nTask: ${String(req.prompt || req.message || '')}` : (req.prompt ?? req.message),
+      subagent_type: custom ? 'general-purpose' : type,
+      model: req.model || custom?.model,
+      effort: req.effort,
+      name: req.name,
+      mode: req.mode,
+      isolation: req.isolation,
+      team_name: req.team_name,
+      run_in_background: req.run_in_background ?? req.background ?? req.runInBackground,
+    }
+    const before = new Set(modHost.agents.keys())
+    const out = await spawnAgent(parent, input, { id: 'mod-spawn' } as any)
+    const agentId = [...modHost.agents.keys()].find((id) => !before.has(id))
+    return { agentId, output: out.output, isError: !!out.isError }
+  },
+  appendMessage: async (convId, message) => {
+    const c = convId ? conversationById(convId) : null; if (!c) return null
+    const msg: any = { id: crypto.randomUUID(), role: message?.role === 'assistant' ? 'assistant' : 'user', content: textOf(message?.content), ts: Date.now() }
+    c.messages.push(msg)
+    await upsertConversation(c)
+    return { uuid: msg.id }
+  },
+  compactSession: async (convId) => {
+    const runs = [...agentHost.runs.values()]
+    const run = runs.find((r) => r.ctx.req.conversationId === convId) || runs[0]
+    const root = run?.ctx?.root as any
+    if (!root) return { compacted: false, reason: 'no active run' }
+    const ok = await maybeCompact(root, true)
+    return { compacted: ok }
   },
   // One-shot completion with the user's default model (a mod's `model` field is a hint; only a "provider:model" id is honoured).
   modelComplete: async (req) => {
@@ -127,10 +202,12 @@ const env: ModEnv = {
     } catch (e) { return { isAnswered: false, reason: 'api-error', status: null, error: { message: e instanceof Error ? e.message : String(e) }, usage: ZERO } }
   },
   // The chat so far (as a transcript) plus the prompt: how a mod asks "write a handoff of this conversation".
-  modelFork: async (convId, req) => {
-    const c = convId ? conversationById(convId) : null; if (!c || !c.messages.length) return { isAnswered: false, reason: 'nothing-to-fork' }
+  modelFork: async (convId, req, liveMessages) => {
+    const c = convId ? conversationById(convId) : null
+    const src: any[] = c && c.messages?.length ? c.messages : (Array.isArray(liveMessages) ? liveMessages : [])
+    if (!src.length) return { isAnswered: false, reason: 'nothing-to-fork' }
     const lines: string[] = []
-    for (const m of c.messages) {
+    for (const m of src) {
       if (m.role === 'tool') { lines.push(`[result ${String(m.content || '').slice(0, 400)}]`); continue }
       if (m.content) lines.push(`${m.role === 'user' ? 'User' : 'Assistant'}: ${m.content}`)
       for (const t of m.toolCalls || []) lines.push(`[tool ${t.name} ${JSON.stringify(t.input || {}).slice(0, 300)}]`)
@@ -154,14 +231,17 @@ export function initMods(): void {
   // Wire the agent loop bridge.
   modsBridge.promptSubmit = (text) => modHost.promptSubmit(text)
   modsBridge.promptCompose = (model) => modHost.promptCompose(model)
-  modsBridge.toolCall = (name, input, id, exec) => modHost.toolCall(name, input, id, exec)
+  modsBridge.toolCall = (name, input, id, exec, agentId) => modHost.toolCall(name, input, id, exec, agentId)
   modsBridge.turnStart = (info) => modHost.turnStart(info)
   modsBridge.turnStep = (info, exec) => modHost.turnStep(info, exec)
   modsBridge.turnComplete = (info) => modHost.turnComplete(info)
+  modsBridge.agentSpawn = (info) => modHost.agentSpawn(info)
+  modsBridge.sessionAppend = (info, exec) => modHost.sessionAppend(info, exec)
+  modsBridge.sessionCompact = (info, exec) => modHost.sessionCompact(info, exec)
   modsBridge.setSession = (convId, cwd) => modHost.setSession({ convId, cwd })
   modsBridge.toolDefs = () => modHost.toolDefs().map((t) => ({ name: t.name, description: t.description, schema: t.input_schema }))
   modsBridge.isModTool = (n) => modModIsModTool(n)
-  modsBridge.callModTool = (n, i, id) => modHost.callModTool(n, i, id)
+  modsBridge.callModTool = (n, i, id, agentId) => modHost.callModTool(n, i, id, agentId)
 
   seedSwitchboard()
   seedModAuthoringSkill()
@@ -223,6 +303,17 @@ export function registerModsIpc(ipcMain: Electron.IpcMain): void {
       else modHost.dirty()
       void wasRunning
     }
+    return out
+  })
+  // Migrate = port (when the mod lives elsewhere) + rewrite into native Nimbus form, then restart it if it was on.
+  h('mods:migrate', async (_e, name: string) => {
+    const m = find(name); if (!m) return { error: 'Mod not found.' }
+    if (m.native) return { ok: true, name: m.name, root: m.root, unchanged: true }
+    const wasOn = modHost.mods.has(m.name) || !!modHost.enabledMap()[m.name]
+    await modHost.stop(name, true)
+    const out = author.migrateMod(m)
+    if (out.ok && wasOn) { const nm = find(m.name); if (nm) await modHost.start(nm) }
+    modHost.dirty()
     return out
   })
   h('mods:publish', async (e, name: string) => {
