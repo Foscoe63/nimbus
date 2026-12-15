@@ -448,6 +448,10 @@ html.is-quick, html.is-quick body { background: transparent; }
 .ch-artifact-chip-title { font-size: var(--fs-md); font-weight: 600; }
 .ch-artifact-chip-meta { font-size: var(--fs-sm); color: var(--c-muted); }
 .ch-artifact-chip-go { color: var(--c-faint); flex: none; }
+.ch-empty-chat { padding: 40px 0; text-align: center; color: var(--c-muted); font-size: var(--fs-md); }
+.ch-empty-artifact { display: flex; flex-direction: column; gap: 10px; min-height: 60vh; }
+.ch-empty-artifact-head { display: flex; align-items: center; gap: 8px; }
+.ch-empty-artifact-frame { flex: 1; width: 100%; min-height: 420px; border: 1px solid var(--c-border); border-radius: 12px; background: #fff; }
 .ch-title {
   border: 0; background: transparent; color: var(--c-text);
   font: inherit; font-size: var(--fs-lg); font-weight: 600;

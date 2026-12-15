@@ -1,6 +1,7 @@
 import { createContext, useEffect, useState, type ReactNode } from 'react'
 import { Atom, BarChart3, Check, ChevronLeft, ChevronRight, Code2, Copy, Download, FileText, Globe, Image as ImageIcon, Loader2, Maximize2, X, type LucideIcon } from 'lucide-react'
-import { IconButton, Modal, Select, Tabs } from '../common'
+import { Button, IconButton, Modal, Select, Tabs } from '../common'
+import type { ArtifactInfo } from '../../lib/types'
 import { api } from '../../lib/api'
 import { Markdown } from '../../lib/markdown'
 import { extensionForArtifact, previewKind, slugifyTitle, type ArtifactEntry } from '../../lib/antArtifact'
@@ -165,5 +166,51 @@ export function ArtifactPanel({ entry, versionIdx, onVersion, onClose, canDownlo
         <div className="ch-artifact-present">{body}</div>
       </Modal>
     </aside>
+  )
+}
+/** Shown in a chat with no messages: if the library has an artifact matching this
+ *  chat's name, preview it right here (clicking the sidebar chat opens the artifact). */
+export function EmptyChatArtifact({ convTitle }: { convTitle: string }) {
+  const [match, setMatch] = useState<ArtifactInfo | null>(null)
+  const [src, setSrc] = useState<string | null>(null)
+  useEffect(() => {
+    let live = true
+    api.artifactsList().then((list) => {
+      if (!live) return
+      const slug = slugifyTitle(convTitle)
+      const base = slug.replace(/-artifact$/, '')
+      const hit = list.find((a) =>
+        a.id === slug || a.id === base || slug.startsWith(a.id + '-') ||
+        slugifyTitle(a.title) === base || slugifyTitle(a.title).startsWith(base)) || null
+      setMatch(hit)
+      if (hit) {
+        api.readTextFile(hit.entry)
+          .then((t) => { if (live) setSrc('data:text/html;base64,' + utf8ToBase64(t)) })
+          .catch(() => { /* leave spinner-less empty preview */ })
+      }
+    }).catch(() => { /* no library match */ })
+    return () => { live = false }
+  }, [convTitle])
+
+  if (!match) return <div className="ch-empty-chat">No messages yet — say hello below.</div>
+  const Icon = artifactTypeIcon(match.kind === 'website' || match.kind === 'app' ? 'text/html' : 'text/plain')
+  return (
+    <div className="ch-empty-artifact">
+      <div className="ch-empty-artifact-head">
+        <span className="ch-artifact-head-icon"><Icon size={16} /></span>
+        <span className="ch-artifact-head-title nb-truncate">{match.title}</span>
+        <span className="nb-spacer" />
+        <Button
+          size="sm"
+          icon={<Globe size={14} />}
+          onClick={() => window.dispatchEvent(new CustomEvent('nimbus:open-browser-url', { detail: { url: 'file://' + match.entry } }))}
+        >
+          Open in Browser
+        </Button>
+      </div>
+      {src
+        ? <iframe className="ch-empty-artifact-frame" title={match.title} sandbox="allow-scripts allow-modals" src={src} />
+        : <div className="ch-empty-chat">Loading preview…</div>}
+    </div>
   )
 }

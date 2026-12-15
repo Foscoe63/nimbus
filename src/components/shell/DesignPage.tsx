@@ -1,7 +1,7 @@
 import { createElement, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft, ArrowUpDown, Ellipsis, FolderOpen, LayoutGrid, List, MessageCircle, MonitorPlay, Palette,
-  LayoutTemplate, Pencil, RotateCw, Search, Share2, Sparkles, Trash2, X
+  Globe, LayoutTemplate, Pencil, RotateCw, Search, Share2, Sparkles, Trash2, X
 } from 'lucide-react'
 import {
   Badge, Button, IconButton, Menu, Modal, SearchInput, Segmented, Tabs, TextField,
@@ -418,6 +418,7 @@ function ArtifactViewer(p: {
               <Button size="sm" variant="primary" icon={<MonitorPlay size={14} />} onClick={present}>Present</Button>
             )}
             <IconButton label="Reload preview" icon={<RotateCw size={16} />} onClick={reload} />
+            <IconButton label="Open in Browser" icon={<Globe size={16} />} onClick={() => window.dispatchEvent(new CustomEvent('nimbus:open-browser-url', { detail: { url: 'file://' + a.entry } }))} />
             <IconButton label="Share artifact folder" icon={<Share2 size={16} />} onClick={() => void share()} />
             <Menu placement="bottom-end" items={menuItems}
               trigger={(t) => <IconButton label="Artifact actions" icon={<Ellipsis size={17} />} {...(t as object)} />} />

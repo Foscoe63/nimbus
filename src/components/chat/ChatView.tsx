@@ -17,7 +17,7 @@ import { ArtifactsContext } from './CodeBlock'
 import { speakText } from '../../lib/voice'
 import { splitThinking, isErrorMessage } from './util'
 import { buildArtifactRegistry, contentHash, type ArtifactEntry } from '../../lib/antArtifact'
-import { ArtifactPanel, ChatArtifactsContext } from './ArtifactPanel'
+import { ArtifactPanel, ChatArtifactsContext, EmptyChatArtifact } from './ArtifactPanel'
 
 export interface ChatViewProps {
   config: AppConfig
@@ -266,6 +266,7 @@ export const ChatView = forwardRef<ComposerHandle, ChatViewProps>(function ChatV
         <ArtifactsContext.Provider value={config.capabilities.artifacts}>
         <ChatArtifactsContext.Provider value={artifactsCtx}>
           <div className="ch-thread">
+            {msgs.length === 0 && !p.streaming && <EmptyChatArtifact convTitle={conv.title} />}
             {msgs.map(({ m, i }) => {
               if (m.role === 'assistant' && !m.content && !(p.streaming && i === lastIdx)) return null
               return (
