@@ -329,11 +329,11 @@ User clarified the blank Morning Brief chat was intentional: they had removed th
 - Design artifact viewer gained the same Open in Browser button.
 Verification: typecheck clean; packaged CDP flow (empty 'Morning Brief Artifact' chat + saved morning-brief artifact -> inline preview iframe -> Open in Browser -> Code Browser webview src file://.../chat-morning-brief/index.html). Installed /Applications/Nimbus.app asar sha256 4cca52ec... matches dist (pre-release build).
 
-v0.8.0 (2026-12-15, not yet released): section 25 shipped to /Applications (asar sha256 ab3e42f6...); GitHub release pending on request.
+v0.8.0 (2026-12-15, released): sections 25-27 committed (c19198d) and published as GitHub release.
 
 Addendum (2026-12-15): the empty-chat trigger widened from msgs.length===0 to 'no assistant messages' after live-profile testing showed the chat kept its first user message (user had removed the rest expecting the artifact to open). Verified on the real profile: sidebar click -> inline artifact preview -> Open in Browser -> Code Browser tab on file:///Volumes/WorkSpaces/Nimbus/Artifacts/morning-brief/index.html (screenshot-verified). Installed asar sha256 5758247a...
 
-## 26. Artifact bridge (window.ArtifactStore) + Morning Brief migration (2026-12-15, local build, uncommitted)
+## 26. Artifact bridge (window.ArtifactStore) + Morning Brief migration (2026-12-15, committed)
 
 Artifacts can now persist state through Nimbus instead of localStorage (blocked in sandboxed previews - verified live: Morning Brief script died at its localStorage todo init inside the chat iframe).
 - Host: useArtifactBridge (src/lib/artifactBridge.ts) answers postMessage requests only from the exact artifact iframe (e.source check), with the artifact id taken from host state, never the page. Backing store: per-folder .artifact-store.json via pure kv helpers in electron/agent/artifacts.ts (folder resolution mirrors saveChatArtifact chat-<id> naming; 1MB value cap) + IPC artifact:kv-get/set/delete/keys.
@@ -341,7 +341,7 @@ Artifacts can now persist state through Nimbus instead of localStorage (blocked 
 - Morning Brief patched in place: shim inlined, todos/notespersist via ArtifactStore (localStorage fallback retained).
 Verification: KV helper unit tests (resolution/caps/delete/keys); packaged CDP flow (kv roundtrip via IPC, page renders error-free in sandboxed preview with live weather; earlier blank frame traced to a mangled shim closing tag from the patch extraction + Little Snitch holding the Tailwind CDN, both fixed/resolved). Installed /Applications/Nimbus.app asar sha256 cc31ca30... matches dist. Uncommitted on top of v0.8.0.
 
-## 27. Offline artifacts: Top-GitHub/Morning Brief de-CDNed + creation guard + routine refresh (2026-12-15, local build, uncommitted)
+## 27. Offline artifacts: Top-GitHub/Morning Brief de-CDNed + creation guard + routine refresh (2026-12-15, committed)
 
 Diagnosed from a transcript export (/Users/ewg/Desktop/Top-GitHub Routine Extracted Into Artifact.md): the rebuilt artifact depended on cdn.tailwindcss.com + Google Fonts for all layout; the agent misdiagnosed the rendering failure as file:// CDN restrictions (actual blockers: Little Snitch prompt + pre-fix browser_open gate) and falsely claimed routine runs would auto-update it (routine instructions never mentioned the artifact).
 - Both affected artifacts patched to inline the Tailwind runtime (fetched once, inserted verbatim; verified zero external resource tags remain - plain <a href> GitHub links only) and dropped Google Fonts (system stacks were already the fallback). Morning Brief keeps its live-data fetches (weather/calendar by design).
