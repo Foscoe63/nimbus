@@ -1,10 +1,11 @@
-import { createContext, useEffect, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Atom, BarChart3, Check, ChevronLeft, ChevronRight, Code2, Copy, Download, FileText, Globe, Image as ImageIcon, Loader2, Maximize2, X, type LucideIcon } from 'lucide-react'
 import { Button, IconButton, Modal, Select, Tabs } from '../common'
 import type { ArtifactInfo } from '../../lib/types'
 import { api } from '../../lib/api'
 import { Markdown } from '../../lib/markdown'
 import { extensionForArtifact, previewKind, slugifyTitle, type ArtifactEntry } from '../../lib/antArtifact'
+import { injectArtifactBridge, kvIdForEntry, useArtifactBridge } from '../../lib/artifactBridge'
 import { copyText } from './util'
 
 /** Shared chat-artifact state: ChatView owns the registry + open pane; messages render chips. */
@@ -70,11 +71,13 @@ function utf8ToBase64(s: string): string {
   return btoa(bin)
 }
 
-function ArtifactBody({ entry, content, mode }: { entry: ArtifactEntry; content: string; mode: 'preview' | 'code' }) {
+function ArtifactBody({ entry, content, mode, kvId }: { entry: ArtifactEntry; content: string; mode: 'preview' | 'code'; kvId?: string }) {
+  const iframeRef = useRef<HTMLIFrameElement | null>(null)
+  useArtifactBridge(iframeRef, kvId)
   if (mode === 'preview') {
     const kind = previewKind(entry.type)
     if (kind === 'html') {
-      return <iframe className="ch-artifact-frame" title={entry.title} sandbox="allow-scripts allow-modals" srcDoc={content} />
+      return <iframe ref={iframeRef} className="ch-artifact-frame" title={entry.title} sandbox="allow-scripts allow-modals" srcDoc={injectArtifactBridge(content)} />
     }
     if (kind === 'markdown') {
       return <div className="ch-artifact-md ch-prose"><Markdown content={content} /></div>
@@ -98,6 +101,7 @@ export function ArtifactPanel({ entry, versionIdx, onVersion, onClose, canDownlo
   canDownload: boolean
   entryPath?: string
 }) {
+  const kvId = kvIdForEntry(entryPath) || 'chat-' + entry.id
   const version = entry.versions[Math.min(versionIdx, entry.versions.length - 1)]
   const idx = Math.min(versionIdx, entry.versions.length - 1)
   const content = version?.content ?? ''
@@ -142,7 +146,7 @@ export function ArtifactPanel({ entry, versionIdx, onVersion, onClose, canDownlo
     </>
   )
 
-  const body: ReactNode = <ArtifactBody entry={entry} content={content} mode={tab} />
+  const body: ReactNode = <ArtifactBody entry={entry} content={content} mode={tab} kvId={kvId} />
 
   return (
     <aside className="ch-artifact-pane" aria-label={'Artifact: ' + entry.title}>
@@ -170,9 +174,12 @@ export function ArtifactPanel({ entry, versionIdx, onVersion, onClose, canDownlo
 }
 /** Shown in a chat with no messages: if the library has an artifact matching this
  *  chat's name, preview it right here (clicking the sidebar chat opens the artifact). */
-export function EmptyChatArtifact({ convTitle }: { convTitle: string }) {
+export function EmptyChatArtifact({ convTitle, hasAssistant }: { convTitle: string; hasAssistant: boolean }) {
+  const artCtx = useContext(ChatArtifactsContext)
   const [match, setMatch] = useState<ArtifactInfo | null>(null)
   const [src, setSrc] = useState<string | null>(null)
+  const iframeRef = useRef<HTMLIFrameElement | null>(null)
+  useArtifactBridge(iframeRef, match ? kvIdForEntry(match.entry) : undefined)
   useEffect(() => {
     let live = true
     api.artifactsList().then((list) => {
@@ -185,14 +192,17 @@ export function EmptyChatArtifact({ convTitle }: { convTitle: string }) {
       setMatch(hit)
       if (hit) {
         api.readTextFile(hit.entry)
-          .then((t) => { if (live) setSrc('data:text/html;base64,' + utf8ToBase64(t)) })
+          .then((t) => { if (live) setSrc('data:text/html;base64,' + utf8ToBase64(injectArtifactBridge(t))) })
           .catch(() => { /* leave spinner-less empty preview */ })
       }
     }).catch(() => { /* no library match */ })
     return () => { live = false }
   }, [convTitle])
 
-  if (!match) return <div className="ch-empty-chat">No messages yet — say hello below.</div>
+  if (!match) return hasAssistant ? null : <div className="ch-empty-artifact">No messages yet — say hello below.</div>
+  // Already shown as an inline chip in this thread? Don't duplicate it.
+  const libIds = [match.id, match.id.replace(/^chat-/, '')]
+  if (artCtx && libIds.some((id) => artCtx.registry.has(id))) return null
   const Icon = artifactTypeIcon(match.kind === 'website' || match.kind === 'app' ? 'text/html' : 'text/plain')
   return (
     <div className="ch-empty-artifact">
@@ -209,7 +219,7 @@ export function EmptyChatArtifact({ convTitle }: { convTitle: string }) {
         </Button>
       </div>
       {src
-        ? <iframe className="ch-empty-artifact-frame" title={match.title} sandbox="allow-scripts allow-modals" src={src} />
+        ? <iframe ref={iframeRef} className="ch-empty-artifact-frame" title={match.title} sandbox="allow-scripts allow-modals" src={src} />
         : <div className="ch-empty-chat">Loading preview…</div>}
     </div>
   )

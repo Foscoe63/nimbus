@@ -6,6 +6,7 @@ import type { ArtifactInfo, ArtifactKind } from '../../shared/types'
 export const ARTIFACT_KINDS: ArtifactKind[] = ['slides', 'design', 'design-code', 'design-system', 'whiteboard', 'app', 'website', 'doc', 'sheet', 'data', 'tool']
 
 export const DEFAULT_TITLES: Record<ArtifactKind, string> = {
+
   slides: 'Untitled',
   design: 'Untitled design',
   'design-code': 'Design options',
@@ -178,4 +179,80 @@ export function templateDelete(userDataDir: string, templateId: string): Array<T
     }
   }
   throw new Error('Template not found: ' + templateId)
+}
+
+// --- Per-artifact KV store (the artifact bridge backing store) ---
+// One JSON file inside the artifact's own folder (.artifact-store.json), so
+// state travels with the folder. Folder resolution mirrors saveChatArtifact:
+// tool-created artifacts use their id; chat artifacts live in chat-<id>.
+
+export const KV_MAX_VALUE_CHARS = 1_000_000
+
+export function kvResolveFolder(root: string, idRaw: string): string {
+  const slug = String(idRaw || '').replace(/[^a-zA-Z0-9-_]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80) || 'artifact'
+  const candidates = [slug, slug.startsWith('chat-') ? slug.slice(5) : 'chat-' + slug]
+  for (const c of candidates) {
+    const dir = path.join(root, c)
+    if (fs.existsSync(path.join(dir, 'artifact.json')) || fs.existsSync(path.join(dir, '.artifact-store.json'))) return dir
+  }
+  return path.join(root, candidates[0])
+}
+
+function kvFile(root: string, id: string): string {
+  return path.join(kvResolveFolder(root, id), '.artifact-store.json')
+}
+
+function kvRead(root: string, id: string): Record<string, unknown> {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(kvFile(root, id), 'utf8'))
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {}
+  } catch { return {} }
+}
+
+function kvWrite(root: string, id: string, store: Record<string, unknown>): void {
+  const file = kvFile(root, id)
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  const tmp = file + '.tmp'
+  fs.writeFileSync(tmp, JSON.stringify(store), 'utf8')
+  fs.renameSync(tmp, file)
+}
+
+export function kvGet(root: string, id: string, key: string): unknown {
+  const store = kvRead(root, id)
+  return Object.prototype.hasOwnProperty.call(store, key) ? store[key] : null
+}
+
+export function kvSet(root: string, id: string, key: string, value: unknown): void {
+  const serialized = JSON.stringify(value === undefined ? null : value)
+  if (serialized.length > KV_MAX_VALUE_CHARS) throw new Error('Value too large (max ' + KV_MAX_VALUE_CHARS + ' chars)')
+  const store = kvRead(root, id)
+  store[key] = JSON.parse(serialized)
+  kvWrite(root, id, store)
+}
+
+export function kvDelete(root: string, id: string, key: string): boolean {
+  const store = kvRead(root, id)
+  if (!Object.prototype.hasOwnProperty.call(store, key)) return false
+  delete store[key]
+  kvWrite(root, id, store)
+  return true
+}
+
+/** External resource references (CDN scripts/styles/fonts/images) that would break offline rendering. Plain <a href> links are fine. */
+export function findExternalResources(html: string): string[] {
+  const out: string[] = []
+  const patterns = [
+    /<(script|link|img|iframe|source|video|audio)\b[^>]*?(?:src|href)\s*=\s*["']https?:\/\/[^"']*/gi,
+    /@import\s+(?:url\()?\s*["']https?:\/\/[^"')\s]*/gi,
+    /url\(\s*["']?https?:\/\/[^"')\s]*/gi
+  ]
+  for (const re of patterns) {
+    let m: RegExpExecArray | null
+    while ((m = re.exec(html))) out.push(m[0].slice(0, 120))
+  }
+  return out
+}
+
+export function kvKeys(root: string, id: string): string[] {
+  return Object.keys(kvRead(root, id))
 }

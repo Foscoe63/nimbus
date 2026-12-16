@@ -3,7 +3,7 @@ import { app } from 'electron'
 import fs from 'fs'
 import path from 'path'
 import type { ArtifactInfo, ArtifactKind } from '../../shared/types'
-import { createArtifact, deleteArtifact, listArtifacts, listTemplates, readArtifact, readTemplateHtml, templateCreateFromArtifact as createTemplateFromArtifact, templateDelete as deleteTemplate, updateArtifactMeta, writeMeta } from '../agent/artifacts'
+import { createArtifact, deleteArtifact, kvDelete, kvGet, kvKeys, kvSet, listArtifacts, listTemplates, readArtifact, readTemplateHtml, templateCreateFromArtifact as createTemplateFromArtifact, templateDelete as deleteTemplate, updateArtifactMeta, writeMeta } from '../agent/artifacts'
 import { getConfigSync } from '../store'
 
 export function artifactsDir(): string {
@@ -59,6 +59,11 @@ export function artifactCreate(kind: ArtifactKind, title?: string, templateId?: 
   const templateHtml = templateId ? (readTemplateHtml(app.getPath('userData'), templateId) || undefined) : undefined
   return createArtifact(artifactsDir(), kind, { title, dark: isDark(), templateHtml })
 }
+
+export function artifactKvGet(id: string, key: string): unknown { return kvGet(artifactsDir(), String(id), String(key)) }
+export function artifactKvSet(id: string, key: string, value: unknown): boolean { kvSet(artifactsDir(), String(id), String(key), value); return true }
+export function artifactKvDelete(id: string, key: string): boolean { return kvDelete(artifactsDir(), String(id), String(key)) }
+export function artifactKvKeys(id: string): string[] { return kvKeys(artifactsDir(), String(id)) }
 
 export function templatesList() {
   return listTemplates(app.getPath('userData'))

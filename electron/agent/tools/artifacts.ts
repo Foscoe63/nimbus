@@ -4,7 +4,7 @@
 import fs from 'fs'
 import path from 'path'
 import type { Tool } from '../instance'
-import { ARTIFACT_KINDS, createArtifact, isInsideDir, listArtifacts, readArtifact, writeMeta, type ArtifactMeta } from '../artifacts'
+import { ARTIFACT_KINDS, createArtifact, findExternalResources, isInsideDir, listArtifacts, readArtifact, writeMeta, type ArtifactMeta } from '../artifacts'
 import type { ArtifactKind } from '../../../shared/types'
 import { errText } from './util'
 
@@ -50,7 +50,7 @@ export const CreateArtifact: Tool = {
   parallel: false,
   available,
   description: () =>
-    'Create a live artifact: a self-contained page/report in its own folder under the artifacts root. The user opens it from the artifact library; later runs can ReadArtifact + UpdateArtifact the same id to evolve it in place. Use for substantial standalone output (reports, dashboards, interactive pages, routine digests) instead of dumping everything into chat. Fails if the id already exists — use UpdateArtifact.',
+    'Create a live artifact: a self-contained page/report in its own folder under the artifacts root. The user opens it from the artifact library; later runs can ReadArtifact + UpdateArtifact the same id to evolve it in place. Use for substantial standalone output (reports, dashboards, interactive pages, routine digests) instead of dumping everything into chat. Pages can persist state via window.ArtifactStore (get/set/remove/keys; auto-injected in previews, include the snippet for Browser-pane use, localStorage fallback). Fails if the id already exists — use UpdateArtifact.',
   schema: {
     type: 'object',
     properties: {
@@ -70,6 +70,8 @@ export const CreateArtifact: Tool = {
     const content = String(input.content || '')
     if (!content.trim()) return { output: 'content is required.', isError: true }
     const id = slugId(String(input.id || ''), title)
+    const external = findExternalResources(content)
+    if (external.length) return { output: 'Artifacts must be fully self-contained (work offline): external resource references found (' + external.slice(0, 3).join('; ') + '). Inline the CSS/JS instead — no CDN scripts, styles, fonts, or remote images. Plain <a href> links are fine.', isError: true }
     if (readArtifact(root, id)) return { output: 'Artifact "' + id + '" already exists. Use UpdateArtifact to change it, or ReadArtifact first.', isError: true }
     if (input.assets && typeof input.assets === 'object' && !Array.isArray(input.assets)) {
       const dir = path.join(root, id)
@@ -118,6 +120,8 @@ export const UpdateArtifact: Tool = {
       const entryPath = path.join(meta.dir, 'index.html')
       let note = ''
       if (typeof input.content === 'string' && input.content) {
+        const external = findExternalResources(input.content)
+        if (external.length) return { output: 'Artifacts must be fully self-contained (work offline): external resource references found (' + external.slice(0, 3).join('; ') + '). Inline the CSS/JS instead.', isError: true }
         fs.writeFileSync(entryPath, input.content, 'utf8')
         note = 'replaced index.html (' + input.content.length + ' chars)'
       } else if (typeof input.old_str === 'string' && input.old_str && typeof input.new_str === 'string') {

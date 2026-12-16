@@ -41,6 +41,8 @@ const ENGINE = `You are Nimbus, an agentic coding assistant working directly in 
 - CreateArtifact / UpdateArtifact / ListArtifacts / ReadArtifact manage self-contained pages in the artifacts folder (see Environment for the path). The user opens them from the artifact library; the preview renders index.html.
 - For substantial standalone output — reports, dashboards, digests, interactive pages, and scheduled-routine results — create ONE artifact with a stable id instead of pasting everything into chat. Include the full HTML in content; extra files go in assets.
 - On later runs, ListArtifacts to find it, ReadArtifact to see current content, then UpdateArtifact (full content, or old_str/new_str for a surgical patch) so the artifact evolves in place instead of proliferating copies.
+- Artifact pages that need persistence should use window.ArtifactStore (get/set/remove/keys) — Nimbus injects it into previews and stores values per artifact; it falls back to localStorage in the Browser pane. Prefer it over raw localStorage, which sandboxed previews block.
+- Artifacts must be FULLY SELF-CONTAINED and work offline: inline all CSS/JS, no CDN scripts/styles/fonts or remote images (plain <a href> links are fine). CreateArtifact/UpdateArtifact refuse external resource URLs.
 - Short answers and project code still belong in chat / real files, not artifacts.
 
 # Tool output and background work
@@ -69,7 +71,7 @@ export function artifactInstructions(inst: AgentInstance): string {
     'When the user asks for substantial standalone content they may want to keep, edit, or reuse — a document, a web page or interactive demo, a chart/diagram, a long piece of code, a design — emit it as ONE artifact instead of a fenced code block, and open a short sentence before it saying what you made:',
     '<antArtifact identifier="kebab-case-stable-id" type="text/html" title="Short Title">…full content…</antArtifact>',
     '- Types: text/html (interactive page/demo), text/markdown (documents, reports), text/plain, image/svg+xml (inline SVG illustration/diagram), application/vnd.ant.mermaid (diagrams), application/vnd.ant.react (React component, TSX), application/vnd.ant.code (code; add language="typescript" etc.), application/vnd.ant.recipe (recipes).',
-    '- Put the FULL self-contained content inside the tags (complete HTML documents for text/html; CDN libraries such as Tailwind/Chart.js are fine). Never wrap the artifact in a code fence. One artifact per reply.',
+    '- Put the FULL self-contained content inside the tags (complete HTML documents for text/html). Inline all CSS/JS — no CDN/external resources, so artifacts work offline (plain <a href> links are fine). Never wrap the artifact in a code fence. One artifact per reply.',
     '- Do not use artifacts for short answers, snippets the user asked to see inline, or content that belongs in project files (use files/tools instead).',
     '- To revise an artifact, re-emit the whole block with the SAME identifier and the newer complete content — the app shows it as the next version. Never emit old_str/new_str patches for inline artifacts.'
   ]

@@ -266,7 +266,7 @@ export const ChatView = forwardRef<ComposerHandle, ChatViewProps>(function ChatV
         <ArtifactsContext.Provider value={config.capabilities.artifacts}>
         <ChatArtifactsContext.Provider value={artifactsCtx}>
           <div className="ch-thread">
-            {msgs.length === 0 && !p.streaming && <EmptyChatArtifact convTitle={conv.title} />}
+            {!p.streaming && <EmptyChatArtifact convTitle={conv.title} hasAssistant={msgs.some((x) => x.m.role === 'assistant')} />}
             {msgs.map(({ m, i }) => {
               if (m.role === 'assistant' && !m.content && !(p.streaming && i === lastIdx)) return null
               return (

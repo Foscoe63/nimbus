@@ -12,6 +12,7 @@ import type { ArtifactInfo, ArtifactKind, ArtifactTemplateInfo } from '../../lib
 import { PageHeader } from './PageHeader'
 import { ARTIFACT_CREATE_ORDER, ARTIFACT_KIND_META, customTemplatesForKind, templatePickerItems } from './artifactMeta'
 import { copyText } from '../chat/util'
+import { injectArtifactBridge, useArtifactBridge } from '../../lib/artifactBridge'
 
 export interface DesignPageProps {
   artifacts: ArtifactInfo[]
@@ -340,7 +341,9 @@ function ArtifactViewer(p: {
     return () => { alive = false }
   }, [a.id, a.entry, reloadNonce])
 
-  const dataUrl = useMemo(() => (html === null ? null : toDataUrl(html)), [html])
+  const iframeRef = useRef<HTMLIFrameElement | null>(null)
+  useArtifactBridge(iframeRef, a.id)
+  const dataUrl = useMemo(() => (html === null ? null : toDataUrl(injectArtifactBridge(html))), [html])
 
   // Webviews are only available when the window enables them; fall back to an iframe if loading fails or stalls.
   useEffect(() => {
@@ -443,7 +446,7 @@ function ArtifactViewer(p: {
               className: 'av-frame'
             })
           ) : (
-            <iframe key={a.id + ':' + reloadNonce} className="av-frame" title={a.title} src={dataUrl} sandbox="allow-scripts allow-modals" />
+            <iframe ref={iframeRef} key={a.id + ':' + reloadNonce} className="av-frame" title={a.title} src={dataUrl} sandbox="allow-scripts allow-modals" />
           )}
           {a.kind === 'slides' && dataUrl && !loadError && <div className="av-hint">← → to navigate slides</div>}
         </div>

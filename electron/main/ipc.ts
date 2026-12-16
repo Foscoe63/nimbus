@@ -12,7 +12,7 @@ import { agentHost, allAgentsList, createSkill, deleteSkill, importSkillFromFold
 import { prepareForRun, coworkApply } from '../services/cowork'
 import { sshTest } from '../agent/ssh'
 import { electronComputerDriver } from '../services/computer'
-import { artifactCreate, artifactDelete, artifactRename, artifactSetPinned, artifactsList, saveChatArtifact, setArtifactsFolder, templateCreateFromArtifact, templateDelete, templatesList } from '../services/artifacts'
+import { artifactCreate, artifactDelete, artifactKvDelete, artifactKvGet, artifactKvKeys, artifactKvSet, artifactRename, artifactSetPinned, artifactsList, saveChatArtifact, setArtifactsFolder, templateCreateFromArtifact, templateDelete, templatesList } from '../services/artifacts'
 import { routineCreate, routineDelete, routineUpdate, routinesList, runRoutineById } from '../services/routines'
 import { listVoices, speak, stopSpeaking, transcribeWav, voiceStatus } from '../services/voice'
 import { importClaudeConfig } from '../services/claudeImport'
@@ -224,6 +224,10 @@ export function registerIpc(): void {
   h('artifact:set-pinned', (_e, id: string, pinned: boolean) => artifactSetPinned(id, pinned))
   h('artifact:save-chat', (_e, input: any) => saveChatArtifact(input))
   h('artifact:set-folder', (_e, folder: string) => setArtifactsFolder(String(folder || '')))
+  h('artifact:kv-get', (_e, id: string, key: string) => artifactKvGet(id, key))
+  h('artifact:kv-set', (_e, id: string, key: string, value: unknown) => artifactKvSet(id, key, value))
+  h('artifact:kv-delete', (_e, id: string, key: string) => artifactKvDelete(id, key))
+  h('artifact:kv-keys', (_e, id: string) => artifactKvKeys(id))
   h('sim:list', () => simList())
   h('sim:boot', (_e, udid: string) => simBoot(udid))
   h('sim:shutdown', (_e, udid: string) => simShutdown(udid))
