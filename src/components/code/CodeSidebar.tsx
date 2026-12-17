@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from 'react'
 import { Archive, Check, ChevronDown, ChevronRight, CircleAlert, Copy, Folder, FolderOpen, GitBranch, History, ListFilter, Pencil, Pin, PinOff, Plus, Trash2 } from 'lucide-react'
 import { ConfirmDialog, IconButton, Menu, Spinner, useContextMenu, type MenuItem } from '../common'
 import { api } from '../../lib/api'
-import type { Conversation } from '../../lib/types'
+import type { Conversation, Project } from '../../lib/types'
 import { useLocalState } from './hooks'
 import { basename, copyText, dirname } from './util'
 
@@ -19,6 +19,10 @@ export interface CodeSidebarProps {
   onArchive?(id: string, archived: boolean): void
   onPinFolder?(cwd: string, pinned: boolean): void
   onNewInFolder?(cwd: string): void
+  /** saved projects: shown as named folder groups even with no sessions yet */
+  projects?: Project[]
+  onNewProject?(): void
+  onAddProject?(): void
 }
 
 function StatusGlyph({ s }: { s: Conversation }) {
@@ -130,6 +134,23 @@ export function CodeSidebar(props: CodeSidebarProps) {
       map.get(k)!.push(s)
     }
     for (const f of pinnedFolders) if (!map.has(f)) map.set(f, [])
+    // Projects are first-class folder groups: path projects group by folder
+    // (plus any session carrying their projectId); path-less projects group
+    // by projectId alone under a synthetic key.
+    for (const pr of props.projects || []) {
+      const key = pr.path || 'project:' + pr.id
+      if (!map.has(key)) map.set(key, [])
+      const mine = sessions.filter((s) => (showArchived || !s.archived) && (pr.path ? (s.cwd === pr.path || s.projectId === pr.id) : s.projectId === pr.id))
+      for (const s of mine) {
+        for (const [k, l] of map) {
+          if (k === key) continue
+          const i = l.indexOf(s)
+          if (i >= 0) l.splice(i, 1)
+        }
+        const existing = map.get(key)!
+        if (!existing.includes(s)) existing.push(s)
+      }
+    }
     const arr = [...map.entries()].map(([cwd, list]) => ({ cwd, list: list.sort((a, b) => b.updatedAt - a.updatedAt), t: Math.max(0, ...list.map((x) => x.updatedAt)), pinned: pinnedFolders.includes(cwd) }))
     arr.sort((a, b) => {
       if (a.pinned !== b.pinned) return a.pinned ? -1 : 1
@@ -138,8 +159,11 @@ export function CodeSidebar(props: CodeSidebarProps) {
     })
     const counts = new Map<string, number>()
     for (const a of arr) counts.set(basename(a.cwd), (counts.get(basename(a.cwd)) || 0) + 1)
-    return arr.map((a) => ({ ...a, name: !a.cwd ? 'No folder' : (counts.get(basename(a.cwd)) || 0) > 1 ? basename(a.cwd) + ' · ' + basename(dirname(a.cwd)) : basename(a.cwd) }))
-  }, [sessions, pinnedFolders, sort, showArchived])
+    return arr.map((a) => {
+      const proj = (props.projects || []).find((pr) => (pr.path || 'project:' + pr.id) === a.cwd)
+      return { ...a, name: !a.cwd ? 'No folder' : proj?.name || ((counts.get(basename(a.cwd)) || 0) > 1 ? basename(a.cwd) + ' · ' + basename(dirname(a.cwd)) : basename(a.cwd)) }
+    })
+  }, [sessions, pinnedFolders, sort, showArchived, props.projects])
 
   const recents = useMemo(() => sessions.filter((s) => showArchived || !s.archived).slice().sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 60), [sessions, showArchived])
 
@@ -163,19 +187,26 @@ export function CodeSidebar(props: CodeSidebarProps) {
         <span className="cd-sb-heading">{mode === 'folders' ? 'Folders' : 'Recents'}</span>
         <Menu items={filterItems} placement="bottom-end" minWidth={220} trigger={(t) => <IconButton label="Filter and sort" icon={<ListFilter size={15} />} {...t} />} />
       </div>
+      {(props.onNewProject || props.onAddProject) && (
+        <div className="cd-sb-projbtns">
+          {props.onNewProject && <button type="button" className="cd-linkbtn" onClick={props.onNewProject}><Plus size={13} /> New project</button>}
+          {props.onAddProject && <button type="button" className="cd-linkbtn" onClick={props.onAddProject}><FolderOpen size={13} /> Add existing…</button>}
+        </div>
+      )}
       <div className="cd-sb-scroll" role="tree" aria-label="Code sessions">
         {mode === 'folders' && folders.map((f) => {
           const open = !collapsed.includes(f.cwd)
+          const realCwd = f.cwd.startsWith('project:') ? '' : f.cwd
           const fitems: MenuItem[] = [
-            ...(props.onNewInFolder && f.cwd ? [{ id: 'new', label: 'New session here', icon: <Plus size={15} />, onSelect: () => props.onNewInFolder!(f.cwd) }] : []),
-            ...(props.onPinFolder && f.cwd ? [{ id: 'pin', label: f.pinned ? 'Unpin folder' : 'Pin folder', icon: f.pinned ? <PinOff size={15} /> : <Pin size={15} />, onSelect: () => props.onPinFolder!(f.cwd, !f.pinned) }] : []),
-            { id: 'reveal', label: 'Reveal in Finder', icon: <FolderOpen size={15} />, disabled: !f.cwd, onSelect: () => void api.revealPath(f.cwd) },
-            { id: 'copy', label: 'Copy path', icon: <Copy size={15} />, disabled: !f.cwd, onSelect: () => copyText(f.cwd) }
+            ...(props.onNewInFolder && realCwd ? [{ id: 'new', label: 'New session here', icon: <Plus size={15} />, onSelect: () => props.onNewInFolder!(realCwd) }] : []),
+            ...(props.onPinFolder && realCwd ? [{ id: 'pin', label: f.pinned ? 'Unpin folder' : 'Pin folder', icon: f.pinned ? <PinOff size={15} /> : <Pin size={15} />, onSelect: () => props.onPinFolder!(realCwd, !f.pinned) }] : []),
+            { id: 'reveal', label: 'Reveal in Finder', icon: <FolderOpen size={15} />, disabled: !realCwd, onSelect: () => void api.revealPath(realCwd) },
+            { id: 'copy', label: 'Copy path', icon: <Copy size={15} />, disabled: !realCwd, onSelect: () => copyText(realCwd) }
           ]
           return (
             <div key={f.cwd || '__none'} className="cd-sb-folder" role="group">
               <div className="cd-sb-frow">
-                <button type="button" className="cd-sb-fbtn" onClick={() => toggle(f.cwd)} aria-expanded={open} title={f.cwd}>
+                <button type="button" className="cd-sb-fbtn" onClick={() => toggle(f.cwd)} aria-expanded={open} title={realCwd || f.name}>
                   {open ? <FolderOpen size={16} /> : <Folder size={16} />}
                   <span className="cd-sb-fname">{f.name}</span>
                   {f.pinned && <Pin size={11} className="cd-sb-pin" aria-label="Pinned folder" />}
@@ -192,7 +223,7 @@ export function CodeSidebar(props: CodeSidebarProps) {
           )
         })}
         {mode === 'recents' && recents.map((s) => <SessionRow key={s.id} s={s} active={s.id === activeId} folderLabel={basename(s.cwd || '')} {...rowProps} />)}
-        {sessions.length === 0 && pinnedFolders.length === 0 && (
+        {sessions.length === 0 && pinnedFolders.length === 0 && !(props.projects && props.projects.length > 0) && (
           <div className="cd-sb-blank">
             <p>No sessions yet.</p>
             <button type="button" className="cd-linkbtn" onClick={props.onNew}>Start a session</button>

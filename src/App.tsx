@@ -248,6 +248,7 @@ function MainWindow() {
   const [findSignal, setFindSignal] = useState<FindSignal | null>(null)
   const [sideChat, setSideChat] = useState({ open: false, nonce: 0 })
   const [draftProjectId, setDraftProjectId] = useState<string | null>(null)
+  const draftPinnedRef = useRef(false)
   const [seed, setSeed] = useState<{ text: string; nonce: number } | null>(null)
   const [paneRequest, setPaneRequest] = useState<{ tab: PaneTab; nonce: number; path?: string } | null>(null)
   const composerRef = useRef<ComposerHandle>(null)
@@ -460,8 +461,10 @@ function MainWindow() {
         mode: 'chat',
         projectId: projectId || undefined,
         effort: cfg.defaults.effort,
-        permissionMode: cfg.defaults.permissionMode
+        permissionMode: cfg.defaults.permissionMode,
+        pinned: draftPinnedRef.current || undefined
       }
+      draftPinnedRef.current = false
       setConvs((l) => [conv, ...l])
       persist(conv.id)
       go({ mode: 'chat', page: null, chatId: conv.id })
@@ -495,7 +498,8 @@ function MainWindow() {
   )
 
   const newChat = useCallback(
-    (o?: { projectId?: string | null; prompt?: string; send?: boolean }) => {
+    (o?: { projectId?: string | null; prompt?: string; send?: boolean; pinned?: boolean }) => {
+      draftPinnedRef.current = !!o?.pinned
       if (o?.prompt && o.send && startChat(o.prompt, [], o.projectId ?? null)) return
       go({ mode: 'chat', page: null, chatId: null })
       setDraftProjectId(o?.projectId ?? null)
@@ -650,6 +654,16 @@ function MainWindow() {
     else setDraftProjectId(proj.id)
     toast({ title: 'Folder added', body: proj.name, kind: 'success', duration: 2500 })
   }, [saveProject, moveConv])
+
+  const addExistingProjectForCode = useCallback(async () => {
+    const dir = await api.pickFolder()
+    if (!dir) return
+    const existing = projectsRef.current.find((p) => p.path === dir)
+    const proj = existing || saveProject({ name: basename(dir) || dir, instructions: '', path: dir })
+    createSession({ cwd: dir })
+    toast({ title: 'Project added', body: proj.name, kind: 'success', duration: 2500 })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [saveProject])
 
   // ---------------------------------------------------------------- artifacts (Design)
   const createArtifact = useCallback(async (kind: ArtifactKind, templateId?: string): Promise<void> => {
@@ -1242,6 +1256,11 @@ function MainWindow() {
         activeArtifactId={loc.page === 'design' ? loc.artifactId : null}
         onNew={() => (loc.mode === 'code' ? go({ mode: 'code', page: null, codeId: null }) : newChat())}
         onNewProject={() => setProjectModal({ open: true, project: null })}
+        onCodeNewProject={() => setProjectModal({ open: true, project: null })}
+        onCodeAddProject={addExistingProjectForCode}
+        onCodeNewInFolder={(cwd) => { createSession({ cwd }) }}
+        onPinFolder={(cwd, pinned) => updateConfig((c) => ({ ...c, code: { ...c.code, pinnedFolders: pinned ? [...(c.code.pinnedFolders || []), cwd] : (c.code.pinnedFolders || []).filter((f) => f !== cwd) } }))}
+        onNewPinnedChat={() => newChat({ pinned: true })}
         onNewCodeSession={() => go({ mode: 'code', page: null, codeId: null })}
         onNewChatFromCode={() => newChat()}
         onOpenFolder={() => handleMenu({ id: 'open-folder' })}
@@ -1342,6 +1361,8 @@ function MainWindow() {
         onSave={(draft) => {
           const proj = saveProject(draft, projectModal.project)
           setProjectModal({ open: false })
+          toast({ title: projectModal.project ? 'Project updated' : 'Project created', body: proj.name, kind: 'success', duration: 2500 })
+          if (!projectModal.project && locRef.current.mode === 'code' && draft.path) { createSession({ cwd: draft.path }); return }
           if (!projectModal.project && !locRef.current.chatId && locRef.current.mode === 'chat') setDraftProjectId(proj.id)
           if (!projectModal.project && locRef.current.mode === 'chat' && locRef.current.page) newChat({ projectId: proj.id })
         }}

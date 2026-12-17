@@ -74,6 +74,8 @@
   font-size: var(--fs-md); font-weight: 400; color: var(--c-muted);
   padding: 14px 10px 5px; margin: 0;
 }
+.sb-heading-row { display: flex; align-items: center; padding-right: 6px; }
+.sb-heading-row .sb-heading { flex: 1; }
 .sb-row {
   display: flex; align-items: center; gap: 9px;
   width: 100%; min-height: 34px;
@@ -448,6 +450,13 @@ html.is-quick, html.is-quick body { background: transparent; }
 .ch-artifact-chip-title { font-size: var(--fs-md); font-weight: 600; }
 .ch-artifact-chip-meta { font-size: var(--fs-sm); color: var(--c-muted); }
 .ch-artifact-chip-go { color: var(--c-faint); flex: none; }
+.cd-toolgroup { margin: 2px 0 6px; }
+.cd-toolgroup-head { display: flex; align-items: center; gap: 6px; width: 100%; background: none; border: 0; color: var(--c-muted); font: inherit; font-size: var(--fs-md); padding: 3px 2px; cursor: pointer; text-align: left; border-radius: var(--r-row); }
+.cd-toolgroup-head:hover { background: var(--c-row-hover); color: var(--c-text); }
+.cd-toolgroup-label { flex: 1; min-width: 0; }
+.cd-toolgroup-caret { display: inline-flex; flex: none; opacity: 0; transition: opacity 0.12s; }
+.cd-toolgroup-head:hover .cd-toolgroup-caret, .cd-toolgroup-head:focus-visible .cd-toolgroup-caret { opacity: 1; }
+.cd-toolgroup-body { padding-left: 10px; }
 .ch-empty-chat { padding: 40px 0; text-align: center; color: var(--c-muted); font-size: var(--fs-md); }
 .ch-empty-artifact { display: flex; flex-direction: column; gap: 10px; min-height: 60vh; }
 .ch-empty-artifact-head { display: flex; align-items: center; gap: 8px; }

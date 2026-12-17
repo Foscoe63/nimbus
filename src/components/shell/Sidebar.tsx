@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent as RKeyboardEvent, type PointerEvent as RPointerEvent, type ReactNode } from 'react'
 import {
-  ChevronDown, ChevronRight, Code2, Compass, Ellipsis, ExternalLink, Folder, HelpCircle, KeyRound, LibraryBig,
+  ChevronDown, ChevronRight, Code2, Compass, Ellipsis, ExternalLink, HelpCircle, KeyRound, LibraryBig,
   Loader2, MessageCircle, Pencil, Plus, Search, Settings, SquarePen, Trash2, BarChart3, Keyboard, FileClock, Palette, PinOff,
   Clock, FolderGit2, Settings2, MessageSquare, Sparkles, LifeBuoy, LogOut, LayoutGrid, FolderOpen
 } from 'lucide-react'
@@ -29,6 +29,11 @@ export interface SidebarProps {
   activeArtifactId: string | null
   onNew(): void
   onNewProject(): void
+  onCodeNewProject?(): void
+  onCodeAddProject?(): void
+  onCodeNewInFolder?(cwd: string): void
+  onPinFolder?(cwd: string, pinned: boolean): void
+  onNewPinnedChat?(): void
   onNewCodeSession(): void
   onNewChatFromCode(): void
   onOpenFolder(): void
@@ -234,67 +239,6 @@ function ArtifactRow(p: {
   )
 }
 
-function ProjectGroup(p: SidebarProps & { project: Project }) {
-  const [open, setOpen] = useState(false)
-  const chats = p.chats.filter((c) => c.projectId === p.project.id)
-  const activeInside = chats.some((c) => c.id === p.activeId)
-  const expanded = open || activeInside
-  const items: MenuItem[] = [
-    { id: 'new', label: 'New chat in project', icon: <SquarePen size={15} />, onSelect: () => p.onProjectNewChat(p.project.id) },
-    { id: 'edit', label: 'Edit project', icon: <Pencil size={15} />, onSelect: () => p.onProjectEdit(p.project.id) },
-    { id: 'sep', type: 'separator' },
-    { id: 'del', label: 'Delete project', icon: <Trash2 size={15} />, danger: true, onSelect: () => p.onProjectDelete(p.project.id) }
-  ]
-  const ctx = useContextMenu(items)
-  return (
-    <div className="sb-group">
-      <div
-        className="sb-row sb-project"
-        role="button"
-        tabIndex={0}
-        aria-expanded={expanded}
-        onClick={() => setOpen(!expanded)}
-        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpen(!expanded) } }}
-        onContextMenu={ctx.onContextMenu}
-        title={p.project.path || p.project.name}
-      >
-        <span className="sb-icon"><Folder size={17} /></span>
-        <span className="sb-label nb-truncate">{p.project.name}</span>
-        <span className="sb-count">{chats.length || ''}</span>
-        <span className="sb-chev">{expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}</span>
-        <span className="sb-more" onClick={(e) => e.stopPropagation()}>
-          <Menu
-            placement="bottom-start"
-            items={items}
-            trigger={(t) => <IconButton label="Project actions" icon={<Ellipsis size={16} />} tooltip={false} {...(t as object)} />}
-          />
-        </span>
-        {ctx.element}
-      </div>
-      {expanded && (
-        <div className="sb-nested">
-          {chats.length === 0 && <div className="sb-empty is-nested">No chats yet</div>}
-          {chats.map((c) => (
-            <ConvRow
-              key={c.id}
-              conv={c}
-              indent
-              active={c.id === p.activeId && !p.page}
-              streaming={p.streamingIds.has(c.id)}
-              projects={p.projects}
-              onSelect={p.onSelect}
-              onPin={p.onPin}
-              onRename={p.onRename}
-              onDelete={p.onDelete}
-              onMove={p.onMove}
-            />
-          ))}
-        </div>
-      )}
-    </div>
-  )
-}
-
 export function Sidebar(p: SidebarProps) {
   const [renameArtifactTarget, setRenameArtifactTarget] = useState<ArtifactInfo | null>(null)
   const [feedbackOpen, setFeedbackOpen] = useState(false)
@@ -361,7 +305,7 @@ export function Sidebar(p: SidebarProps) {
   const pinned = list.filter((c) => c.pinned).sort((a, b) => b.updatedAt - a.updatedAt)
   const pinnedArtifacts = code ? [] : p.artifacts.filter((a) => a.pinned).sort((x, y) => y.updatedAt - x.updatedAt)
   const unpinned = list.filter((c) => !c.pinned)
-  const recents = unpinned.filter((c) => !c.projectId).sort((a, b) => b.updatedAt - a.updatedAt)
+  const recents = unpinned.slice().sort((a, b) => b.updatedAt - a.updatedAt)
 
   const createArtifact = (kind: ArtifactKind, templateId?: string): void => p.onCreateArtifact(kind, templateId)
   const create: MenuItem[] = [
@@ -495,7 +439,10 @@ export function Sidebar(p: SidebarProps) {
         <nav className="sb-scroll" aria-label={code ? 'Sessions' : 'Conversations'}>
           {!code ? (
             <section>
-              <h3 className="sb-heading">Pinned</h3>
+              <div className="sb-heading-row">
+                <h3 className="sb-heading">Pinned</h3>
+                <IconButton label="New pinned chat" icon={<Plus size={14} />} tooltip={false} onClick={() => (p.onNewPinnedChat ? p.onNewPinnedChat() : p.onNew())} />
+              </div>
               <Row
                 icon={<Palette size={17} style={{ color: '#b18cff' }} />}
                 label="Design"
@@ -519,7 +466,10 @@ export function Sidebar(p: SidebarProps) {
             </section>
           ) : pinned.length > 0 ? (
             <section>
-              <h3 className="sb-heading">Pinned</h3>
+              <div className="sb-heading-row">
+                <h3 className="sb-heading">Pinned</h3>
+                <IconButton label="New session" icon={<Plus size={14} />} tooltip={false} onClick={p.onNew} />
+              </div>
               {pinned.map((c) => (
                 <ConvRow key={c.id} conv={c} active={c.id === p.activeId && !p.page} streaming={p.streamingIds.has(c.id)} {...rowProps} />
               ))}
@@ -531,24 +481,24 @@ export function Sidebar(p: SidebarProps) {
               sessions={unpinned}
               activeId={p.page ? null : p.activeId}
               pinnedFolders={p.config.code.pinnedFolders}
+              projects={p.projects}
               onSelect={p.onSelect}
               onNew={p.onNew}
               onDelete={p.onDelete}
               onPin={p.onPin}
               onRename={p.onRename}
+              onNewInFolder={p.onCodeNewInFolder}
+              onPinFolder={p.onPinFolder}
+              onNewProject={p.onCodeNewProject}
+              onAddProject={p.onCodeAddProject}
             />
           ) : (
             <>
-              {p.projects.length > 0 && (
-                <section>
-                  <h3 className="sb-heading">Projects</h3>
-                  {p.projects.map((pr) => (
-                    <ProjectGroup key={pr.id} {...p} project={pr} />
-                  ))}
-                </section>
-              )}
               <section>
-                <h3 className="sb-heading">Recents</h3>
+                <div className="sb-heading-row">
+                  <h3 className="sb-heading">Recents</h3>
+                  <IconButton label="New chat" icon={<Plus size={14} />} tooltip={false} onClick={p.onNew} />
+                </div>
                 {recents.length === 0 && <div className="sb-empty">No chats yet</div>}
                 {recents.slice(0, RECENTS_LIMIT).map((c) => (
                   <ConvRow key={c.id} conv={c} active={c.id === p.activeId && !p.page} streaming={p.streamingIds.has(c.id)} {...rowProps} />
