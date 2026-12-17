@@ -442,3 +442,8 @@ User report: choosing a model in chat kept dropping back to the provider-setting
 Semantics now: provider card model = that provider's fallback default; Settings Defaults = global default for new sessions; in-session picker = per-session override that sticks (verified live on the real profile: pick @preset/free-models in a Code session -> conv.model changed, defaults.model unchanged, trigger stuck; test conversation restored and seeded test conv deleted). Installed /Applications/Nimbus.app asar sha256 1ee35f9a... matches dist (pre-release build).
 
 Release v0.11.0 (2026-12-16): section 39 shipped. Installed /Applications/Nimbus.app app.asar sha256 059af333... matches dist; GitHub release v0.11.0 published.
+
+## 40. Remove project from Code folder menu (2026-12-15, local build, uncommitted)
+
+Folder actions (CodeSidebar ⋯) gained Remove project for groups backed by a saved Project (path or path-less): confirmation dialog states files/sessions stay on disk, then App deleteProject removes only the project entry (chats detach to Recents; folder groups fall back to plain cwd grouping). Plain non-project folders get no such item. Testing exposed a double-confirm: App wrapped onProjectDelete in its own ConfirmDialog, so the CodeSidebar confirm click landed on a second unseen dialog and nothing deleted - wrapper removed (CodeSidebar confirm is now the single gate; onProjectDelete's only remaining caller is this forwarding).
+Verification: typecheck clean; packaged CDP flow (seeded project + session -> menu shows Remove project -> confirm -> getProjects empty, session still present, projfolder/keep.txt intact on disk). Installed /Applications/Nimbus.app asar sha256 17343b5d... matches dist. Uncommitted on top of v0.11.0 tree.
