@@ -516,6 +516,7 @@ export interface AppConfig {
     keepAwakeOnBattery: boolean
     trustedFolders: string[]
     pinnedFolders: string[]
+    hiddenFolders: string[] // cwd folders hidden from the Code sidebar (sessions stay in Recents)
     maxAgentSteps: number
     /** inject AGENTS.md/CLAUDE.md hierarchy into the system prompt */
     projectMemory: boolean

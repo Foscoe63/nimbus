@@ -101,6 +101,7 @@ export const DEFAULT_CONFIG: AppConfig = {
     keepAwakeOnBattery: true,
     trustedFolders: [],
     pinnedFolders: [],
+    hiddenFolders: [],
     maxAgentSteps: 40,
     projectMemory: true,
     autoClassifier: true,

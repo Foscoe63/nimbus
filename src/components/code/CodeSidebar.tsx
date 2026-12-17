@@ -25,6 +25,9 @@ export interface CodeSidebarProps {
   onAddProject?(): void
   /** Remove the Nimbus project entry only (files and sessions stay on disk). */
   onRemoveProject?(projectId: string): void
+  hiddenFolders?: string[]
+  onHideFolder?(cwd: string): void
+  onRestoreFolder?(cwd: string): void
 }
 
 function StatusGlyph({ s }: { s: Conversation }) {
@@ -124,6 +127,7 @@ export function CodeSidebar(props: CodeSidebarProps) {
   const [collapsed, setCollapsed] = useLocalState<string[]>('nimbus.code.collapsedFolders', [])
   const [sort, setSort] = useLocalState<'recent' | 'name'>('nimbus.code.folderSort', 'recent')
   const [showArchived, setShowArchived] = useLocalState<boolean>('nimbus.code.showArchived', false)
+  const [showHidden, setShowHidden] = useLocalState<boolean>('nimbus.code.showHiddenFolders', false)
   const [mode, setMode] = useState<'folders' | 'recents'>('folders')
   const root = useRef<HTMLDivElement>(null)
   const [removeTarget, setRemoveTarget] = useState<{ id: string; name: string } | null>(null)
@@ -162,11 +166,13 @@ export function CodeSidebar(props: CodeSidebarProps) {
     })
     const counts = new Map<string, number>()
     for (const a of arr) counts.set(basename(a.cwd), (counts.get(basename(a.cwd)) || 0) + 1)
-    return arr.map((a) => {
+    const mapped = arr.map((a) => {
       const proj = (props.projects || []).find((pr) => (pr.path || 'project:' + pr.id) === a.cwd)
-      return { ...a, projectId: proj?.id, name: !a.cwd ? 'No folder' : proj?.name || ((counts.get(basename(a.cwd)) || 0) > 1 ? basename(a.cwd) + ' · ' + basename(dirname(a.cwd)) : basename(a.cwd)) }
+      const hidden = !proj && !!a.cwd && (props.hiddenFolders || []).includes(a.cwd)
+      return { ...a, projectId: proj?.id, hidden, name: !a.cwd ? 'No folder' : proj?.name || ((counts.get(basename(a.cwd)) || 0) > 1 ? basename(a.cwd) + ' · ' + basename(dirname(a.cwd)) : basename(a.cwd)) }
     })
-  }, [sessions, pinnedFolders, sort, showArchived, props.projects])
+    return showHidden ? mapped : mapped.filter((e) => !e.hidden)
+  }, [sessions, pinnedFolders, sort, showArchived, props.projects, props.hiddenFolders, showHidden])
 
   const recents = useMemo(() => sessions.filter((s) => showArchived || !s.archived).slice().sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 60), [sessions, showArchived])
 
@@ -178,6 +184,7 @@ export function CodeSidebar(props: CodeSidebarProps) {
     { id: 'name', label: 'Name', checked: sort === 'name', onSelect: () => setSort('name') },
     { id: 'sep', type: 'separator' },
     { id: 'arch', label: 'Show archived', checked: showArchived, onSelect: () => setShowArchived(!showArchived), keepOpen: true },
+    { id: 'hidden', label: 'Show hidden folders', checked: showHidden, onSelect: () => setShowHidden(!showHidden), keepOpen: true },
     { id: 'collapse', label: 'Collapse all folders', onSelect: () => setCollapsed(folders.map((f) => f.cwd)) },
     { id: 'expand', label: 'Expand all folders', onSelect: () => setCollapsed([]) }
   ]
@@ -213,12 +220,14 @@ export function CodeSidebar(props: CodeSidebarProps) {
             ...(props.onNewInFolder && realCwd ? [{ id: 'new', label: 'New session here', icon: <Plus size={15} />, onSelect: () => props.onNewInFolder!(realCwd) }] : []),
             ...(props.onPinFolder && realCwd ? [{ id: 'pin', label: f.pinned ? 'Unpin folder' : 'Pin folder', icon: f.pinned ? <PinOff size={15} /> : <Pin size={15} />, onSelect: () => props.onPinFolder!(realCwd, !f.pinned) }] : []),
             ...(props.onRemoveProject && f.projectId ? [{ id: 'remove-project', label: 'Remove project', icon: <Trash2 size={15} />, danger: true, onSelect: () => setRemoveTarget({ id: f.projectId as string, name: f.name }) }] : []),
+            ...(props.onHideFolder && realCwd && !f.projectId && !f.hidden ? [{ id: 'remove-folder', label: 'Remove folder', icon: <Trash2 size={15} />, danger: true, onSelect: () => props.onHideFolder!(realCwd) }] : []),
+            ...(props.onRestoreFolder && f.hidden ? [{ id: 'restore-folder', label: 'Restore folder', icon: <FolderOpen size={15} />, disabled: !realCwd, onSelect: () => props.onRestoreFolder!(realCwd) }] : []),
             { id: 'reveal', label: 'Reveal in Finder', icon: <FolderOpen size={15} />, disabled: !realCwd, onSelect: () => void api.revealPath(realCwd) },
             { id: 'copy', label: 'Copy path', icon: <Copy size={15} />, disabled: !realCwd, onSelect: () => copyText(realCwd) }
           ]
           return (
             <div key={f.cwd || '__none'} className="cd-sb-folder" role="group">
-              <div className="cd-sb-frow">
+              <div className={'cd-sb-frow' + (f.hidden ? ' is-hidden' : '')}>
                 <button type="button" className="cd-sb-fbtn" onClick={() => toggle(f.cwd)} aria-expanded={open} title={realCwd || f.name}>
                   {open ? <FolderOpen size={16} /> : <Folder size={16} />}
                   <span className="cd-sb-fname">{f.name}</span>

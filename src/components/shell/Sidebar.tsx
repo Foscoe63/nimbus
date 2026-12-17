@@ -33,6 +33,8 @@ export interface SidebarProps {
   onCodeAddProject?(): void
   onCodeNewInFolder?(cwd: string): void
   onPinFolder?(cwd: string, pinned: boolean): void
+  onHideFolder?(cwd: string): void
+  onRestoreFolder?(cwd: string): void
   onNewPinnedChat?(): void
   onNewCodeSession(): void
   onNewChatFromCode(): void
@@ -492,6 +494,9 @@ export function Sidebar(p: SidebarProps) {
               onNewProject={p.onCodeNewProject}
               onAddProject={p.onCodeAddProject}
               onRemoveProject={p.onProjectDelete}
+              hiddenFolders={p.config.code.hiddenFolders}
+              onHideFolder={p.onHideFolder}
+              onRestoreFolder={p.onRestoreFolder}
             />
           ) : (
             <>

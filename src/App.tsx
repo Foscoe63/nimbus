@@ -1268,6 +1268,8 @@ function MainWindow() {
         onCodeNewInFolder={(cwd) => { createSession({ cwd }) }}
         onPinFolder={(cwd, pinned) => updateConfig((c) => ({ ...c, code: { ...c.code, pinnedFolders: pinned ? [...(c.code.pinnedFolders || []), cwd] : (c.code.pinnedFolders || []).filter((f) => f !== cwd) } }))}
         onNewPinnedChat={() => newChat({ pinned: true })}
+        onHideFolder={(cwd) => { updateConfig((c) => ({ ...c, code: { ...c.code, hiddenFolders: [...(c.code.hiddenFolders || []), cwd] } })); toast({ title: 'Folder removed from sidebar', body: 'Its sessions are still in Recents. Restore it from the filter menu \u2192 Show hidden folders.', kind: 'success', duration: 4000 }) }}
+        onRestoreFolder={(cwd) => updateConfig((c) => ({ ...c, code: { ...c.code, hiddenFolders: (c.code.hiddenFolders || []).filter((f) => f !== cwd) } }))}
         onNewCodeSession={() => go({ mode: 'code', page: null, codeId: null })}
         onNewChatFromCode={() => newChat()}
         onOpenFolder={() => handleMenu({ id: 'open-folder' })}
