@@ -5,6 +5,7 @@ import { Markdown } from '../../lib/markdown'
 import type { ToolCall } from '../../lib/types'
 import type { SubagentState, SubItem } from './useAgentRun'
 import { ToolLine, type ViewLevel } from './ToolLine'
+import { ToolGroup } from '../chat/ToolGroup'
 import { clip, fmtDuration, fmtTokens, str } from './util'
 
 function typeIcon(t: string) {
@@ -40,19 +41,27 @@ function liveFromCall(call: ToolCall): SubagentState {
 }
 
 export function NestedTranscript({ items, view, cwd, onOpenPreview }: { items: SubItem[]; view: ViewLevel; cwd?: string; onOpenPreview?: (path: string) => void }) {
-  return (
-    <div className="cd-nested">
-      {items.map((it, i) =>
-        it.kind === 'tool' && it.call ? (
-          <ToolLine key={it.call.id + i} call={it.call} cwd={cwd} view={view} compact onOpenPreview={onOpenPreview} />
-        ) : it.kind === 'thinking' ? (
-          view === 'thinking' || view === 'verbose' ? <Thinking key={i} text={it.text || ''} /> : null
-        ) : (
-          <div key={i} className="cd-nested-text cd-prose"><Markdown content={it.text || ''} /></div>
-        )
-      )}
-    </div>
-  )
+  const nodes: React.ReactNode[] = []
+  let run: NonNullable<SubItem['call']>[] = []
+  const flush = (key: string): void => {
+    if (!run.length) return
+    const calls = run
+    nodes.push(
+      <ToolGroup key={key} calls={calls}>
+        {calls.map((c, i) => <ToolLine key={c.id + i} call={c} cwd={cwd} view={view} compact onOpenPreview={onOpenPreview} />)}
+      </ToolGroup>
+    )
+    run = []
+  }
+  items.forEach((it, i) => {
+    if (it.kind === 'tool' && it.call) { run.push(it.call); return }
+    flush('grp-' + i)
+    nodes.push(it.kind === 'thinking'
+      ? (view === 'thinking' || view === 'verbose' ? <Thinking key={i} text={it.text || ''} /> : null)
+      : <div key={i} className="cd-nested-text cd-prose"><Markdown content={it.text || ''} /></div>)
+  })
+  flush('grp-end')
+  return <div className="cd-nested">{nodes}</div>
 }
 
 export function Thinking({ text, defaultOpen = false }: { text: string; defaultOpen?: boolean }) {

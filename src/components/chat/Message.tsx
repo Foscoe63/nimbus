@@ -11,6 +11,7 @@ import { TypingIndicator } from './TypingIndicator'
 import { speakText, stopSpeakingAll, type VoiceCfg } from '../../lib/voice'
 import { parseAntArtifacts } from '../../lib/antArtifact'
 import { ArtifactChip, ChatArtifactsContext } from './ArtifactPanel'
+import { ToolGroup } from './ToolGroup'
 
 export interface MessageProps {
   message: ChatMessage
@@ -227,9 +228,11 @@ function AssistantMessage(p: MessageProps) {
         {waiting && <TypingIndicator />}
         {!err && thinking && <Thinking text={thinking} open={streaming && split.open && !split.answer} />}
         {!err && message.toolCalls && message.toolCalls.length > 0 && (
-          <div className="ch-tools">
-            {message.toolCalls.map((tc) => <ToolChip key={tc.id} tc={tc} />)}
-          </div>
+          <ToolGroup calls={message.toolCalls}>
+            <div className="ch-tools">
+              {message.toolCalls.map((tc) => <ToolChip key={tc.id} tc={tc} />)}
+            </div>
+          </ToolGroup>
         )}
         {err ? (
           <div className="ch-error" role="alert">

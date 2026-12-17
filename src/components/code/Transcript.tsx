@@ -11,6 +11,7 @@ import { canonTool, copyText, fmtDuration, isEditTool, str, toolFilePath } from 
 import { MaskedMarkdown, MaskedText } from '../mods/Masked'
 import { useModMask } from '../mods/useModMask'
 import { ModTree } from '../mods/ModTree'
+import { ToolGroup } from '../chat/ToolGroup'
 import { parseAntArtifacts } from '../../lib/antArtifact'
 
 function stripArtifactBlocks(text: string): string {
@@ -81,7 +82,6 @@ function CopyBtn({ text }: { text: string }) {
 }
 
 const MessageView = memo(function MessageView({ m, view, cwd, agentSubs, streaming, onStopTask, onOpenPreview }: MsgProps) {
-  const [showTools, setShowTools] = useState(false)
   if (m.role === 'user') {
     const cmd = (m.id || '').startsWith('cmd:') ? (m.id || '').split(':')[1] : ''
     return (
@@ -98,7 +98,6 @@ const MessageView = memo(function MessageView({ m, view, cwd, agentSubs, streami
   if (m.role === 'system') return <SystemLine m={m} />
   if (m.role !== 'assistant') return null
   const calls = m.toolCalls || []
-  const hideTools = view === 'focus' && !showTools
   const prs = prUrlsOf(m)
   const showThink = (view === 'thinking' || view === 'verbose') && !!m.thinking
   return (
@@ -107,26 +106,18 @@ const MessageView = memo(function MessageView({ m, view, cwd, agentSubs, streami
       {m.content && (
         <MaskedMarkdown component="AssistantMessage" text={stripArtifactBlocks(m.content)} enabled={!streaming} className="cd-prose cd-response" />
       )}
-      {calls.length > 0 && hideTools && (
-        <button type="button" className="cd-toolsum" onClick={() => setShowTools(true)}>
-          <ChevronRight size={13} />
-          {calls.length} tool {calls.length === 1 ? 'call' : 'calls'}
-          {calls.some((c) => c.status === 'error') && <span className="cd-st-err"> · some failed</span>}
-        </button>
-      )}
-      {calls.length > 0 && !hideTools && (
-        <div className="cd-tools">
-          {calls.map((c) =>
-            canonTool(c.name) === 'Agent' ? (
-              <AgentCard key={c.id} call={c} sub={agentSubs?.[c.id]} view={view} cwd={cwd} onStop={onStopTask} onOpenPreview={onOpenPreview} />
-            ) : (
-              <ToolLine key={c.id} call={c} cwd={cwd} view={view} onOpenPreview={onOpenPreview} />
-            )
-          )}
-        </div>
-      )}
-      {view === 'focus' && showTools && (
-        <button type="button" className="cd-toolsum" onClick={() => setShowTools(false)}>Hide tool calls</button>
+      {calls.length > 0 && (
+        <ToolGroup calls={calls} defaultOpen={view === 'verbose'}>
+          <div className="cd-tools">
+            {calls.map((c) =>
+              canonTool(c.name) === 'Agent' ? (
+                <AgentCard key={c.id} call={c} sub={agentSubs?.[c.id]} view={view} cwd={cwd} onStop={onStopTask} onOpenPreview={onOpenPreview} />
+              ) : (
+                <ToolLine key={c.id} call={c} cwd={cwd} view={view} onOpenPreview={onOpenPreview} />
+              )
+            )}
+          </div>
+        </ToolGroup>
       )}
       {prs.map((u) => <PrChip key={u} url={u} />)}
       {m.content && !streaming && (
