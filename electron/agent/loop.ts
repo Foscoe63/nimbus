@@ -7,6 +7,7 @@ import { streamAnthropicTurn, streamOpenAITurn } from './llm'
 import { buildSystemPrompt } from './prompt'
 import { isAnthropic, providerBase } from './oneshot'
 import { maybeCompact, estimateTokens } from './compact'
+import { stuckFor } from './stuck'
 import { findInstructionFile } from './projectMemory'
 import path from 'path'
 import fsNode from 'fs'
@@ -124,11 +125,22 @@ export function parseTextToolCalls(text: string, names: Set<string>): { calls: A
 // ---------------------------------------------------------------- one provider turn
 async function streamTurn(inst: AgentInstance, set: ToolSet): Promise<{ turn: TurnResult; text: string; calls: TurnResult['toolCalls'] }> {
   const system = buildSystemPrompt(inst)
+  // Idle watchdog: a provider stream that sends nothing for 120s is dead —
+  // abort with a clear error instead of hanging the run forever.
+  const ac = new AbortController()
+  const onOuterAbort = (): void => ac.abort(inst.signal.reason)
+  if (inst.signal.aborted) ac.abort(inst.signal.reason)
+  else inst.signal.addEventListener('abort', onOuterAbort, { once: true })
+  let idleTimer: ReturnType<typeof setTimeout> | undefined
+  const armIdle = (): void => {
+    if (idleTimer) clearTimeout(idleTimer)
+    idleTimer = setTimeout(() => ac.abort(new Error('Provider stream timed out after 120s without sending any data. Check your connection or provider status, then retry.')), 120000)
+  }
   const gate = new TextGate(set.tools.length > 0, (s) => inst.emit({ type: 'text', content: s }))
   const handlers = {
-    onText: (s: string) => gate.push(s),
-    onThinking: (s: string) => inst.emit({ type: 'thinking', content: s }),
-    onRetry: (message: string) => inst.emit({ type: 'notice', level: 'warn', message }),
+    onText: (s: string) => { armIdle(); gate.push(s) },
+    onThinking: (s: string) => { armIdle(); inst.emit({ type: 'thinking', content: s }) },
+    onRetry: (message: string) => { armIdle(); inst.emit({ type: 'notice', level: 'warn', message }) },
     onToolStart: (id: string, name: string) =>
       inst.emitCall({ id, name, input: {}, status: 'pending', startedAt: Date.now() })
   }
@@ -141,9 +153,16 @@ async function streamTurn(inst: AgentInstance, set: ToolSet): Promise<{ turn: Tu
     sessionId: inst.ctx.req.runId,
     tools: set.defs,
     effort: inst.effort,
-    signal: inst.signal
+    signal: ac.signal
   }
-  const turn = isAnthropic(inst.providerId) ? await streamAnthropicTurn(params, handlers) : await streamOpenAITurn(params, handlers)
+  armIdle()
+  let turn: TurnResult
+  try {
+    turn = isAnthropic(inst.providerId) ? await streamAnthropicTurn(params, handlers) : await streamOpenAITurn(params, handlers)
+  } finally {
+    if (idleTimer) clearTimeout(idleTimer)
+    inst.signal.removeEventListener('abort', onOuterAbort)
+  }
   let text = turn.text
   let calls = turn.toolCalls
   if (!calls.length && gate.holding) {
@@ -192,13 +211,17 @@ async function execTool(inst: AgentInstance, set: ToolSet, c: { id: string; name
   inst.toolCount++
   const finish = (status: ToolStatus, output: string, image?: { mime: string; data: string }): { content: string; isError: boolean; image?: { mime: string; data: string } } => {
     call.status = status
-    call.output = spillOrTruncate(inst, c.id, output)
+    const reminder = stuckFor(inst).afterResult(c.name, c.input || {}, status !== 'done')
+    call.output = spillOrTruncate(inst, c.id, reminder ? output + '\n\n[System reminder] ' + reminder : output)
     if (image) call.image = { mime: image.mime }
     call.durationMs = Date.now() - (call.startedAt || Date.now())
     inst.emitCall(call)
     return { content: call.output, isError: status !== 'done', image }
   }
   inst.emitCall(call)
+
+  const blocked = stuckFor(inst).beforeCall(c.name, c.input || {})
+  if (blocked) return finish('error', blocked)
 
   const tool = set.byName.get(c.name)
   if (!tool) {
@@ -367,9 +390,15 @@ export async function runLoop(inst: AgentInstance): Promise<LoopResult> {
     for (;;) {
       if (inst.signal.aborted) return { reason: 'aborted', text: lastText }
       flushInbox()
-      await maybeCompact(inst, false, '')
-      if (step > 0) inst.emit({ type: 'step', index: step })
       const set = collectTools(inst)
+      // Include tool-schema and system-prompt sizes in the compaction estimate:
+      // messages alone undercount badly (the UI pill counts them, hence 91% there
+      // while this check still saw a comfortable margin).
+      const toolsEst = Math.ceil(JSON.stringify(set.defs).length / 4)
+      const sysText = ((inst as any).systemOverride as string | undefined) || inst.def?.systemPrompt || ctx.projectInstructions || ctx.req.systemPrompt || ''
+      const systemEst = Math.ceil(sysText.length / 4)
+      await maybeCompact(inst, false, '', toolsEst + systemEst)
+      if (step > 0) inst.emit({ type: 'step', index: step })
 
       // One provider turn, wrapped in the mods' turn.step chain (memoized so a chain retry cannot double-call the model).
       const stepStreamTurn = async () => {

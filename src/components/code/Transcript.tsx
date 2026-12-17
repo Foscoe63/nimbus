@@ -12,6 +12,7 @@ import { MaskedMarkdown, MaskedText } from '../mods/Masked'
 import { useModMask } from '../mods/useModMask'
 import { ModTree } from '../mods/ModTree'
 import { ToolGroup } from '../chat/ToolGroup'
+import { foldToolOnlyMessages } from '../../lib/segments'
 import { parseAntArtifacts } from '../../lib/antArtifact'
 
 function stripArtifactBlocks(text: string): string {
@@ -220,7 +221,7 @@ export function Transcript({ session, messages, live, view, config, cwd, onViewC
 
   const { byCall, orphans } = useMemo(() => linkAgents(messages, live.subagents), [messages, live.subagents])
   const start = Math.max(0, messages.length - limit)
-  const visible = messages.slice(start)
+  const visible = foldToolOnlyMessages(messages.slice(start))
 
   const onScroll = (): void => {
     const el = scroller.current

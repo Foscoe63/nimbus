@@ -48,6 +48,26 @@ export function upsertToolSegment(m: ChatMessage, call: ToolCall): ChatMessage {
   return syncSegmentMirror({ ...m, segments: segs })
 }
 
+function isToolOnlyMessage(m: ChatMessage): boolean {
+  if (m.role !== 'assistant') return false
+  if ((m.thinking || '').trim()) return false
+  if (messageText(m).trim()) return false
+  return (m.toolCalls && m.toolCalls.length > 0) || (m.segments || []).some((s) => s.kind === 'tools' && s.calls.length > 0)
+}
+
+/** Fold consecutive tool-only assistant messages into one grouped message for display. */
+export function foldToolOnlyMessages(messages: ChatMessage[]): ChatMessage[] {
+  const out: ChatMessage[] = []
+  for (const m of messages) {
+    const prev = out[out.length - 1]
+    if (prev && isToolOnlyMessage(prev) && isToolOnlyMessage(m)) {
+      const calls = [...(prev.toolCalls || []), ...(m.toolCalls || [])]
+      out[out.length - 1] = { ...prev, content: '', toolCalls: calls, segments: [{ kind: 'tools', calls }] }
+    } else out.push(m)
+  }
+  return out
+}
+
 /** Plain text of a message (segments joined, or legacy content). */
 export function messageText(m: ChatMessage): string {
   if (m.segments && m.segments.length) return m.segments.map((s) => (s.kind === 'text' ? s.text : '')).join('')
