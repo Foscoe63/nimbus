@@ -384,3 +384,8 @@ Transcripts no longer list every tool call. Consecutive calls collapse into one 
 Verification: typecheck clean; packaged CDP both modes (summary text exact, collapsed=0 rows, expand reveals 4 chips in Chat; Code summary asserted, same component). Installed /Applications/Nimbus.app asar sha256 5c4f790f... matches dist (pre-release build).
 
 Release v0.9.0 (2026-12-16): sections 28-31 shipped. Installed /Applications/Nimbus.app app.asar sha256 ba0a9a5f... matches dist; GitHub release v0.9.0 published.
+
+## 32. Interleaved commentary between tool groups (2026-12-15, local build, uncommitted)
+
+Transcript now matches OpenCode: commentary text stays between tool-call groups instead of all text lumped before one summary. ChatMessage gained optional segments (text | tools runs, shared/types + src/lib/segments.ts with legacy mirror sync: content=joined text, toolCalls=flattened - old consumers untouched). Both streaming engines (code useAgentRun text/tool_call handlers, chat useChatEngine flush) append into ordered segments live; Code Transcript and Chat AssistantMessage render segments in order (text via existing markdown/artifact paths, tools via ToolGroup); buildHistory expands segments into pseudo-messages so provider history/context estimates are unchanged. Legacy messages without segments render as before.
+Verification: typecheck clean; packaged CDP in BOTH modes with segmented seed data - DOM order is exactly text -> Ran 1 command -> text -> Read 2 files -> text -> Edited 1 file -> text (screenshot-verified in Chat). Installed /Applications/Nimbus.app asar sha256 78a1ea7b... matches dist. Uncommitted on top of v0.9.0.
