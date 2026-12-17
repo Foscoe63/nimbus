@@ -28,9 +28,14 @@ export interface ToolCall {
   durationMs?: number
 }
 
+export type MessageSegment =
+  | { kind: 'text'; text: string }
+  | { kind: 'tools'; calls: ToolCall[] }
+
 export interface ChatMessage {
   role: Role
   content: string
+  segments?: MessageSegment[]
   id?: string
   ts?: number
   toolCalls?: ToolCall[] // on assistant messages

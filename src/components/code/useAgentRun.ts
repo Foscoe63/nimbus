@@ -9,6 +9,7 @@ import type {
   QuestionRequest, SubagentStatus, TaskItem, TodoItem, ToolCall
 } from '../../lib/types'
 import { activeContext, buildHistory, canonTool, contextWindowFor, estimateContextTokens, estimateTokens, isEditTool, isHtmlPath, isInFlight, isSvgPath, slugify, titleFromPrompt, toolFilePath } from './util'
+import { appendTextSegment, upsertToolSegment } from '../../lib/segments'
 
 export interface SubItem { kind: 'text' | 'thinking' | 'tool'; text?: string; call?: ToolCall }
 export interface SubagentState {
@@ -186,13 +187,10 @@ function upsertCall(rec: Rec, call: ToolCall): void {
     const prev = m.toolCalls![found.ci]
     const merged: ToolCall = { ...prev, ...call, input: { ...(prev.input || {}), ...(call.input || {}) }, startedAt: started ?? prev.startedAt, durationMs: dur ?? prev.durationMs }
     if (call.output === undefined && prev.output !== undefined) merged.output = prev.output
-    const cs = m.toolCalls!.slice()
-    cs[found.ci] = merged
-    rec.work[found.mi] = { ...m, toolCalls: cs }
+    rec.work[found.mi] = upsertToolSegment(m, merged)
   } else {
     const i = ensureAssistant(rec)
-    const m = rec.work[i]
-    rec.work[i] = { ...m, toolCalls: [...(m.toolCalls || []), { ...call, startedAt: started, durationMs: dur }] }
+    rec.work[i] = upsertToolSegment(rec.work[i], { ...call, startedAt: started, durationMs: dur })
   }
   rec.dirtyMsgs = true
   const c = canonTool(call.name)
@@ -273,7 +271,7 @@ function onEvent(rec: Rec, runId: string, e: AgentEvent): void {
   switch (e.type) {
     case 'text': {
       const i = ensureAssistant(rec)
-      rec.work[i] = { ...rec.work[i], content: rec.work[i].content + e.content }
+      rec.work[i] = appendTextSegment(rec.work[i], e.content)
       rec.dirtyMsgs = true
       commit(rec, { stepLabel: null }, false)
       persist(rec)

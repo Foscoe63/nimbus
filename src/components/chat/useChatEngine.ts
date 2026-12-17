@@ -4,6 +4,7 @@ import type {
   AgentEvent, AppConfig, ChatMessage, Conversation, PermissionRequest, PlanRequest, Project, QuestionRequest, ToolCall
 } from '../../lib/types'
 import { buildSystemPrompt } from '../../lib/systemPrompt'
+import { appendTextSegment, upsertToolSegment } from '../../lib/segments'
 import { ERROR_PREFIX, isErrorMessage, stripThinking } from './util'
 
 export interface ConvInteraction {
@@ -174,8 +175,14 @@ export function useChatEngine(deps: EngineDeps) {
           (c) => {
             const msgs = c.messages.slice()
             const i = msgs.findIndex((m) => m.id === placeholder.id)
-            if (i >= 0) msgs[i] = { ...msgs[i], content: msgs[i].content + add, thinking: th, toolCalls: tcs }
-            else if (add || th || tcs) msgs.push({ ...placeholder, content: add, thinking: th, toolCalls: tcs })
+            const applySegs = (m: ChatMessage): ChatMessage => {
+              let out = m
+              if (add) out = appendTextSegment(out, add)
+              if (tcs) for (const tc of tcs) out = upsertToolSegment(out, tc)
+              return { ...out, thinking: th }
+            }
+            if (i >= 0) msgs[i] = applySegs(msgs[i])
+            else if (add || th || tcs) msgs.push(applySegs({ ...placeholder }))
             return { ...c, messages: msgs, updatedAt: Date.now() }
           },
           false

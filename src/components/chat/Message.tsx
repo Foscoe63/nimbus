@@ -227,7 +227,7 @@ function AssistantMessage(p: MessageProps) {
       <div className="ch-assistant-body">
         {waiting && <TypingIndicator />}
         {!err && thinking && <Thinking text={thinking} open={streaming && split.open && !split.answer} />}
-        {!err && message.toolCalls && message.toolCalls.length > 0 && (
+        {!err && !message.segments?.length && message.toolCalls && message.toolCalls.length > 0 && (
           <ToolGroup calls={message.toolCalls}>
             <div className="ch-tools">
               {message.toolCalls.map((tc) => <ToolChip key={tc.id} tc={tc} />)}
@@ -240,6 +240,20 @@ function AssistantMessage(p: MessageProps) {
             <div className="ch-error-text">{answerText}</div>
             <Button size="sm" icon={<RotateCw size={13} />} disabled={busy} onClick={() => p.onRetry(index)}>Retry</Button>
           </div>
+        ) : message.segments && message.segments.length > 0 ? (
+          <>
+            {message.segments.map((s, si) =>
+              s.kind === 'text' ? (
+                s.text.trim() ? <AssistantAnswer key={si} text={s.text} streaming={streaming} /> : null
+              ) : (
+                <ToolGroup key={si} calls={s.calls}>
+                  <div className="ch-tools">
+                    {s.calls.map((tc) => <ToolChip key={tc.id} tc={tc} />)}
+                  </div>
+                </ToolGroup>
+              )
+            )}
+          </>
         ) : (
           <AssistantAnswer text={answerText} streaming={streaming} />
         )}

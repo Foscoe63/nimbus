@@ -166,7 +166,13 @@ function digestTool(c: ToolCall): string {
 /** History sent to the engine: text-only turns (tool activity folded into a short digest), after the last clear/compact. */
 export function buildHistory(messages: ChatMessage[]): ChatMessage[] {
   const out: ChatMessage[] = []
+  const flat: ChatMessage[] = []
   for (const m of activeContext(messages)) {
+    if (m.role === 'assistant' && m.segments && m.segments.length > 0) {
+      for (const s of m.segments) flat.push(s.kind === 'text' ? { ...m, content: s.text, toolCalls: undefined, segments: undefined } : { ...m, content: '', toolCalls: s.calls, segments: undefined })
+    } else flat.push(m)
+  }
+  for (const m of flat) {
     const id = m.id || ''
     if (m.role === 'tool') continue
     if (m.role === 'system') {

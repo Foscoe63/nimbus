@@ -100,24 +100,39 @@ const MessageView = memo(function MessageView({ m, view, cwd, agentSubs, streami
   const calls = m.toolCalls || []
   const prs = prUrlsOf(m)
   const showThink = (view === 'thinking' || view === 'verbose') && !!m.thinking
+  const renderCalls = (cs: typeof calls): React.ReactNode => (
+    <div className="cd-tools">
+      {cs.map((c) =>
+        canonTool(c.name) === 'Agent' ? (
+          <AgentCard key={c.id} call={c} sub={agentSubs?.[c.id]} view={view} cwd={cwd} onStop={onStopTask} onOpenPreview={onOpenPreview} />
+        ) : (
+          <ToolLine key={c.id} call={c} cwd={cwd} view={view} onOpenPreview={onOpenPreview} />
+        )
+      )}
+    </div>
+  )
   return (
     <div className="cd-msg cd-assistant">
       {showThink && <Thinking text={m.thinking!} defaultOpen={view === 'verbose'} />}
-      {m.content && (
-        <MaskedMarkdown component="AssistantMessage" text={stripArtifactBlocks(m.content)} enabled={!streaming} className="cd-prose cd-response" />
-      )}
-      {calls.length > 0 && (
-        <ToolGroup calls={calls} defaultOpen={view === 'verbose'}>
-          <div className="cd-tools">
-            {calls.map((c) =>
-              canonTool(c.name) === 'Agent' ? (
-                <AgentCard key={c.id} call={c} sub={agentSubs?.[c.id]} view={view} cwd={cwd} onStop={onStopTask} onOpenPreview={onOpenPreview} />
-              ) : (
-                <ToolLine key={c.id} call={c} cwd={cwd} view={view} onOpenPreview={onOpenPreview} />
-              )
-            )}
-          </div>
-        </ToolGroup>
+      {m.segments && m.segments.length > 0 ? (
+        <>
+          {m.segments.map((s, si) =>
+            s.kind === 'text' ? (
+              s.text.trim() ? <MaskedMarkdown key={si} component="AssistantMessage" text={stripArtifactBlocks(s.text)} enabled={!streaming} className="cd-prose cd-response" /> : null
+            ) : (
+              <ToolGroup key={si} calls={s.calls} defaultOpen={view === 'verbose'}>{renderCalls(s.calls)}</ToolGroup>
+            )
+          )}
+        </>
+      ) : (
+        <>
+          {m.content && (
+            <MaskedMarkdown component="AssistantMessage" text={stripArtifactBlocks(m.content)} enabled={!streaming} className="cd-prose cd-response" />
+          )}
+          {calls.length > 0 && (
+            <ToolGroup calls={calls} defaultOpen={view === 'verbose'}>{renderCalls(calls)}</ToolGroup>
+          )}
+        </>
       )}
       {prs.map((u) => <PrChip key={u} url={u} />)}
       {m.content && !streaming && (
