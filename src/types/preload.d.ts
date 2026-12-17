@@ -187,6 +187,7 @@ coworkApply(sessionId: string): Promise<{ applied: string[]; skipped: string[]; 
   artifactKvSet(id: string, key: string, value: unknown): Promise<boolean>
   artifactKvDelete(id: string, key: string): Promise<boolean>
   artifactKvKeys(id: string): Promise<string[]>
+  logRenderer(level: string, message: string): Promise<void>
   voiceStatus(): Promise<VoiceStatusInfo>
   voiceVoices(): Promise<{ name: string; lang: string }[]>
   voiceTranscribe(wav: ArrayBuffer, opts?: { language?: string; model?: string }): Promise<{ text: string; engine: string }>

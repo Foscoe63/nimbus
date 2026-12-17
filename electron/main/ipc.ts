@@ -236,6 +236,12 @@ export function registerIpc(): void {
   h('sim:install', (_e, udid: string, appPath: string) => simInstall(udid, appPath))
   h('sim:launch', (_e, udid: string, bundleId: string) => simLaunch(udid, bundleId))
   h('sim:open-url', (_e, udid: string, url: string) => simOpenUrl(udid, url))
+  h('log:renderer', (_e, level: string, message: string) => {
+    const msg = String(message || '').slice(0, 4000)
+    if (level === 'error') log.error('[renderer]', msg)
+    else if (level === 'warn') log.warn('[renderer]', msg)
+    else log.info('[renderer]', msg)
+  })
   h('voice:status', () => voiceStatus(getConfigSync().capabilities.voice?.whisperModel))
   h('voice:voices', () => listVoices())
   h('voice:transcribe', (_e, data: ArrayBuffer | Uint8Array, opts?: { language?: string; model?: string }) => transcribeWav(Buffer.from(data as any), opts || {}))

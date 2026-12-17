@@ -6,6 +6,7 @@ import { PROVIDERS_INFO } from './lib/providers'
 import { applyAppearance, watchSystemAppearance } from './lib/appearance'
 import { ConfirmDialog, ToastHost, toast } from './components/common'
 import { SettingsModal } from './components/settings'
+import { ErrorBoundary } from './components/common/ErrorBoundary'
 import { initModsStore, runModCommand, useActiveModPane, useModsInfo } from './components/mods/store'
 import { ModsOverlay } from './components/mods/ModsChrome'
 import { CodeMode, type PaneTab } from './components/code'
@@ -1160,6 +1161,7 @@ function MainWindow() {
     if (loc.mode === 'chat') {
       if (activeChat) {
         return (
+          <ErrorBoundary label="Chat view">
           <ChatView
             key={activeChat.id}
             ref={composerRef}
@@ -1190,6 +1192,7 @@ function MainWindow() {
             onToggleMemory={toggleMemory}
             onWarn={warn}
           />
+          </ErrorBoundary>
         )
       }
       return (
@@ -1304,6 +1307,7 @@ function MainWindow() {
         {mainContent}
         {codeMounted && (
           <div className={'code-host' + (loc.mode === 'code' && !loc.page ? '' : ' is-hidden')}>
+            <ErrorBoundary label="Code view">
             <CodeMode
               config={config}
               session={activeCode}
@@ -1318,6 +1322,7 @@ function MainWindow() {
               onOpenSettings={openSettings}
               onRequestModels={(pid) => void loadModels(pid)}
             />
+            </ErrorBoundary>
           </div>
         )}
         {sideChat.open && (

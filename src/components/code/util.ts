@@ -41,8 +41,12 @@ export function slugify(s: string): string {
   return out || 'session-' + Math.random().toString(36).slice(2, 6)
 }
 
+// Keep in sync with src/lib/estimate.ts (CJK-aware token estimate).
 export function estimateTokens(text: string): number {
-  return Math.ceil((text || '').length / 4)
+  const s = text || ''
+  if (!s) return 0
+  const cjk = s.match(/[\u1100-\u11ff\u2e80-\u9fff\uac00-\ud7af\uf900-\ufaff]/g)?.length || 0
+  return cjk + Math.ceil((s.length - cjk) / 4)
 }
 
 export function fmtTokens(n: number): string {

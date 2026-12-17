@@ -6,6 +6,17 @@ import type { AppConfig, Conversation, Project, ProviderConfig } from '../shared
 
 export type { AppConfig, Conversation, Project, ProviderConfig }
 
+/** Atomic JSON write (temp + rename) so a crash mid-write can never corrupt the file. */
+async function writeJsonAtomic(file: string, value: unknown): Promise<void> {
+  const tmp = file + '.tmp-' + process.pid
+  await fs.writeFile(tmp, JSON.stringify(value, null, 2), 'utf8')
+  await fs.rename(tmp, file)
+}
+
+async function backupFile(file: string): Promise<void> {
+  try { await fs.copyFile(file, file + '.bak') } catch { /* no previous file yet */ }
+}
+
 let persist = true
 let cfgCache: AppConfig | null = null
 let convosCache: Conversation[] | null = null
@@ -50,7 +61,7 @@ export function readConfigSync(): AppConfig | null {
 export async function saveConfig(next: AppConfig): Promise<AppConfig> {
   cfgCache = mergeConfig(next)
   persist = cfgCache.privacy.localConversations !== false
-  await fs.writeFile(cfgPath(), JSON.stringify(cfgCache, null, 2), 'utf8')
+  await writeJsonAtomic(cfgPath(), cfgCache)
   return cfgCache
 }
 
@@ -88,7 +99,7 @@ async function readListWithFallback<T>(primary: string, fallbackName: string): P
   if (path.resolve(fallback) === path.resolve(primary)) return list
   const orphaned = await readJsonList<T>(fallback)
   if (!orphaned.length) return list
-  try { await fs.mkdir(path.dirname(primary), { recursive: true }); await fs.writeFile(primary, JSON.stringify(orphaned, null, 2), 'utf8') } catch { /* the fallback list stays usable in memory */ }
+  try { await fs.mkdir(path.dirname(primary), { recursive: true }); await writeJsonAtomic(primary, orphaned) } catch { /* the fallback list stays usable in memory */ }
   return orphaned
 }
 
@@ -102,7 +113,7 @@ export function getConversationsSync(): Conversation[] {
 }
 export async function saveConversations(list: Conversation[]): Promise<void> {
   convosCache = list
-  if (persist) { await fs.mkdir(path.dirname(convoPath()), { recursive: true }); await fs.writeFile(convoPath(), JSON.stringify(list, null, 2), 'utf8') }
+  if (persist) { await fs.mkdir(path.dirname(convoPath()), { recursive: true }); await backupFile(convoPath()); await writeJsonAtomic(convoPath(), list) }
 }
 export async function upsertConversation(conv: Conversation): Promise<Conversation[]> {
   const list = await loadConversations()
@@ -138,7 +149,7 @@ export async function loadProjects(): Promise<Project[]> {
 }
 async function saveProjects(list: Project[]): Promise<void> {
   projectsCache = list
-  if (persist) { await fs.mkdir(path.dirname(projectsPath()), { recursive: true }); await fs.writeFile(projectsPath(), JSON.stringify(list, null, 2), 'utf8') }
+  if (persist) { await fs.mkdir(path.dirname(projectsPath()), { recursive: true }); await backupFile(projectsPath()); await writeJsonAtomic(projectsPath(), list) }
 }
 export async function upsertProject(p: Project): Promise<Project[]> {
   const list = await loadProjects()

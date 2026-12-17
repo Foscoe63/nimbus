@@ -12,6 +12,7 @@
     "typecheck:node": "tsc --noEmit -p tsconfig.node.json --composite false",
     "typecheck:web": "tsc --noEmit -p tsconfig.json --composite false",
     "typecheck": "npm run typecheck:node && npm run typecheck:web",
+    "test": "node tests/run.mjs",
     "dist:app": "electron-vite build && electron-builder --mac --arm64 --dir",
     "dist": "electron-vite build && electron-builder --mac --arm64"
   },

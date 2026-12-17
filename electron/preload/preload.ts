@@ -189,6 +189,7 @@ const api: NimbusApi = {
   artifactKvSet: (id, key, value) => invoke('artifact:kv-set', id, key, value),
   artifactKvDelete: (id, key) => invoke('artifact:kv-delete', id, key),
   artifactKvKeys: (id) => invoke('artifact:kv-keys', id),
+  logRenderer: (level, message) => invoke('log:renderer', level, message),
   voiceStatus: () => invoke('voice:status'),
   voiceVoices: () => invoke('voice:voices'),
   voiceTranscribe: (wav, opts) => invoke('voice:transcribe', wav, opts),

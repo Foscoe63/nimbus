@@ -4,18 +4,19 @@ import type { LoopMessage } from './types'
 import { isAnthropic, oneShot } from './oneshot'
 import { truncateMiddle } from './tools/util'
 import { modsBridge } from '../mods/bridge'
+import { estimateTextTokens } from '../../src/lib/estimate'
 
 export const COMPACT_THRESHOLD = 0.8
 const KEEP_TAIL = 6
 
 export function estimateTokens(system: string, messages: LoopMessage[]): number {
-  let chars = system.length
+  let tokens = estimateTextTokens(system)
   for (const m of messages) {
-    chars += m.content.length
-    if (m.toolCalls) chars += JSON.stringify(m.toolCalls).length
-    if (m.attachments) for (const a of m.attachments) chars += a.kind === 'image' ? 4000 : a.data.length
+    tokens += estimateTextTokens(m.content)
+    if (m.toolCalls) tokens += estimateTextTokens(JSON.stringify(m.toolCalls))
+    if (m.attachments) for (const a of m.attachments) tokens += a.kind === 'image' ? 4000 : estimateTextTokens(a.data)
   }
-  return Math.ceil(chars / 4)
+  return tokens
 }
 
 const WINDOW_TABLE: Array<[RegExp, number]> = [
@@ -51,11 +52,11 @@ function render(m: LoopMessage): string {
 }
 
 /** Summarise everything but the last few turns into one message. Returns true if it compacted. */
-export async function maybeCompact(inst: AgentInstance, force: boolean, system = ''): Promise<boolean> {
+export async function maybeCompact(inst: AgentInstance, force: boolean, system = '', estBase = 0): Promise<boolean> {
   const hooks = inst.ctx.effectiveHooks || inst.ctx.deps.config().hooks
   const msgs = inst.messages
   if (msgs.length < 8 && !force) return false
-  const est = Math.max(estimateTokens(system, msgs), inst.lastInputTokens)
+  const est = Math.max(estimateTokens(system, msgs) + estBase, inst.lastInputTokens)
   const threshold = inst.ctx.deps.config().compactThreshold ?? COMPACT_THRESHOLD
   if (!force && est < contextWindow(inst) * threshold) return false
   let cut = msgs.length - KEEP_TAIL
@@ -66,7 +67,7 @@ export async function maybeCompact(inst: AgentInstance, force: boolean, system =
   const { fireHooks, hookPayloadBase } = await import('./hooks')
   await fireHooks(hooks, 'PreCompact', { ...hookPayloadBase(inst, inst.ctx.req.runId, inst.def?.name), message_count: head.length }, inst.emit, inst.ctx.hookWarned)
   const tokensBefore = est
-  const compacted = await modsBridge.sessionCompact({ trigger: force ? 'manual' : 'auto', ...(inst.isRoot ? {} : { agentId: inst.id }) }, async () => {
+  const execCompact = async (): Promise<{ tokensBefore: number; tokensAfter: number } | { skip: true }> => {
   let transcript = head.map(render).join('\n\n')
   if (transcript.length > 80000) transcript = transcript.slice(0, 30000) + '\n… [middle omitted] …\n' + transcript.slice(transcript.length - 50000)
   let summary: string
@@ -89,8 +90,16 @@ export async function maybeCompact(inst: AgentInstance, force: boolean, system =
   if (!summary) return { skip: true }
   inst.messages = [{ role: 'user', content: '[Summary of the earlier part of this conversation, generated automatically to free up context]\n\n' + summary }, ...tail]
   inst.lastInputTokens = 0
-  return { tokensBefore, tokensAfter: estimateTokens(system, inst.messages) }
-  })
+  return { tokensBefore, tokensAfter: estimateTokens(system, inst.messages) + estBase }
+  }
+  // Mods may observe/wrap compaction, but a misbehaving mod must never block it:
+  // if the bridge throws (or a mod never calls next), run the summarizer directly.
+  let compacted: any
+  try {
+    compacted = await modsBridge.sessionCompact({ trigger: force ? 'manual' : 'auto', ...(inst.isRoot ? {} : { agentId: inst.id }) }, execCompact)
+  } catch {
+    compacted = inst.messages !== msgs ? { tokensBefore, tokensAfter: estimateTokens(system, inst.messages) + estBase } : await execCompact().catch(() => null)
+  }
   if (!compacted || typeof compacted.tokensAfter !== 'number') return false
   await fireHooks(hooks, 'PostCompact', { ...hookPayloadBase(inst, inst.ctx.req.runId, inst.def?.name), message_count: head.length }, inst.emit, inst.ctx.hookWarned)
   inst.emit({ type: 'notice', level: 'info', message: 'Context was getting full, so earlier turns were summarised (' + head.length + ' messages).' })

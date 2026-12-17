@@ -450,6 +450,10 @@ html.is-quick, html.is-quick body { background: transparent; }
 .ch-artifact-chip-title { font-size: var(--fs-md); font-weight: 600; }
 .ch-artifact-chip-meta { font-size: var(--fs-sm); color: var(--c-muted); }
 .ch-artifact-chip-go { color: var(--c-faint); flex: none; }
+.eb-fallback { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 32px; color: var(--c-text); }
+.eb-fallback h3 { margin: 0; font-size: var(--fs-lg); }
+.eb-fallback-msg { color: var(--c-danger); font-family: var(--font-code); font-size: var(--fs-sm); word-break: break-word; margin: 0; }
+.eb-fallback-hint { color: var(--c-muted); font-size: var(--fs-sm); margin: 0; }
 .cd-toolgroup { margin: 2px 0 6px; }
 .cd-toolgroup-head { display: flex; align-items: center; gap: 6px; width: 100%; background: none; border: 0; color: var(--c-muted); font: inherit; font-size: var(--fs-md); padding: 3px 2px; cursor: pointer; text-align: left; border-radius: var(--r-row); }
 .cd-toolgroup-head:hover { background: var(--c-row-hover); color: var(--c-text); }
