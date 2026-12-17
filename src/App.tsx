@@ -1070,11 +1070,15 @@ function MainWindow() {
   const accel = (id: string): string => accelFor(id, config.desktop.shortcuts)
 
   const pickModel = (providerId: string, model: string): void => {
-    updateConfig((c) => ({ ...c, defaults: { ...c.defaults, providerId, model } }))
+    // A pick inside an open chat is a per-session override: it must stick to
+    // that conversation only, not rewrite the global default (which new
+    // sessions seed from). Only Home-screen picks (no active chat) seed defaults.
     const id = locRef.current.chatId
     if (id && locRef.current.mode === 'chat') {
       setConvs((l) => l.map((c) => (c.id === id ? { ...c, providerId, model } : c)))
       persist(id)
+    } else {
+      updateConfig((c) => ({ ...c, defaults: { ...c.defaults, providerId, model } }))
     }
   }
   const pickEffort = (effort: Effort): void => {
