@@ -76,7 +76,7 @@ export const DEFAULT_CONFIG: AppConfig = {
     },
     onThisComputer: { permissionRequests: 'unfocused', questions: 'unfocused', taskComplete: 'unfocused' }
   },
-  privacy: { localConversations: true, telemetry: false },
+  privacy: { localConversations: true },
   wellbeing: {
     reduceMotion: false,
     breakReminders: { enabled: false, everyMinutes: 60 },
@@ -89,8 +89,6 @@ export const DEFAULT_CONFIG: AppConfig = {
     unrelatedTask: 'ask',
     autoPRs: false,
     prAsDraft: true,
-    autoFixPRs: false,
-    autoArchiveAfterPR: false,
     autoMemory: true,
     outputStyle: 'default',
     branchPrefix: 'nimbus',
@@ -121,6 +119,7 @@ export const DEFAULT_CONFIG: AppConfig = {
     menuBar: true,
     askWhereToSave: true,
     storageFolder: '',
+    compactionThreshold: 80,
     broadcastMode: false,
     openLinksInBuiltInBrowser: false,
     enterSendsMessage: true,

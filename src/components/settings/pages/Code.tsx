@@ -296,8 +296,8 @@ export function CodePage({ ctx }: { ctx: PageCtx }) {
       </Section>
 
       <Section title="Pull requests">
-        <SRow title="Open pull requests automatically" kw="gh github" description="Open a pull request after Nimbus pushes changes. Uses the GitHub CLI (gh) on this Mac." control={<Toggle checked={c.autoPRs} label="Open pull requests automatically" onChange={tg('autoPRs')} />} />
-        <SRow indent={1} disabled={!c.autoPRs} title="Open as draft" description="Pull requests Nimbus opens start as drafts instead of ready for review." control={<Toggle checked={c.prAsDraft} disabled={!c.autoPRs} label="Open as draft" onChange={tg('prAsDraft')} />} />
+        <SRow title="Draft pull-request text" kw="gh github pr" description="When Nimbus proposes code changes, it finishes with a ready-to-paste pull request title and description. You open the PR yourself." control={<Toggle checked={c.autoPRs} label="Draft pull-request text" onChange={tg('autoPRs')} />} />
+        <SRow indent={1} disabled={!c.autoPRs} title="Prefix as draft" description="Prefixes the suggested pull-request title with [Draft]." control={<Toggle checked={c.prAsDraft} disabled={!c.autoPRs} label="Prefix as draft" onChange={tg('prAsDraft')} />} />
       </Section>
 
       <Section title={<span className="st-title-badge">Tools Nimbus can use {L}</span>}>

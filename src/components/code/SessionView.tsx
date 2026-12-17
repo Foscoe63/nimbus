@@ -162,6 +162,7 @@ export function SessionView(p: SessionViewProps) {
   const doCompact = async (): Promise<void> => {
     const ok = await compactSession(session.id)
     if (ok) toast({ title: 'Conversation compacted', kind: 'success', duration: 2500 })
+    else toast({ title: 'Could not compact', body: 'See the notice in the transcript.', kind: 'error', duration: 4000 })
   }
 
   const rename = (v: string): void => {

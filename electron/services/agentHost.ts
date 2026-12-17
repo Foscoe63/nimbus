@@ -4,7 +4,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import type { MemoryItem, SkillInfo } from '../../shared/types'
-import { getConfigSync, saveConfig } from '../store'
+import { getConfigSync, getConversationsSync, saveConfig } from '../store'
 import type { Memo } from '../agent/permissions'
 import { AgentHost } from '../agent/host'
 import { modHost } from '../mods/host'
@@ -33,7 +33,13 @@ import { log } from './log'
 export const mcpManager = new McpManager()
 
 export function skillDirs(): string[] {
-  return [path.join(app.getPath('userData'), 'skills'), path.join(os.homedir(), '.nimbus', 'skills'), path.join(os.homedir(), '.claude', 'skills')]
+  return [
+    path.join(app.getPath('userData'), 'skills'),
+    path.join(os.homedir(), '.nimbus', 'skills'),
+    path.join(os.homedir(), '.claude', 'skills'),
+    path.join(os.homedir(), '.agents', 'skills'),
+    path.join(os.homedir(), '.config', 'opencode', 'skills')
+  ]
 }
 
 /** Roots whose skills may be deleted (imported ~/.claude skills are read-only discoveries). */
@@ -250,6 +256,25 @@ export const agentHost: AgentHost = new AgentHost({
   computer: electronComputerDriver,
   simulator: simulatorDriver,
   artifactsDir: () => artifactsDir(),
+  searchChats: (query: string, excludeConversationId?: string): string => {
+    const words = query.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 3)
+    if (!words.length) return ''
+    const scored: Array<{ score: number; text: string; title: string }> = []
+    for (const c of getConversationsSync()) {
+      if (c.id === excludeConversationId) continue
+      for (const m of c.messages || []) {
+        if (m.role !== 'user' && m.role !== 'assistant') continue
+        const body = (m.content || '').trim()
+        if (!body) continue
+        const lower = body.toLowerCase()
+        const score = words.reduce((n, w) => n + (lower.includes(w) ? 1 : 0), 0)
+        if (score >= 2) scored.push({ score, text: body.slice(0, 300), title: c.title || 'Untitled' })
+      }
+    }
+    if (!scored.length) return ''
+    scored.sort((a, b) => b.score - a.score)
+    return '# Relevant excerpts from past chats\n' + scored.slice(0, 3).map((s) => '- (' + s.title + ') ' + s.text).join('\n')
+  },
   appDataDir: app.getPath('userData'),
   configPath: path.join(app.getPath('userData'), 'nimbus-config.json'),
   homeDir: os.homedir(),
@@ -281,6 +306,11 @@ export const agentHost: AgentHost = new AgentHost({
       allowedSites: c.capabilities.allowedSites,
       autoMemory: c.code.autoMemory,
       useMemory: c.yourNimbus.memory.useMemory,
+      compactThreshold: Math.min(0.95, Math.max(0.5, (c.desktop.compactionThreshold ?? 80) / 100)),
+      generateFromChats: c.yourNimbus.memory.generateFromChats,
+      memoryIncludeSensitive: c.yourNimbus.memory.includeSensitive,
+      searchChats: c.yourNimbus.memory.searchChats,
+      scheduledTaskNotify: c.notifications.events.scheduledTasks !== false,
       worktreeLocation: c.code.worktreeLocation,
       branchPrefix: c.code.branchPrefix,
       outputStyle: c.code.outputStyle,

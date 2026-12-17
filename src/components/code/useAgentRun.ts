@@ -8,7 +8,7 @@ import type {
   AgentEvent, AgentRunRequest, AppConfig, Attachment, ChatMessage, Conversation, PermissionRequest, PlanRequest,
   QuestionRequest, SubagentStatus, TaskItem, TodoItem, ToolCall
 } from '../../lib/types'
-import { activeContext, buildHistory, canonTool, contextWindowFor, estimateContextTokens, estimateTokens, isEditTool, isInFlight, slugify, titleFromPrompt } from './util'
+import { activeContext, buildHistory, canonTool, contextWindowFor, estimateContextTokens, estimateTokens, isEditTool, isHtmlPath, isInFlight, isSvgPath, slugify, titleFromPrompt, toolFilePath } from './util'
 
 export interface SubItem { kind: 'text' | 'thinking' | 'tool'; text?: string; call?: ToolCall }
 export interface SubagentState {
@@ -63,7 +63,7 @@ export const EMPTY_LIVE: LiveState = {
   pendingPersist: false, persistedAt: 0
 }
 
-interface Host { onSessionChange(c: Conversation): void; config: AppConfig; sessions: Conversation[] }
+interface Host { onSessionChange(c: Conversation): void; config: AppConfig; sessions: Conversation[]; onAutoOpenFile?(path: string): void }
 let host: Host | null = null
 export function setHost(h: Host): void { host = h }
 
@@ -286,10 +286,16 @@ function onEvent(rec: Rec, runId: string, e: AgentEvent): void {
       commit(rec, {}, false)
       break
     }
-    case 'tool_call':
+    case 'tool_call': {
+      const prevDone = rec.work.some((m) => (m.toolCalls || []).some((t) => t.id === e.call.id && t.status === 'done'))
       upsertCall(rec, e.call)
+      if (!prevDone && e.call.status === 'done' && host?.config.capabilities.autoOpenFiles && host.config.capabilities.browserTools && (canonTool(e.call.name) === 'Write' || canonTool(e.call.name) === 'Edit')) {
+        const fp = toolFilePath(e.call)
+        if (fp && (isHtmlPath(fp) || isSvgPath(fp))) host.onAutoOpenFile?.(fp)
+      }
       persist(rec)
       break
+    }
     case 'permission':
       commit(rec, { permissions: [...rec.state.permissions.filter((p) => p.id !== e.request.id), e.request] })
       setStatus(rec, 'waiting')
@@ -415,15 +421,28 @@ function transcriptForSummary(messages: ChatMessage[]): string {
 }
 
 export async function compactSession(sessionId: string, how: 'manual' | 'auto' = 'manual'): Promise<boolean> {
-  const rec = recs.get(sessionId)
-  if (!rec || !host) return false
+  if (!host) return false
+  let rec = recs.get(sessionId)
+  if (!rec) {
+    const found = host.sessions.find((s) => s.id === sessionId)
+    if (!found) return false
+    rec = ensureRec(found)
+  }
   const conv = latestConv(rec)
   const cfg = host.config
   const pc = cfg.providers[conv.providerId]
   const text = transcriptForSummary(rec.work)
-  if (!text.trim()) return false
+  if (!text.trim()) {
+    addSystem(rec, 'notice:warn:', 'Nothing to compact yet — this conversation is too short.')
+    commit(rec, {})
+    persist(rec, true)
+    return false
+  }
   commit(rec, { prepping: how === 'auto' ? 'Context is nearly full — compacting…' : 'Compacting conversation…' })
   const summary = await new Promise<string>((resolve) => {
+    let done = false
+    const finish = (v: string): void => { if (!done) { done = true; resolve(v) } }
+    const timer = setTimeout(() => finish(''), 120000)
     let acc = ''
     api.sendChat(
       {
@@ -432,8 +451,8 @@ export async function compactSession(sessionId: string, how: 'manual' | 'auto' =
       },
       (c) => {
         if (c.type === 'delta') acc += c.content
-        else if (c.type === 'error') resolve('')
-        else resolve(acc)
+        else if (c.type === 'error') { clearTimeout(timer); finish('') }
+        else { clearTimeout(timer); finish(acc) }
       }
     )
   })
@@ -491,7 +510,7 @@ async function launch(rec: Rec): Promise<void> {
   if (getAutoCompact() && rec.work.length > 3) {
     const s = latestConv(rec)
     const u = contextUsage(rec.work, s.providerId, s.model)
-    if (u.ratio >= 0.8) await compactSession(rec.state.sessionId, 'auto')
+    if (u.ratio >= ((host.config.desktop.compactionThreshold ?? 80) / 100)) await compactSession(rec.state.sessionId, 'auto')
   }
   const runId = uid()
   const sess = latestConv(rec)

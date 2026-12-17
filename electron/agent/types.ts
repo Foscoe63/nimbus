@@ -140,6 +140,12 @@ export interface CoreConfig {
   dynamicWorkflows: boolean
   /** context window override (tokens) */
   contextWindow?: number
+  /** auto-compact trigger as a fraction of the context window (from Settings → Desktop app) */
+  compactThreshold?: number
+  generateFromChats?: boolean
+  memoryIncludeSensitive?: boolean
+  searchChats?: boolean
+  scheduledTaskNotify?: boolean
   maxAgentSteps: number
   sandbox: 'off' | 'sandbox' | 'strict'
   autoBestModel: boolean
@@ -246,6 +252,8 @@ export interface AgentDeps {
   homeDir?: string
   /** default workspace for chat-mode runs with no cwd */
   chatWorkspaceDir?: string
+  /** Search past conversations for excerpts relevant to a query (Settings → Your Nimbus → Search chats). */
+  searchChats?(query: string, excludeConversationId?: string): string
   /** artifacts root (always-readable for the Read tool) */
   /** Artifacts root, or a getter resolved per run so folder changes apply without restart. */
   artifactsDir?: string | (() => string)

@@ -2,7 +2,7 @@
 import { app } from 'electron'
 import path from 'path'
 import type { RoutineInfo } from '../../shared/types'
-import { getConfigSync, upsertConversation } from '../store'
+import { getConfigSync, loadConversations, saveConversations, upsertConversation } from '../store'
 import { computeNextFire, loadRoutines, reconcileInterrupted, routineUid, saveRoutines, validateSchedule } from '../agent/routines'
 import { executeRoutine } from '../agent/routineRunner'
 import { agentHost } from './agentHost'
@@ -142,4 +142,19 @@ export function initRoutines(): void {
   }
   arm()
   log.info('Routines loaded:', routines.length)
+  // Archive inactive Code sessions per Settings → Code → Archive inactive.
+  try {
+    const mode = getConfigSync().code.archiveInactive
+    if (mode === '7d' || mode === '30d') {
+      const limit = (mode === '7d' ? 7 : 30) * 24 * 60 * 60 * 1000
+      const now = Date.now()
+      void loadConversations().then(async (list) => {
+        let changed = false
+        for (const c of list) {
+          if (c.mode === 'code' && !c.archived && !c.pinned && now - (c.updatedAt || 0) > limit) { c.archived = true; changed = true }
+        }
+        if (changed) await saveConversations(list)
+      }).catch(() => undefined)
+    }
+  } catch { /* optional sweep */ }
 }

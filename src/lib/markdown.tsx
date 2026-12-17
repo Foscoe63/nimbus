@@ -23,7 +23,13 @@ const components = {
       className="link"
       onClick={(e) => {
         e.preventDefault()
-        if (props.href && /^(https?:|mailto:)/i.test(props.href)) void api.openExternal(props.href)
+        if (!props.href || !/^(https?:|mailto:)/i.test(props.href)) return
+        if (/^https?:/i.test(props.href)) {
+          void api.getConfig().then((cfg) => {
+            if (cfg.desktop.openLinksInBuiltInBrowser) window.dispatchEvent(new CustomEvent('nimbus:open-browser-url', { detail: { url: props.href } }))
+            else void api.openExternal(props.href)
+          }).catch(() => { void api.openExternal(props.href) })
+        } else void api.openExternal(props.href)
       }}
     >
       {props.children}

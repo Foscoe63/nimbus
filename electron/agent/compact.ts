@@ -56,7 +56,8 @@ export async function maybeCompact(inst: AgentInstance, force: boolean, system =
   const msgs = inst.messages
   if (msgs.length < 8 && !force) return false
   const est = Math.max(estimateTokens(system, msgs), inst.lastInputTokens)
-  if (!force && est < contextWindow(inst) * COMPACT_THRESHOLD) return false
+  const threshold = inst.ctx.deps.config().compactThreshold ?? COMPACT_THRESHOLD
+  if (!force && est < contextWindow(inst) * threshold) return false
   let cut = msgs.length - KEEP_TAIL
   while (cut > 1 && msgs[cut].role === 'tool') cut--
   if (cut < 2) return false

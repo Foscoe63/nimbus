@@ -126,7 +126,7 @@ export function DetailsPane(p: {
             onChange={(v) => { setAuto(v === 'auto'); setAutoCompact(v === 'auto') }}
           />
         </div>
-        <p className="cd-hint">{auto ? 'When the conversation passes 80% of the context window, older messages are summarized before the next run.' : 'Older messages are kept until you compact them yourself.'}</p>
+        <p className="cd-hint">{auto ? 'When the conversation passes ' + (config.desktop.compactionThreshold ?? 80) + '% of the context window, older messages are summarized before the next run.' : 'Older messages are kept until you compact them yourself.'}</p>
         <ul className="cd-legend">
           {parts.list.map((x) => (
             <li key={x.key}><i style={{ background: x.color }} /><span>{x.label}</span><em>{fmtTokens(x.tokens)}</em><b>{pct(x.tokens)}</b></li>

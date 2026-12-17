@@ -83,7 +83,7 @@ export async function executeRoutine(routine: RoutineInfo, deps: RoutineRunDeps)
   conv.updatedAt = Date.now()
   await deps.upsertConversation(conv)
   deps.broadcastConversationsChanged()
-  deps.notify(status === 'ok' ? 'Scheduled task completed: ' + routine.title : 'Scheduled task failed: ' + routine.title, status === 'ok' ? finalText.slice(0, 200) : failure.slice(0, 200), { bounce: status === 'ok' })
+  if (deps.config().scheduledTaskNotify !== false) deps.notify(status === 'ok' ? 'Scheduled task completed: ' + routine.title : 'Scheduled task failed: ' + routine.title, status === 'ok' ? finalText.slice(0, 200) : failure.slice(0, 200), { bounce: status === 'ok' })
   return { conversationId: conv.id, status, text: finalText }
 }
 

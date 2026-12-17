@@ -484,7 +484,7 @@ export interface AppConfig {
     onThisComputer: { permissionRequests: NotifyWhen; questions: NotifyWhen; taskComplete: NotifyWhen }
   }
 
-  privacy: { localConversations: boolean; telemetry: boolean }
+  privacy: { localConversations: boolean }
 
   wellbeing: {
     reduceMotion: boolean // legacy; superseded by appearance.motion
@@ -499,8 +499,6 @@ export interface AppConfig {
     unrelatedTask: 'ask' | 'ignore' | 'new-chat'
     autoPRs: boolean
     prAsDraft: boolean
-    autoFixPRs: boolean
-    autoArchiveAfterPR: boolean
     autoMemory: boolean
     outputStyle: 'default' | 'concise' | 'explanatory' | 'learning'
     branchPrefix: string
@@ -540,6 +538,7 @@ export interface AppConfig {
     menuBar: boolean
     askWhereToSave: boolean
     storageFolder: string // '' = default userData
+    compactionThreshold: number // percent (50-95) of the context window at which conversations auto-compact; default 80
     broadcastMode: boolean // mask API keys / names on screen
     openLinksInBuiltInBrowser: boolean
     enterSendsMessage: boolean

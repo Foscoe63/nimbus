@@ -7,6 +7,7 @@ import { PermissionPolicy } from './permissions'
 import { runLoop } from './loop'
 import { modsBridge } from '../mods/bridge'
 import { maybeCompact } from './compact'
+import { maybeGenerateMemory } from './memoryGen'
 import { currentBranch, repoRoot } from '../services/git'
 import { collectProjectInstructions, renderProjectInstructions } from './projectMemory'
 import { hookPayloadBase, runHooks } from './hooks'
@@ -182,6 +183,15 @@ export function startAgentRun(reqIn: AgentRunRequest, depsIn: AgentDeps, emit: E
           for (const fp of ctx.projectInstructionPaths) ctx.loadedInstructionDirs.add(fp.slice(0, fp.lastIndexOf('/')))
         } catch { ctx.projectInstructions = '' }
       }
+      if (cfg.searchChats && deps.searchChats) {
+        try {
+          const lastUser = [...root.messages].reverse().find((m) => m.role === 'user')
+          if (lastUser) {
+            const found = deps.searchChats(lastUser.content, req.conversationId)
+            if (found) ctx.projectInstructions = (ctx.projectInstructions ? ctx.projectInstructions + '\n\n' : '') + found
+          }
+        } catch { /* chat search is best-effort */ }
+      }
       if (ctx.goal && ctx.goal.status === 'active') emit({ type: 'goal', goal: { ...ctx.goal } })
       {
         const hooks = ctx.effectiveHooks || deps.config().hooks
@@ -254,6 +264,8 @@ export function startAgentRun(reqIn: AgentRunRequest, depsIn: AgentDeps, emit: E
       // Mods hear the turn is complete after 'done': the renderer has persisted the final text by then,
       // so a mod that forks the conversation (next-steps, handoff) sees the finished turn.
       await modsBridge.turnComplete({ answer: finalText, durationMs: Date.now() - runStartedAt, isAborted: ac.signal.aborted, turnId: req.runId, reason: reason === 'aborted' ? 'aborted' : reason === 'error' ? 'error' : 'answer', messages: root.messages }).catch(() => undefined)
+      // Extract durable memories from this run (Settings → Your Nimbus toggle).
+      if (root.isRoot) void maybeGenerateMemory(root).catch(() => undefined)
       // stop anything still running (background agents) now that the run is over
       ac.abort()
     }

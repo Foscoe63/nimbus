@@ -41,7 +41,8 @@ let viewOverride: ViewLevel | null = null
 export function CodeMode(props: CodeModeProps) {
   const { config, session, sessions } = props
   // keep the run engine pointed at the latest callbacks/config (runs outlive this component)
-  setHost({ onSessionChange: props.onSessionChange, config, sessions })
+  const openArtifactRef = useRef<(path: string) => void>(() => undefined)
+  setHost({ onSessionChange: props.onSessionChange, config, sessions, onAutoOpenFile: (p) => openArtifactRef.current(p) })
 
   const skills = useSkills()
   const mcp = useMcp()
@@ -141,6 +142,7 @@ export function CodeMode(props: CodeModeProps) {
     else { const t = makeTab('artifact', { path, title: basename(path) }); setPanel({ tabs: [...cur.tabs, t], active: t.id }) }
     if (!props.sidePanelOpen) props.onSidePanelOpenChange(true)
   }
+  openArtifactRef.current = openArtifact
 
   const sessionMessages = session ? (live.messages.length && live.sessionId === session.id && (live.running || live.pendingPersist) ? live.messages : session.messages) : []
 

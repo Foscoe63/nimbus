@@ -9,6 +9,14 @@ import { TrustedFoldersModal } from '../managers'
 
 type Desk = AppConfig['desktop']
 
+export const COMPACT_OPTIONS: { value: string; label: string }[] = [
+  { value: '50', label: '50%' },
+  { value: '60', label: '60%' },
+  { value: '70', label: '70%' },
+  { value: '80', label: '80%' },
+  { value: '90', label: '90%' }
+]
+
 export const QUICK_OPTIONS: { value: Desk['quickShortcut']; label: string }[] = [
   { value: 'option-twice', label: '⌥ Space' },
   { value: 'cmd-shift-space', label: '⇧⌘ Space' },
@@ -64,6 +72,12 @@ export function DesktopPage({ ctx }: { ctx: PageCtx }) {
           kw="quick entry global hotkey"
           description="Message Nimbus from anywhere on your desktop."
           control={<Select<Desk['quickShortcut']> width={190} value={d.quickShortcut} aria-label="Quick access shortcut" options={QUICK_OPTIONS} onChange={(v) => ctx.patch('desktop.quickShortcut', v)} />}
+        />
+        <SRow
+          title="Auto-compact at"
+          kw="compaction context summarize summaries"
+          description="When a conversation passes this share of the context window, older messages are summarized automatically before the next run. Manual compact (Details → Context) works at any level."
+          control={<Select width={120} value={String(d.compactionThreshold ?? 80)} aria-label="Auto-compact at" options={COMPACT_OPTIONS} onChange={(v) => ctx.patch('desktop.compactionThreshold', Number(v))} />}
         />
         <SRow title="Keyboard shortcuts" kw="hotkeys keybindings" description="See the app's shortcuts and change many of them." control={<Button onClick={() => ctx.goto('desktop/shortcuts')}>Manage</Button>} />
         <SRow title="Menu bar" kw="tray status item" description="Show Nimbus in the menu bar." control={<Toggle checked={d.menuBar} label="Menu bar" onChange={tg('menuBar')} />} />
