@@ -89,3 +89,26 @@ export function restoreFiles(root: string, conv: string, keys: string[]): Restor
 export function dropConversation(root: string, conv: string): void {
   try { fs.rmSync(path.join(root, safe(conv)), { recursive: true, force: true }) } catch { /* ignore */ }
 }
+
+/**
+ * Delete checkpoint folders whose conversation no longer exists and that have not been touched for `maxAgeMs`.
+ * The age guard keeps checkpoints for a just-deleted session that the user may still undo. A conversation list
+ * that came back empty is treated as a load failure and prunes nothing. Returns the folders removed.
+ */
+export function pruneOrphans(root: string, liveConversationIds: string[], maxAgeMs: number, now = Date.now()): string[] {
+  if (!liveConversationIds.length) return []
+  const live = new Set(liveConversationIds.map(safe))
+  const removed: string[] = []
+  let names: string[] = []
+  try { names = fs.readdirSync(root) } catch { return [] }
+  for (const n of names) {
+    if (live.has(n)) continue
+    const dir = path.join(root, n)
+    try {
+      if (now - fs.statSync(dir).mtimeMs < maxAgeMs) continue
+      fs.rmSync(dir, { recursive: true, force: true })
+      removed.push(n)
+    } catch { /* ignore */ }
+  }
+  return removed
+}

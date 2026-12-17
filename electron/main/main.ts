@@ -1,7 +1,8 @@
 import { app, BrowserWindow, session } from 'electron'
 import fs from 'fs'
 import path from 'path'
-import { readConfigSync, loadConfig, getConfigSync, wipeConversationsIfEphemeral } from '../store'
+import { readConfigSync, loadConfig, getConfigSync, wipeConversationsIfEphemeral, loadConversations } from '../store'
+import { checkpointRoot, pruneOrphans } from '../agent/checkpoints'
 import { loadShellPath } from '../agent/env'
 import { initLogging, log } from '../services/log'
 import { createMainWindow, mainWindows, showMainWindow } from '../services/windows'
@@ -104,6 +105,8 @@ app.whenReady().then(async () => {
   })
   registerIpc()
   const cfg = await loadConfig()
+  // Rewind checkpoints of long-deleted sessions are not needed any more
+  void loadConversations().then((cs) => pruneOrphans(checkpointRoot(), cs.map((c) => c.id), 14 * 86400000)).catch(() => undefined)
   // resolve the login-shell PATH in the background (needed by git/gh/rg/MCP when launched from Finder)
   void loadShellPath().then((p) => log.info('login shell PATH', p ? 'resolved' : 'unavailable'))
   initPower()

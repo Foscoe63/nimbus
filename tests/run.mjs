@@ -218,6 +218,11 @@ t('classify reset', rt.classifyFailure(new Error('read ECONNRESET')).kind === 'n
   t('restore earliest pre-image, remove agent-created file', fs.readFileSync(a, 'utf8') === 'one' && !fs.existsSync(b) && r1.deleted.length === 1)
   t('turns are dropped after restore', cp.pendingRestores(root, 'c1', ['t1', 't2']).length === 0)
   t('record never throws on bad path', (() => { try { cp.recordPreImage(root, 'c1', 't3', '/nonexistent/\0/x'); return true } catch { return false } })())
+  fs.mkdirSync(root + '/gone/t1', { recursive: true }); fs.mkdirSync(root + '/recent/t1', { recursive: true }); fs.mkdirSync(root + '/alive/t1', { recursive: true })
+  const old = (Date.now() - 20 * 86400000) / 1000
+  fs.utimesSync(root + '/gone', old, old); fs.utimesSync(root + '/alive', old, old)
+  t('prune removes old orphans only', cp.pruneOrphans(root, ['alive', 'c1'], 14 * 86400000).join() === 'gone' && fs.existsSync(root + '/recent') && fs.existsSync(root + '/alive'))
+  t('prune does nothing when the conversation list is empty', cp.pruneOrphans(root, [], 0).length === 0)
   cp.dropConversation(root, 'c1')
   t('dropConversation removes data', !fs.existsSync(root + '/c1'))
 }
