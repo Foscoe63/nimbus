@@ -349,3 +349,38 @@ Diagnosed from a transcript export (/Users/ewg/Desktop/Top-GitHub Routine Extrac
 - Prevention: findExternalResources() in electron/agent/artifacts.ts; CreateArtifact/UpdateArtifact refuse external resource refs (script/link/img/iframe src/href, @import, url()) with inline-it guidance; ENGINE + chat artifact prompts require self-contained offline pages and no longer suggest CDN libraries.
 Verification: guard unit tests (CDN/fonts/@import detected - @import matches two patterns, count=2; plain links allowed; CreateArtifact refuses CDN with no folder left, allows inline); packaged Browser-tab screenshot renders Top-GitHub cards/table fully styled from local file with no network dependency. Installed /Applications/Nimbus.app asar sha256 41bea6b0... matches dist. Uncommitted on top of v0.8.0.
 Addendum (2026-12-15): card trigger widened further - shows whenever a library artifact matches the chat name and is not already an inline chip (registry check), regardless of assistant replies (Top-GitHub conv gained assistant messages from the offline-fix run, which suppressed the card). Verified live on the real profile: Top-GitHub click -> card -> Open in Browser -> file:///Volumes/WorkSpaces/Nimbus/Artifacts/top-github-routine/index.html in Browser tab. Installed asar sha256 28b90a60...
+
+## 28. Sidebar projects rework (2026-12-15, local build, uncommitted)
+
+User report: Create Project appeared to do nothing; projects missing from Code sidebar; no add-existing, no per-folder new session; projects shown in Chat sidebar instead.
+- Root cause of 'nothing happens': in Code mode a saved project was invisible (projects only rendered in the Chat sidebar), so creation looked like a no-op. Modal now toasts on save and, in Code mode with a folder set, immediately starts a session there.
+- CodeSidebar: New project / Add existing... buttons under the Folders heading; projects are first-class groups (path projects by folder merged with projectId sessions; path-less projects by projectId under synthetic keys, realCwd-guarded menu actions). Folder menu now wired: New session here (createSession cwd), Pin folder (config.code.pinnedFolders).
+- Chat sidebar: Projects section removed (project chats now flow into Recents); Pinned (always rendered) and Recents headings gained + buttons - Recents + = new chat, Pinned + = new chat that starts pinned (draftPinnedRef applied in startChat).
+Verification: typecheck clean; packaged CDP flows (modal create closes and project appears in Code sidebar; path project seeded via API shows with New session here in its folder menu; chat headings are [Pinned, Recents] only). Installed /Applications/Nimbus.app asar sha256 c593acca... matches dist. Uncommitted on top of v0.8.0.
+
+## 29. Compaction threshold setting, manual-compact feedback, memory generation, skills roots (2026-12-15, local build, uncommitted)
+
+Four user reports addressed:
+- Settings -> Desktop App gained Auto-compact at (50-90%, default 80): config.desktop.compactionThreshold wired through CoreConfig.compactThreshold to both engines - main-process maybeCompact (electron/agent/compact.ts) and renderer code-mode launch check (useAgentRun) - and DetailsPane hint text is now dynamic.
+- Manual /compact appeared to do nothing: compactSession silently returned false when no live rec existed or the transcript was empty, and a hung provider stream never resolved. Now: ensureRec fallback from host sessions, visible 'Nothing to compact yet' notice, 120s summary timeout, and SessionView toasts on failure.
+- Your Nimbus memory stayed at 0 items: the generateFromChats toggle had NO implementation anywhere. maybeGenerateMemory (electron/agent/memoryGen.ts) now runs after root runs finish (fire-and-forget in run.ts finally): extracts up to 5 durable facts via oneShot, dedupes against deps.memory.list(), respects generateFromChats/useMemory/includeSensitive (CoreConfig fields added).
+- Skills/Mods 'gone': ~/.claude was deleted with Claude Desktop (Trash empty; Time Machine local snapshots from today exist if recovery is wanted). Skills discovery (skillDirs) now also scans ~/.agents/skills and ~/.config/opencode/skills - 75 skills found incl. agent-cli (was 1). Claude-source mods/plugins/agents under ~/.claude remain gone with the folder; Nimbus-native ~/.nimbus items unaffected.
+Verification: typecheck clean; memoryGen unit test (save/dedupe/sensitive-prompt/toggle-off); packaged CDP (skillsCount=75, Desktop Auto-compact row present at 80%, /compact in a seeded code session surfaces Could-not-compact feedback instead of silence). Installed /Applications/Nimbus.app asar sha256 290a12c2... matches dist. Uncommitted on top of v0.8.0.
+
+## 30. Settings audit fixes (2026-12-15, local build, uncommitted)
+
+Full settings sweep (152 config keys traced to consumers; 48 settings API calls verified present in preload): dead toggles wired, misleading labels corrected, orphan keys removed.
+- yourNimbus.memory.searchChats: implemented - agentHost deps.searchChats(query, excludeId) scores past-conversation messages by keyword overlap; run.ts injects top excerpts into projectInstructions when enabled (CoreConfig.searchChats mapped).
+- capabilities.autoOpenFiles: useAgentRun onEvent opens html/svg Write/Edit artifacts via host.onAutoOpenFile (CodeMode wires it to openArtifact) when enabled + browserTools on.
+- notifications.events.scheduledTasks: routineRunner notify now gated by CoreConfig.scheduledTaskNotify (mapped from the toggle).
+- desktop.openLinksInBuiltInBrowser: markdown link clicks dispatch nimbus:open-browser-url when enabled, else external browser.
+- code.archiveInactive: startup sweeper in initRoutines archives unpinned code sessions idle past 7/30d (verified: seeded 40d session archived on relaunch).
+- Relabeled: autoPRs is prompt guidance only (draft PR text), not automation - rows renamed accordingly. Removed orphan keys code.autoFixPRs / code.autoArchiveAfterPR / privacy.telemetry (no UI, no consumers).
+Verification: typecheck clean; memoryGen already unit-proven; packaged CDP (archive sweep on relaunch; markdown link routes Chat -> Code Browser tab with toggle on). searchChats/autoOpen/scheduledTasks wiring verified by code path + typecheck (need a live model run to exercise end-to-end). Installed /Applications/Nimbus.app asar sha256 c90c68a3... matches dist. Uncommitted on top of 813d1fc (v0.8.0 + sections 28-29 pending in same tree).
+
+## 31. OpenCode-style tool-call grouping (2026-12-15, local build, uncommitted)
+
+Transcripts no longer list every tool call. Consecutive calls collapse into one summary line ('Ran 1 command · Read 2 files · Edited 1 file' - src/lib/toolSummary.ts buckets bash/other->Ran, read-ish->Read files, write/edit->Edited files) with a hover-revealed caret at the right edge; clicking expands the original ToolLine/ToolChip rows (ToolGroup component in src/components/chat/ToolGroup.tsx, shared). Applied in Code transcript (per assistant message; verbose view defaults expanded), subagent NestedTranscript (consecutive runs), and Chat message tool chips. Focus view's old toolsum button removed (group subsumes it).
+Verification: typecheck clean; packaged CDP both modes (summary text exact, collapsed=0 rows, expand reveals 4 chips in Chat; Code summary asserted, same component). Installed /Applications/Nimbus.app asar sha256 5c4f790f... matches dist (pre-release build).
+
+Release v0.9.0 (2026-12-16): sections 28-31 shipped. Installed /Applications/Nimbus.app app.asar sha256 ba0a9a5f... matches dist; GitHub release v0.9.0 published.
