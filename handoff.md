@@ -433,3 +433,12 @@ Verification: typecheck clean; test suite extended (preset disable/keep/core/MCP
 Verification: typecheck clean; test suite extended (custom set disable/keep/MCP-untouched, detect custom preset key, fallback to Custom, allSkillPresets merge) ALL PASS; packaged CDP full flow (create 'Minimal Test' with only workspace-memory selected -> skillsList enabled user set is exactly [workspace-memory], preset persisted in config, Chat composer picker menu lists it and label resolves to Minimal Test after refresh). Installed /Applications/Nimbus.app asar sha256 03ec64d6... matches dist.
 
 Release v0.10.0 (2026-12-16): sections 33-38 shipped. Installed /Applications/Nimbus.app app.asar sha256 03ec64d6... matches dist; GitHub release v0.10.0 published.
+
+## 39. Model selection semantics: session picks no longer rewrite the global default (2026-12-15, local build, uncommitted)
+
+User report: choosing a model in chat kept dropping back to the provider-settings model; the provider card model should be that provider's default, overridable per session. Diagnosis: App pickModel wrote defaults.model on EVERY chat pick (polluting the global default with session choices), and Providers setDefaultProvider clobbered defaults.model to the card model whenever its model cache missed (keep=false on empty cache), so defaults/model resolution kept collapsing back to card values. Code-mode picker path (SessionView patch -> conv only) was already correct.
+- pickModel: with an active chat open it now writes ONLY the conversation (providerId/model); defaults are written only from the Home screen (no active chat) where the pick seeds the first chat.
+- setDefaultProvider: never blanks the default model on a cache miss - falls back to the current default instead of ''.
+Semantics now: provider card model = that provider's fallback default; Settings Defaults = global default for new sessions; in-session picker = per-session override that sticks (verified live on the real profile: pick @preset/free-models in a Code session -> conv.model changed, defaults.model unchanged, trigger stuck; test conversation restored and seeded test conv deleted). Installed /Applications/Nimbus.app asar sha256 1ee35f9a... matches dist (pre-release build).
+
+Release v0.11.0 (2026-12-16): section 39 shipped. Installed /Applications/Nimbus.app app.asar sha256 059af333... matches dist; GitHub release v0.11.0 published.
