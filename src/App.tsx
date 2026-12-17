@@ -1278,16 +1278,7 @@ function MainWindow() {
         onMove={moveConv}
         onProjectNewChat={(id) => newChat({ projectId: id })}
         onProjectEdit={(id) => setProjectModal({ open: true, project: projects.find((p) => p.id === id) || null })}
-        onProjectDelete={(id) => {
-          const pr = projects.find((p) => p.id === id)
-          if (!pr) return
-          setConfirm({
-            title: 'Delete project “' + pr.name + '”?',
-            description: 'Its chats stay in your recents; only the project and its instructions are removed.',
-            confirmLabel: 'Delete project',
-            onConfirm: () => deleteProject(id)
-          })
-        }}
+        onProjectDelete={(id) => deleteProject(id)}
         onLibrary={() => { setLibraryTabIntent('all'); go({ page: 'library' }) }}
         onExplore={() => go({ page: 'explore' })}
         onSearch={() => setSearchOpen('search')}

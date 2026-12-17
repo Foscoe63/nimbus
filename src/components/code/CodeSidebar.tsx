@@ -23,6 +23,8 @@ export interface CodeSidebarProps {
   projects?: Project[]
   onNewProject?(): void
   onAddProject?(): void
+  /** Remove the Nimbus project entry only (files and sessions stay on disk). */
+  onRemoveProject?(projectId: string): void
 }
 
 function StatusGlyph({ s }: { s: Conversation }) {
@@ -124,6 +126,7 @@ export function CodeSidebar(props: CodeSidebarProps) {
   const [showArchived, setShowArchived] = useLocalState<boolean>('nimbus.code.showArchived', false)
   const [mode, setMode] = useState<'folders' | 'recents'>('folders')
   const root = useRef<HTMLDivElement>(null)
+  const [removeTarget, setRemoveTarget] = useState<{ id: string; name: string } | null>(null)
 
   const folders = useMemo(() => {
     const map = new Map<string, Conversation[]>()
@@ -161,7 +164,7 @@ export function CodeSidebar(props: CodeSidebarProps) {
     for (const a of arr) counts.set(basename(a.cwd), (counts.get(basename(a.cwd)) || 0) + 1)
     return arr.map((a) => {
       const proj = (props.projects || []).find((pr) => (pr.path || 'project:' + pr.id) === a.cwd)
-      return { ...a, name: !a.cwd ? 'No folder' : proj?.name || ((counts.get(basename(a.cwd)) || 0) > 1 ? basename(a.cwd) + ' · ' + basename(dirname(a.cwd)) : basename(a.cwd)) }
+      return { ...a, projectId: proj?.id, name: !a.cwd ? 'No folder' : proj?.name || ((counts.get(basename(a.cwd)) || 0) > 1 ? basename(a.cwd) + ' · ' + basename(dirname(a.cwd)) : basename(a.cwd)) }
     })
   }, [sessions, pinnedFolders, sort, showArchived, props.projects])
 
@@ -183,6 +186,15 @@ export function CodeSidebar(props: CodeSidebarProps) {
 
   return (
     <div className="cd-sb" ref={root}>
+      <ConfirmDialog
+        open={removeTarget !== null}
+        title="Remove project?"
+        description={'"' + (removeTarget?.name || '') + '" will be removed from Nimbus. Its files and sessions stay on disk \u2014 only the project entry is deleted.'}
+        confirmLabel="Remove project"
+        danger
+        onCancel={() => setRemoveTarget(null)}
+        onConfirm={() => { if (removeTarget) props.onRemoveProject?.(removeTarget.id); setRemoveTarget(null) }}
+      />
       <div className="cd-sb-head">
         <span className="cd-sb-heading">{mode === 'folders' ? 'Folders' : 'Recents'}</span>
         <Menu items={filterItems} placement="bottom-end" minWidth={220} trigger={(t) => <IconButton label="Filter and sort" icon={<ListFilter size={15} />} {...t} />} />
@@ -200,6 +212,7 @@ export function CodeSidebar(props: CodeSidebarProps) {
           const fitems: MenuItem[] = [
             ...(props.onNewInFolder && realCwd ? [{ id: 'new', label: 'New session here', icon: <Plus size={15} />, onSelect: () => props.onNewInFolder!(realCwd) }] : []),
             ...(props.onPinFolder && realCwd ? [{ id: 'pin', label: f.pinned ? 'Unpin folder' : 'Pin folder', icon: f.pinned ? <PinOff size={15} /> : <Pin size={15} />, onSelect: () => props.onPinFolder!(realCwd, !f.pinned) }] : []),
+            ...(props.onRemoveProject && f.projectId ? [{ id: 'remove-project', label: 'Remove project', icon: <Trash2 size={15} />, danger: true, onSelect: () => setRemoveTarget({ id: f.projectId as string, name: f.name }) }] : []),
             { id: 'reveal', label: 'Reveal in Finder', icon: <FolderOpen size={15} />, disabled: !realCwd, onSelect: () => void api.revealPath(realCwd) },
             { id: 'copy', label: 'Copy path', icon: <Copy size={15} />, disabled: !realCwd, onSelect: () => copyText(realCwd) }
           ]

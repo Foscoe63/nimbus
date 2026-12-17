@@ -491,6 +491,7 @@ export function Sidebar(p: SidebarProps) {
               onPinFolder={p.onPinFolder}
               onNewProject={p.onCodeNewProject}
               onAddProject={p.onCodeAddProject}
+              onRemoveProject={p.onProjectDelete}
             />
           ) : (
             <>
