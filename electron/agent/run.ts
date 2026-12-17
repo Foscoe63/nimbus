@@ -1,4 +1,5 @@
 // Entry point for one agent run: builds the run context, normalizes history, drives the loop, emits done.
+import { withTrace } from './trace'
 import type { AgentEvent, AgentRunRequest, ChatMessage } from '../../shared/types'
 import { AgentInstance, RunContext } from './instance'
 import type { AgentDeps, EmitFn, LoopMessage } from './types'
@@ -93,7 +94,8 @@ export function defaultClassifyRisky(a: { providerId: string; model: string; bas
     .finally(() => { clearTimeout(timer); a.signal.removeEventListener('abort', onAbort); ac.abort() })
 }
 
-export function startAgentRun(reqIn: AgentRunRequest, depsIn: AgentDeps, emit: EmitFn): AgentRun {
+export function startAgentRun(reqIn: AgentRunRequest, depsIn: AgentDeps, emitIn: EmitFn): AgentRun {
+  const emit = withTrace(emitIn, reqIn.runId)
   const req: AgentRunRequest = reqIn.chatMode && !reqIn.cwd ? { ...reqIn, cwd: depsIn.chatWorkspaceDir || reqIn.cwd } : reqIn
   if (req.chatMode && req.cwd) { try { require('fs').mkdirSync(req.cwd, { recursive: true }) } catch { /* noop */ } }
   const deps = depsIn.classifyRisky ? depsIn : { ...depsIn, classifyRisky: defaultClassifyRisky }

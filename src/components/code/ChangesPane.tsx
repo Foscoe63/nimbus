@@ -3,7 +3,8 @@ import { ArrowLeft, Columns2, GitBranch, RefreshCw, Rows2 } from 'lucide-react'
 import { Badge, EmptyState, IconButton, Segmented, Spinner } from '../common'
 import { api } from '../../lib/api'
 import type { GitFileChange, GitStatus } from '../../lib/types'
-import { DiffLines } from './DiffView'
+import { DiffLines, lineId, type LineComments } from './DiffView'
+import { commentKey, formatComments, type DiffComment } from '../../lib/diffComments'
 import { diffLines, parseUnifiedDiff, type DiffFile } from './diff'
 import { basename, dirname } from './util'
 
@@ -50,6 +51,9 @@ export function FileRow({ f, onClick }: { f: GitFileChange; onClick(): void }) {
     </button>
   )
 }
+
+/** Review comments survive switching between files in the same window session. */
+let reviewNotes: Record<string, DiffComment> = {}
 
 export function ChangesPane({ cwd, tick }: { cwd: string; tick: number }) {
   const { status, loading, error, refresh } = useGitStatus(cwd, tick)
@@ -100,6 +104,8 @@ function Group({ title, files, onPick }: { title: string; files: GitFileChange[]
 function DiffDetail({ cwd, file, split, onSplit, onBack, tick }: { cwd: string; file: GitFileChange; split: boolean; onSplit(v: boolean): void; onBack(): void; tick: number }) {
   const [files, setFiles] = useState<DiffFile[] | null>(null)
   const [err, setErr] = useState<string | null>(null)
+  const [notes, setNotes] = useState<Record<string, DiffComment>>(() => reviewNotes)
+  const sync = (n: Record<string, DiffComment>): void => { reviewNotes = n; setNotes(n) }
   const load = useCallback(async () => {
     try {
       const text = await api.gitDiff(cwd, file.path, file.staged)
@@ -115,6 +121,23 @@ function DiffDetail({ cwd, file, split, onSplit, onBack, tick }: { cwd: string; 
   }, [cwd, file])
   useEffect(() => { void load() }, [load, tick])
   const d = files?.[0]
+  const mine = Object.values(notes).filter((c) => c.path === file.path)
+  const comments: LineComments = {
+    byLine: Object.fromEntries(mine.map((c) => [(c.side === 'new' ? 'n' : 'o') + c.line, c.text])),
+    onSave: (l, text) => {
+      const side = l.newNo != null ? 'new' : 'old'
+      const line = (l.newNo ?? l.oldNo) as number
+      sync({ ...notes, [commentKey(file.path, side, line)]: { path: file.path, line, side, code: l.text, text: text.trim() } })
+    },
+    onRemove: (l) => {
+      const side = l.newNo != null ? 'new' : 'old'
+      const n = { ...notes }
+      delete n[commentKey(file.path, side, (l.newNo ?? l.oldNo) as number)]
+      sync(n)
+    }
+  }
+  void lineId
+  const total = Object.keys(notes).length
   return (
     <div className="cd-pane-body">
       <div className="cd-pane-tools">
@@ -136,7 +159,14 @@ function DiffDetail({ cwd, file, split, onSplit, onBack, tick }: { cwd: string; 
         {!files && <div className="cd-pane-loading"><Spinner /></div>}
         {err && <EmptyState compact title="Could not load diff" description={err} />}
         {files && !err && (!d || d.lines.length === 0) && <EmptyState compact title="No textual changes" description={d?.binary ? 'Binary file.' : 'Nothing to show for this file.'} />}
-        {d && d.lines.length > 0 && <DiffLines lines={d.lines} split={split} max={1500} className="is-pane" />}
+        {total > 0 && (
+          <div className="cd-dc-bar">
+            <span>{total} review comment{total === 1 ? '' : 's'}</span>
+            <button type="button" onClick={() => sync({})}>Clear</button>
+            <button type="button" className="is-primary" onClick={() => { window.dispatchEvent(new CustomEvent('nimbus:review-comments', { detail: { text: formatComments(Object.values(notes)) } })); sync({}) }}>Send to agent</button>
+          </div>
+        )}
+        {d && d.lines.length > 0 && <DiffLines lines={d.lines} split={split} max={1500} className="is-pane" comments={comments} />}
       </div>
     </div>
   )

@@ -89,6 +89,27 @@ export function subscribeLive(cb: () => void): () => void { listeners.add(cb); r
 
 const LS_TODO = 'nimbus.code.todos.'
 const LS_TASK = 'nimbus.code.tasks.'
+const LS_QUEUE = 'nimbus.code.queue.'
+const MAX_QUEUE_ATT_BYTES = 100_000
+
+/** Queue entries safe to keep across restarts: text always; attachments only when small (no big image blobs). */
+export function serializableQueue(q: QueuedMessage[]): QueuedMessage[] {
+  return q.map((m) => ({
+    ...m,
+    attachments: m.attachments?.filter((a) => (a.data?.length || 0) <= MAX_QUEUE_ATT_BYTES)
+  }))
+}
+function saveQueue(sessionId: string, q: QueuedMessage[]): void {
+  try {
+    if (q.length) localStorage.setItem(LS_QUEUE + sessionId, JSON.stringify(serializableQueue(q)))
+    else localStorage.removeItem(LS_QUEUE + sessionId)
+  } catch { /* storage full or unavailable */ }
+}
+
+/** Tell the user a run is blocked on them when the window is not focused. */
+function notifyWaiting(title: string, body: string): void {
+  try { if (!document.hasFocus()) void window.nimbus.notify(title, body, { bounce: true }) } catch { /* ignore */ }
+}
 function lsGet<T>(k: string, d: T): T { try { const v = localStorage.getItem(k); return v ? (JSON.parse(v) as T) : d } catch { return d } }
 function lsSet(k: string, v: unknown): void { try { localStorage.setItem(k, JSON.stringify(v)) } catch { /* ignore */ } }
 
@@ -108,7 +129,8 @@ function ensureRec(session: Conversation): Rec {
     sessionId: session.id,
     messages: session.messages,
     todos: lsGet<TodoItem[]>(LS_TODO + session.id, []),
-    tasks: lsGet<TaskItem[]>(LS_TASK + session.id, [])
+    tasks: lsGet<TaskItem[]>(LS_TASK + session.id, []),
+    queue: lsGet<QueuedMessage[]>(LS_QUEUE + session.id, [])
   }
   r = { state, work: session.messages.slice(), dirtyMsgs: false, acc: {}, timer: null, persistTimer: null, cancel: null, curIdx: -1, own: {}, callStart: {}, baseSnapshot: session }
   recs.set(session.id, r)
@@ -124,6 +146,7 @@ function flushNow(rec: Rec): void {
   emit()
 }
 function commit(rec: Rec, p: Partial<LiveState> = {}, immediate = true): void {
+  if (p.queue) saveQueue(rec.state.sessionId, p.queue)
   rec.acc = { ...rec.acc, ...p }
   if (immediate) flushNow(rec)
   else if (!rec.timer) rec.timer = setTimeout(() => flushNow(rec), 16)
@@ -296,6 +319,7 @@ function onEvent(rec: Rec, runId: string, e: AgentEvent): void {
     }
     case 'permission':
       commit(rec, { permissions: [...rec.state.permissions.filter((p) => p.id !== e.request.id), e.request] })
+      notifyWaiting('Permission needed', String((e.request as any).summary || 'The agent is waiting for your approval.').slice(0, 140))
       setStatus(rec, 'waiting')
       persist(rec, true)
       break
@@ -363,11 +387,13 @@ function onEvent(rec: Rec, runId: string, e: AgentEvent): void {
       break
     case 'question':
       commit(rec, { question: e.request })
+      notifyWaiting('Question from the agent', 'The agent is waiting for your answer.')
       setStatus(rec, 'waiting')
       persist(rec, true)
       break
     case 'plan':
       commit(rec, { plan: e.request })
+      notifyWaiting('Plan ready for review', 'The agent is waiting for you to approve its plan.')
       setStatus(rec, 'waiting')
       persist(rec, true)
       break

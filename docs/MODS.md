@@ -7,7 +7,11 @@ A **mod** is a function-hook plugin in the Claude Code mod format: a folder with
 `hooks/hooks.json` (`{"modules": ["./register.tsx"]}`), and a hooks module exporting
 `register(on)`. Inside, `on(event, [matcher], async ($, e, next) => result)` hooks chat
 events; `$` is the app (`$.ui`, `$.session`, `$.model`, `$.fs`, `$.process`, `$.store`,
-`$.state`, `$.clock`, `$.command`, `$.tool`, `$.mcp.call`). Events: `session.start`,
+`$.state`, `$.clock`, `$.command`, `$.tool`, `$.mcp.call`, `$.agent.spawn` / `$.agent.register`).
+
+**API contract:** the event and `$` namespace lists live in `shared/modContract.ts` (`MOD_API_VERSION`).
+Within a major version they are additive only: entries may be added, never renamed or removed, and
+`tests/run.mjs` fails if this document stops describing one. Events: `session.start`,
 `prompt.submit`, `prompt.compose`, `command.run`, `tool.call`, `turn.start`, `turn.step`,
 `turn.complete`, `ui.render`, `ui.press`, `ui.close`. UI is drawn as element trees
 (`Box/Text/Button/Input/Select/Link/Code/Markdown`) and painted by the host app.

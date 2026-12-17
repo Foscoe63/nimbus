@@ -11,10 +11,11 @@ import { SLASH_META, type SlashCommand } from './slash'
 import { runModCommand, useModsInfo } from '../mods/store'
 import { ModBand, ModStatusLine } from '../mods/ModsChrome'
 import { Transcript } from './Transcript'
+import { SubagentStrip } from './SubagentStrip'
 import type { ViewLevel } from './ToolLine'
 import {
   addNote, applyCowork, compactSession, replaceMessages, effectiveMessages, recoverInterrupted, removeQueued, retryLast, sendMessage, sendQueuedNow,
-  setPlanMode, stopRun, useLive
+  setPlanMode, stopRun, stopTask, useLive
 } from './useAgentRun'
 import { FEEDBACK_URL, clip, contextBreakdown, copyText, isSshCwd, sessionEnv, transcriptToMarkdown } from './util'
 
@@ -60,6 +61,15 @@ export function SessionView(p: SessionViewProps) {
   const cwd = session.worktreePath || session.cwd || ''
 
   useEffect(() => { recoverInterrupted(session) }, [session.id]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Review comments from the Changes pane land in the composer for the user to send
+  useEffect(() => {
+    const on = (e: Event): void => {
+      const text = (e as CustomEvent<{ text: string }>).detail?.text
+      if (text) { comp.current?.setText(text); comp.current?.focus() }
+    }
+    window.addEventListener('nimbus:review-comments', on)
+    return () => window.removeEventListener('nimbus:review-comments', on)
+  }, [])
   useEffect(() => { setRenaming(false); setBtw(null); btwCancel.current?.(); btwCancel.current = null }, [session.id])
 
   // Esc stops the run when focus is not inside a text field or overlay
@@ -270,6 +280,7 @@ export function SessionView(p: SessionViewProps) {
           )}
           <ModBand />
           <ModStatusLine />
+          <SubagentStrip subs={live.subagents} onStop={(id) => stopTask(session.id, id)} />
           <Composer
             ref={comp}
             variant="session"

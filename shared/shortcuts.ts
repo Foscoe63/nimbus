@@ -66,3 +66,19 @@ export interface MenuAction {
   id: string // shortcut ids above, plus: 'new-project','quick-submit','deep-link','open-settings-page','about'
   payload?: any
 }
+/** Problems in a shortcut table: duplicate ids, or two actions bound to the same accelerator (case-insensitive). */
+export function validateShortcuts(defs: ShortcutDef[] = SHORTCUTS): string[] {
+  const problems: string[] = []
+  const ids = new Set<string>()
+  const accels = new Map<string, string>()
+  for (const d of defs) {
+    if (ids.has(d.id)) problems.push('duplicate id: ' + d.id)
+    ids.add(d.id)
+    if (!d.accelerator) continue
+    const k = d.accelerator.toLowerCase()
+    const prev = accels.get(k)
+    if (prev) problems.push(d.accelerator + ' is bound to both ' + prev + ' and ' + d.id)
+    else accels.set(k, d.id)
+  }
+  return problems
+}

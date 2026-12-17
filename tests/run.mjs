@@ -10,7 +10,7 @@ import { fileURLToPath } from 'url'
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'nimbus-tests-'))
 const tsc = path.join(root, 'node_modules', '.bin', 'tsc')
-const files = ['src/lib/segments.ts', 'src/lib/toolSummary.ts', 'src/lib/estimate.ts', 'src/lib/skillProfiles.ts', 'electron/agent/stuck.ts', 'electron/agent/artifacts.ts', 'electron/agent/compact.ts']
+const files = ['src/lib/segments.ts', 'src/lib/toolSummary.ts', 'src/lib/estimate.ts', 'src/lib/skillProfiles.ts', 'electron/agent/stuck.ts', 'electron/agent/artifacts.ts', 'electron/agent/compact.ts', 'electron/agent/trace.ts', 'electron/mods/archive.ts', 'shared/shortcuts.ts', 'shared/modContract.ts', 'src/lib/diffComments.ts']
 execFileSync(tsc, [...files, '--ignoreConfig', '--module', 'commonjs', '--target', 'es2022', '--esModuleInterop', '--skipLibCheck', '--types', 'node', '--outDir', tmp + '/out'], { cwd: root, stdio: 'inherit' })
 const req = createRequire(import.meta.url)
 const seg = req(tmp + '/out/src/lib/segments.js')
@@ -19,6 +19,11 @@ const est = req(tmp + '/out/src/lib/estimate.js')
 const stuck = req(tmp + '/out/electron/agent/stuck.js')
 const art = req(tmp + '/out/electron/agent/artifacts.js')
 const compact = req(tmp + '/out/electron/agent/compact.js')
+const trace = req(tmp + '/out/electron/agent/trace.js')
+const arc = req(tmp + '/out/electron/mods/archive.js')
+const sc = req(tmp + '/out/shared/shortcuts.js')
+const mc = req(tmp + '/out/shared/modContract.js')
+const dc = req(tmp + '/out/src/lib/diffComments.js')
 
 let fails = 0
 const t = (name, cond) => { console.log((cond ? 'PASS' : 'FAIL') + ' ' + name); if (!cond) fails++ }
@@ -95,6 +100,53 @@ t('detect custom preset', prof.detectSkillProfile(onlyCore, customs) === 'user:0
 t('detect custom falls back to custom label', prof.detectSkillProfile(onlyCore) === 'custom')
 const allPresets = prof.allSkillPresets(customs)
 t('allSkillPresets includes builtins + customs', allPresets.length === 5 && allPresets[4].label === 'Minimal' && allPresets[4].custom === true)
+
+// diff review comments
+const fc = dc.formatComments([
+  { path: 'a.ts', line: 9, side: 'new', code: 'const b = 2', text: 'rename this' },
+  { path: 'a.ts', line: 3, side: 'old', code: 'old()', text: 'why removed?' }
+])
+t('comments grouped + sorted by line', fc.indexOf('a.ts:3') < fc.indexOf('a.ts:9') && /### a\.ts/.test(fc))
+t('removed-line marker', /a\.ts:3 \(removed line\)/.test(fc))
+t('no comments -> empty prompt', dc.formatComments([]) === '')
+
+// trace export
+const trDir = tmp + '/traces'
+const seen = []
+const emit = trace.withTrace((e) => seen.push(e), 'run/../x', trDir)
+emit({ type: 'text', content: 'x'.repeat(5000) })
+emit({ type: 'attach', data: 'data:image/png;base64,AAAA' })
+const lines = fs.readFileSync(trDir + '/run_.._x.jsonl', 'utf8').trim().split('\n').map((l) => JSON.parse(l))
+t('trace passes events through', seen.length === 2)
+t('trace writes one line per event with seq', lines.length === 2 && lines[1].seq === 1)
+t('trace truncates long strings', lines[0].event.content.length < 2100 && /chars\]/.test(lines[0].event.content))
+t('trace never writes data URLs', /\[data-url/.test(lines[1].event.data))
+const noop = (e) => e
+t('trace is off by default', trace.withTrace(noop, 'r', null) === noop && trace.traceDir({}) === null)
+t('trace env switch', trace.traceDir({ NIMBUS_TRACE_DIR: '/x' }) === '/x')
+
+// archive safety
+t('unsafe: absolute', arc.unsafeEntry('/etc/passwd'))
+t('unsafe: dotdot', arc.unsafeEntry('a/../../b'))
+t('unsafe: backslash', arc.unsafeEntry('a\\b'))
+t('unsafe: drive', arc.unsafeEntry('C:/x'))
+t('safe: normal', !arc.unsafeEntry('mod/hooks/register.tsx'))
+t('symlink line detected', arc.isSymlinkLine('lrwxr-xr-x  3.0 unx  4 bx stor 26-Dec-01 00:00 a'))
+t('regular file line ok', !arc.isSymlinkLine('-rw-r--r--  3.0 unx  4 bx stor 26-Dec-01 00:00 a'))
+t('summary parse', JSON.stringify(arc.parseSummary('3 files, 1234 bytes uncompressed, 99 bytes compressed:  92.0%')) === '{"files":3,"bytes":1234}')
+
+// shortcut table must not bind two actions to one accelerator
+const sp = sc.validateShortcuts()
+t('shortcut table has no conflicts' + (sp.length ? ' (' + sp.join('; ') + ')' : ''), sp.length === 0)
+t('validator detects conflicts', sc.validateShortcuts([{ id: 'a', label: '', group: 'General', accelerator: 'X' }, { id: 'b', label: '', group: 'General', accelerator: 'x' }]).length === 1)
+
+// mod contract: additive-only, and documented
+const modsDoc = fs.readFileSync(path.join(root, 'docs/MODS.md'), 'utf8')
+t('contract version', /^\d+\.\d+$/.test(mc.MOD_API_VERSION))
+for (const ev of mc.MOD_EVENTS) t('MODS.md documents event ' + ev, modsDoc.includes(ev))
+for (const ns of mc.MOD_NAMESPACES) t('MODS.md documents $.' + ns, modsDoc.includes('$.' + ns))
+const REQUIRED_1_0 = ['session.start', 'prompt.submit', 'tool.call', 'turn.complete', 'ui.render']
+t('contract keeps 1.0 events', REQUIRED_1_0.every((e) => mc.MOD_EVENTS.includes(e)))
 
 console.log(fails ? ('FAILURES=' + fails) : 'ALL PASS')
 process.exit(fails ? 1 : 0)
