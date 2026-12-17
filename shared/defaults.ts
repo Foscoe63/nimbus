@@ -120,6 +120,8 @@ export const DEFAULT_CONFIG: AppConfig = {
     askWhereToSave: true,
     storageFolder: '',
     compactionThreshold: 80,
+    skillProfile: 'custom',
+    skillPresets: [],
     broadcastMode: false,
     openLinksInBuiltInBrowser: false,
     enterSendsMessage: true,

@@ -8,6 +8,7 @@ import { filterCommands, type SlashCommand } from './slash'
 import type { QueuedMessage } from './useAgentRun'
 import { basename, fmtTokens, readAsDataURL, readAsText } from './util'
 import { MicButton } from '../chat/MicButton'
+import { SkillPresetPicker } from '../chat/SkillPresetPicker'
 import { appendDictation } from '../../lib/voice'
 
 export interface ComposerHandle {
@@ -378,6 +379,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
               <MapIcon size={13} /> Plan
             </button>
           </Tooltip>
+          <SkillPresetPicker />
           <ModelPicker
             config={p.config} models={p.models} providerId={p.providerId} model={p.model} effort={p.effort}
             onChange={p.onModel} onEffort={p.onEffort} onRequestModels={p.onRequestModels} open={modelOpen} onOpenChange={setModelOpen}

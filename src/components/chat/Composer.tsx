@@ -6,6 +6,7 @@ import { api } from '../../lib/api'
 import type { AppConfig, Attachment } from '../../lib/types'
 import { fileToAttachment } from './util'
 import { MicButton } from './MicButton'
+import { SkillPresetPicker } from './SkillPresetPicker'
 import { appendDictation } from '../../lib/voice'
 
 export interface ComposerHandle {
@@ -312,6 +313,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         />
         <span className="nb-spacer" />
         <MicButton cfg={p.config.capabilities.voice} onText={(t) => { setText((cur) => appendDictation(cur, t)); requestAnimationFrame(() => area.current?.focus()) }} />
+        <SkillPresetPicker />
         {p.streaming ? (
           <button type="button" className="cm-send is-stop" onClick={p.onStop} aria-label="Stop response" title="Stop response (Esc)">
             <Square size={13} fill="currentColor" />

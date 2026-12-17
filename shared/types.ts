@@ -544,6 +544,8 @@ export interface AppConfig {
     askWhereToSave: boolean
     storageFolder: string // '' = default userData
     compactionThreshold: number // percent (50-95) of the context window at which conversations auto-compact; default 80
+    skillProfile: string // last applied skill preset ('' / 'custom' = derived from manual toggles)
+    skillPresets: { name: string; skills: string[] }[] // user-created presets (enabled skill names)
     broadcastMode: boolean // mask API keys / names on screen
     openLinksInBuiltInBrowser: boolean
     enterSendsMessage: boolean

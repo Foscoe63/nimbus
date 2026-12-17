@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Folder, RotateCcw } from 'lucide-react'
-import { Badge, Button, Section, Select, Toggle, formatBytes, toast } from '../../common'
+import { Badge, Button, Checkbox, Section, Select, TextField, Toggle, formatBytes, toast } from '../../common'
 import { api } from '../../../lib/api'
 import type { AppInfo } from '../../../types/preload'
-import type { AppConfig } from '../../../lib/types'
+import type { AppConfig, SkillInfo } from '../../../lib/types'
+import { allSkillPresets, computeDisabledForSet, detectSkillProfile, type AnySkillPreset } from '../../../lib/skillProfiles'
 import { Link, SRow, errMsg, session, type PageCtx } from '../kit'
 import { TrustedFoldersModal } from '../managers'
 
@@ -30,6 +31,7 @@ export function DesktopPage({ ctx }: { ctx: PageCtx }) {
   const [usage, setUsage] = useState<{ bytes: number; path: string } | null>(null)
   const [usageErr, setUsageErr] = useState(false)
   const [trusted, setTrusted] = useState(false)
+  const [skills, setSkills] = useState<SkillInfo[]>([])
   const hwChanged = session.hw !== null && session.hw !== d.hardwareAcceleration
 
   const loadUsage = useCallback(() => {
@@ -37,8 +39,55 @@ export function DesktopPage({ ctx }: { ctx: PageCtx }) {
   }, [])
   useEffect(() => {
     api.getAppInfo().then(setInfo).catch(() => setInfo(null))
+    api.skillsList().then(setSkills).catch(() => setSkills([]))
     loadUsage()
   }, [loadUsage])
+
+  const customs = d.skillPresets || []
+  const profile = detectSkillProfile(skills, customs)
+  const [creating, setCreating] = useState(false)
+  const [presetName, setPresetName] = useState('')
+  const [presetQuery, setPresetQuery] = useState('')
+  const [presetSelected, setPresetSelected] = useState<string[]>([])
+  const userSkills = skills.filter((s) => s.source === 'user')
+  const enabledCount = userSkills.filter((s) => s.enabled).length
+  const applyPreset = (def: AnySkillPreset | null): void => {
+    if (!def) {
+      ctx.patch('capabilities.disabledSkills', [])
+      ctx.patch('desktop.skillProfile', 'custom')
+      setSkills((s) => s.map((x) => ({ ...x, enabled: true })))
+      toast({ title: 'All skills enabled', body: userSkills.length + ' skills on. Override any of them in Plugins → Skills.', kind: 'success', duration: 3500 })
+      return
+    }
+    const disabled = computeDisabledForSet(skills, def.skills)
+    ctx.patch('capabilities.disabledSkills', disabled)
+    ctx.patch('desktop.skillProfile', def.key)
+    setSkills((s) => s.map((x) => ({ ...x, enabled: x.source !== 'user' ? x.enabled : !disabled.includes(x.name) && !disabled.includes(x.id) })))
+    const keep = userSkills.filter((x) => !disabled.includes(x.name) && !disabled.includes(x.id)).length
+    toast({ title: def.label + ' preset applied', body: keep + ' of ' + userSkills.length + ' skills enabled — takes effect on your next message. Restart Nimbus if a skill still appears. Override anytime in Plugins → Skills.', kind: 'success', duration: 6000 })
+  }
+  const openCreator = (): void => {
+    setPresetSelected(userSkills.filter((s) => s.enabled).map((s) => s.name))
+    setPresetName('')
+    setPresetQuery('')
+    setCreating(true)
+  }
+  const savePreset = (): void => {
+    const name = presetName.trim()
+    if (!name || !presetSelected.length) return
+    const next = [...customs, { name, skills: presetSelected }]
+    ctx.patch('desktop.skillPresets', next)
+    const disabled = computeDisabledForSet(skills, presetSelected)
+    ctx.patch('capabilities.disabledSkills', disabled)
+    ctx.patch('desktop.skillProfile', 'user:' + (next.length - 1))
+    setSkills((s) => s.map((x) => ({ ...x, enabled: x.source !== 'user' ? x.enabled : !disabled.includes(x.name) && !disabled.includes(x.id) })))
+    setCreating(false)
+    toast({ title: 'Preset \u201c' + name + '\u201d saved and applied', body: presetSelected.length + ' skills enabled. Takes effect on your next message.', kind: 'success', duration: 5000 })
+  }
+  const deletePreset = (index: number): void => {
+    ctx.patch('desktop.skillPresets', customs.filter((_, i) => i !== index))
+    toast({ title: 'Preset deleted', kind: 'success', duration: 3000 })
+  }
 
   const tg = (k: keyof Desk) => (v: boolean) => ctx.patch('desktop.' + k, v)
   const folder = d.storageFolder || usage?.path || info?.dataDir || ''
@@ -129,6 +178,60 @@ export function DesktopPage({ ctx }: { ctx: PageCtx }) {
             </>
           }
         />
+      </Section>
+      <Section
+        title="Skill presets"
+        description={userSkills.length ? enabledCount + ' of ' + userSkills.length + ' skills enabled' + (profile === 'custom' ? ' · custom picks (Plugins → Skills)' : '') + '. Presets only enable the skills that session type truly needs, which trims every prompt.' : 'Loading skills…'}
+      >
+        {allSkillPresets(customs).map((def, ci) => (
+          <SRow
+            key={def.key}
+            title={def.label}
+            kw="skills tokens prompt preset"
+            description={def.description}
+            control={(
+              <>
+                <Toggle checked={profile === def.key} label={def.label} onChange={(on) => applyPreset(on ? def : null)} />
+                {def.custom && <Button size="sm" variant="ghost" onClick={() => deletePreset(ci - (allSkillPresets(customs).length - customs.length))}>Delete</Button>}
+              </>
+            )}
+          />
+        ))}
+        <SRow
+          title="Custom"
+          kw="skills manual override"
+          description="Shown automatically when your Plugins → Skills picks don’t match a preset exactly. Turning the active preset off enables everything again."
+          control={<Badge size="md" variant={profile === 'custom' ? 'success' : 'neutral'}>{profile === 'custom' ? 'Active' : '—'}</Badge>}
+        />
+        <SRow
+          title="Your preset"
+          kw="skills create custom preset"
+          description="Name a set of skills and switch to it in one click — it also appears in the composer skill picker."
+          control={<Button size="sm" onClick={openCreator}>Create preset…</Button>}
+        />
+        {creating && (
+          <div className="st-mod-new">
+            <TextField label="Preset name" placeholder="e.g. Minimal" value={presetName} onValueChange={setPresetName} data-autofocus />
+            <TextField label="Search skills" placeholder="Filter by name…" value={presetQuery} onValueChange={setPresetQuery} />
+            <div style={{ maxHeight: 240, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 2 }}>
+              {userSkills.filter((s) => !presetQuery || s.name.toLowerCase().includes(presetQuery.toLowerCase())).map((s) => (
+                <Checkbox
+                  key={s.id + ':' + s.name}
+                  checked={presetSelected.includes(s.name)}
+                  label={s.name}
+                  onChange={(on) => setPresetSelected((sel) => (on ? [...sel, s.name] : sel.filter((n) => n !== s.name)))}
+                />
+              ))}
+            </div>
+            <div className="st-mod-new-actions">
+              <span className="st-faint">{presetSelected.length} selected</span>
+              <Button size="sm" variant="ghost" onClick={() => setPresetSelected([])}>None</Button>
+              <Button size="sm" variant="ghost" onClick={() => setPresetSelected(userSkills.map((s) => s.name))}>All</Button>
+              <Button size="sm" variant="ghost" onClick={() => setCreating(false)}>Cancel</Button>
+              <Button size="sm" variant="primary" disabled={!presetName.trim() || presetSelected.length === 0} onClick={savePreset}>Save & apply preset</Button>
+            </div>
+          </div>
+        )}
       </Section>
       <TrustedFoldersModal open={trusted} onClose={() => setTrusted(false)} ctx={ctx} />
     </>
