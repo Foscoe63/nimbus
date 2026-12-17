@@ -1,4 +1,5 @@
 // Streaming single-turn calls with tool support for OpenAI-compatible endpoints and Anthropic.
+import { classifyFailure, parseRetryAfter, withRetries } from './retry'
 import type { LoopMessage, ToolDef, TurnHandlers, TurnParams, TurnResult } from './types'
 import { anthropicUserBlocks, openAIUserContent, textWithAttachments } from '../providers/content'
 import { anthropicBase, anthropicHeaders } from '../providers/anthropic'
@@ -13,7 +14,9 @@ function newId(prefix: string): string {
 async function httpError(res: Response): Promise<Error> {
   let detail = ''
   try { detail = await res.text() } catch { /* ignore */ }
-  return new Error('HTTP ' + res.status + (detail ? ' — ' + detail.slice(0, 400) : ''))
+  const err = new Error('HTTP ' + res.status + (detail ? ' — ' + detail.slice(0, 400) : '')) as Error & { retryAfterMs?: number }
+  err.retryAfterMs = parseRetryAfter(res.headers.get('retry-after'))
+  return err
 }
 
 export function parseToolArgs(raw: string): { input: Record<string, unknown>; error?: string } {
@@ -96,11 +99,9 @@ export function toOpenAIAgentMessages(system: string, messages: LoopMessage[]): 
   return out
 }
 
-const sleepRetry = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
-
 export function isRetryableError(e: unknown): boolean {
-  const m = e instanceof Error ? e.message : String(e)
-  return /HTTP (429|5\d\d)\b/.test(m) || /fetch failed|network|ECONNRESET|ETIMEDOUT|socket hang up|connection reset/i.test(m)
+  const k = classifyFailure(e).kind
+  return k !== 'cert' && k !== 'other'
 }
 
 async function streamOpenAITurnOnce(p: TurnParams, h: TurnHandlers, markEmitted: () => void): Promise<TurnResult> {
@@ -191,21 +192,7 @@ async function streamOpenAITurnOnce(p: TurnParams, h: TurnHandlers, markEmitted:
 
 // ---------- Anthropic ----------
 export async function streamOpenAITurn(p: TurnParams, h: TurnHandlers): Promise<TurnResult> {
-  let lastErr: unknown
-  for (let attempt = 0; attempt < 3; attempt++) {
-    let emitted = false
-    try {
-      return await streamOpenAITurnOnce(p, h, () => { emitted = true })
-    } catch (e) {
-      lastErr = e
-      if (p.signal.aborted) throw e
-      if (emitted || !isRetryableError(e) || attempt === 2) throw e
-      const wait = 400 * Math.pow(2, attempt) + Math.floor(Math.random() * 250)
-      h.onRetry?.('Provider request failed (' + (e instanceof Error ? e.message : String(e)) + '); retrying in ' + wait + 'ms (attempt ' + (attempt + 2) + '/3)')
-      await sleepRetry(wait)
-    }
-  }
-  throw lastErr
+  return withRetries((markEmitted) => streamOpenAITurnOnce(p, h, markEmitted), p.signal, h.onRetry, { heartbeat: h.onWait })
 }
 
 type AMsg = { role: 'user' | 'assistant'; content: Array<Record<string, unknown>> }
@@ -377,19 +364,5 @@ async function streamAnthropicTurnOnce(p: TurnParams, h: TurnHandlers, markEmitt
 
 
 export async function streamAnthropicTurn(p: TurnParams, h: TurnHandlers): Promise<TurnResult> {
-  let lastErr: unknown
-  for (let attempt = 0; attempt < 3; attempt++) {
-    let emitted = false
-    try {
-      return await streamAnthropicTurnOnce(p, h, () => { emitted = true })
-    } catch (e) {
-      lastErr = e
-      if (p.signal.aborted) throw e
-      if (emitted || !isRetryableError(e) || attempt === 2) throw e
-      const wait = 400 * Math.pow(2, attempt) + Math.floor(Math.random() * 250)
-      h.onRetry?.('Provider request failed (' + (e instanceof Error ? e.message : String(e)) + '); retrying in ' + wait + 'ms (attempt ' + (attempt + 2) + '/3)')
-      await sleepRetry(wait)
-    }
-  }
-  throw lastErr
+  return withRetries((markEmitted) => streamAnthropicTurnOnce(p, h, markEmitted), p.signal, h.onRetry, { heartbeat: h.onWait })
 }

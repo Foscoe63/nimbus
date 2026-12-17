@@ -6,6 +6,13 @@ import { childEnv } from '../env'
 import { IMAGE_EXT, errText, looksBinary, replacementDiff, resolvePath, statSafe, truncateMiddle } from './util'
 import { fireHooks, hookPayloadBase } from '../hooks'
 import type { SshTransport } from '../ssh'
+import { checkpointRoot, recordPreImage } from '../checkpoints'
+
+/** Save the file's pre-edit state for this turn so Rewind can restore it. */
+function checkpoint(inst: import('../instance').AgentInstance, file: string): void {
+  const r = inst.ctx.req
+  if (r.conversationId && r.checkpointKey) recordPreImage(checkpointRoot(), r.conversationId, r.checkpointKey, file)
+}
 
 export function sshOf(inst: import('../instance').AgentInstance): SshTransport | null { return inst.sshOverride || inst.ctx.ssh || null }
 export function remoteDirOf(inst: import('../instance').AgentInstance): string { return inst.cwd.replace(/^ssh:\/\/[^/]+/, '') || '/' }
@@ -121,6 +128,7 @@ export const Write: Tool = {
     const existed = Boolean(statSafe(p))
     const err = checkReadFirst(inst, p, 'overwrite')
     if (err) return { output: err, isError: true }
+    checkpoint(inst, p)
     try {
       fs.mkdirSync(path.dirname(p), { recursive: true })
       fs.writeFileSync(p, input.content, 'utf8')
@@ -191,6 +199,7 @@ export const Edit: Tool = {
       return { output: 'old_string occurs ' + count + ' times in ' + p + '. Add more surrounding context to make it unique, or set replace_all to true.', isError: true }
     }
     const after = input.replace_all ? before.split(oldS).join(newS) : before.slice(0, first) + newS + before.slice(first + oldS.length)
+    checkpoint(inst, p)
     try { fs.writeFileSync(p, after, 'utf8') } catch (e) { return { output: 'Write failed: ' + errText(e), isError: true } }
     inst.readSet.set(p, statSafe(p)?.mtimeMs || Date.now())
     inst.ctx.changedFiles.add(p)
@@ -253,6 +262,7 @@ export const NotebookEdit: Tool = {
       if (input.cell_type) nb.cells[idx].cell_type = input.cell_type
       if (nb.cells[idx].cell_type === 'code') { nb.cells[idx].outputs = []; nb.cells[idx].execution_count = null }
     }
+    checkpoint(inst, p)
     try { fs.writeFileSync(p, JSON.stringify(nb, null, 1) + '\n', 'utf8') } catch (e) { return { output: 'Write failed: ' + errText(e), isError: true } }
     inst.ctx.changedFiles.add(p)
     await fireHooks(inst.ctx.effectiveHooks || inst.ctx.deps.config().hooks, 'FileChanged', { ...hookPayloadBase(inst, inst.ctx.req.runId, inst.def?.name), file_path: p }, inst.emit, inst.ctx.hookWarned)

@@ -524,7 +524,8 @@ function buildRequest(rec: Rec, runId: string): AgentRunRequest {
     planMode: rec.state.planMode || undefined,
     ...(s.sandboxed ? { sandboxed: true, coworkDir: s.coworkDir } : {}),
     parallelAgents: cfg.code.dynamicWorkflows,
-    conversationId: s.id
+    conversationId: s.id,
+    checkpointKey: [...rec.work].reverse().find((m) => m.role === 'user')?.id
   }
 }
 

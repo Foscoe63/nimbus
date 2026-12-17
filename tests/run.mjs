@@ -10,7 +10,7 @@ import { fileURLToPath } from 'url'
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'nimbus-tests-'))
 const tsc = path.join(root, 'node_modules', '.bin', 'tsc')
-const files = ['src/lib/segments.ts', 'src/lib/toolSummary.ts', 'src/lib/estimate.ts', 'src/lib/skillProfiles.ts', 'electron/agent/stuck.ts', 'electron/agent/artifacts.ts', 'electron/agent/compact.ts', 'electron/agent/trace.ts', 'electron/mods/archive.ts', 'shared/shortcuts.ts', 'shared/modContract.ts', 'src/lib/diffComments.ts']
+const files = ['src/lib/segments.ts', 'src/lib/toolSummary.ts', 'src/lib/estimate.ts', 'src/lib/skillProfiles.ts', 'electron/agent/stuck.ts', 'electron/agent/artifacts.ts', 'electron/agent/compact.ts', 'electron/agent/trace.ts', 'electron/mods/archive.ts', 'shared/shortcuts.ts', 'shared/modContract.ts', 'src/lib/diffComments.ts', 'electron/agent/retry.ts', 'electron/agent/checkpoints.ts']
 execFileSync(tsc, [...files, '--ignoreConfig', '--module', 'commonjs', '--target', 'es2022', '--esModuleInterop', '--skipLibCheck', '--types', 'node', '--outDir', tmp + '/out'], { cwd: root, stdio: 'inherit' })
 const req = createRequire(import.meta.url)
 const seg = req(tmp + '/out/src/lib/segments.js')
@@ -24,6 +24,8 @@ const arc = req(tmp + '/out/electron/mods/archive.js')
 const sc = req(tmp + '/out/shared/shortcuts.js')
 const mc = req(tmp + '/out/shared/modContract.js')
 const dc = req(tmp + '/out/src/lib/diffComments.js')
+const rt = req(tmp + '/out/electron/agent/retry.js')
+const cp = req(tmp + '/out/electron/agent/checkpoints.js')
 
 let fails = 0
 const t = (name, cond) => { console.log((cond ? 'PASS' : 'FAIL') + ' ' + name); if (!cond) fails++ }
@@ -147,6 +149,78 @@ for (const ev of mc.MOD_EVENTS) t('MODS.md documents event ' + ev, modsDoc.inclu
 for (const ns of mc.MOD_NAMESPACES) t('MODS.md documents $.' + ns, modsDoc.includes('$.' + ns))
 const REQUIRED_1_0 = ['session.start', 'prompt.submit', 'tool.call', 'turn.complete', 'ui.render']
 t('contract keeps 1.0 events', REQUIRED_1_0.every((e) => mc.MOD_EVENTS.includes(e)))
+
+// retry policy
+t('retry-after seconds', rt.parseRetryAfter('120') === 120000)
+t('retry-after http date', Math.abs(rt.parseRetryAfter('Wed, 21 Oct 2026 07:28:30 GMT', Date.parse('Wed, 21 Oct 2026 07:28:00 GMT')) - 30000) < 1)
+t('retry-after capped at 15 min', rt.parseRetryAfter('999999') === 15 * 60000)
+t('retry-after garbage', rt.parseRetryAfter('soon') === undefined && rt.parseRetryAfter(null) === undefined)
+const withCause = (code) => Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('x'), { code }) })
+t('classify 429', rt.classifyFailure(new Error('HTTP 429 — slow down')).kind === 'rate')
+t('classify 503', rt.classifyFailure(new Error('HTTP 503')).kind === 'server')
+t('classify 401 is final', rt.classifyFailure(new Error('HTTP 401 — bad key')).kind === 'other')
+t('classify dns failure via cause', rt.classifyFailure(withCause('ENOTFOUND')).kind === 'unreachable')
+t('classify cert failure via cause', rt.classifyFailure(withCause('DEPTH_ZERO_SELF_SIGNED_CERT')).kind === 'cert')
+t('classify reset', rt.classifyFailure(new Error('read ECONNRESET')).kind === 'network')
+{
+  const st = rt.newRetryState(); let n = 0
+  while (rt.nextDelay(st, new Error('HTTP 503'), 0, () => 0.5) !== null) n++
+  t('gives up after 10 retries', n === 10)
+  const gaps = []; const st2 = rt.newRetryState()
+  for (let i = 0; i < 6; i++) gaps.push(rt.nextDelay(st2, new Error('HTTP 500'), 0, () => 0.5))
+  t('backoff 2,4,8,10,10,10s', gaps.join(',') === '2000,4000,8000,10000,10000,10000')
+  t('honors retry-after', rt.nextDelay(rt.newRetryState(), Object.assign(new Error('HTTP 429'), { retryAfterMs: 60000 }), 0, () => 0.5) === 60000)
+  const su = rt.newRetryState()
+  t('unreachable keeps going past 10 tries', Array.from({ length: 15 }, (_, i) => rt.nextDelay(su, withCause('ENETUNREACH'), i * 1000, () => 0.5)).every((x) => x !== null && x <= 30000))
+  t('unreachable gives up after an hour', rt.nextDelay(su, withCause('ENETUNREACH'), 61 * 60000, () => 0.5) === null)
+  t('cert never retried', rt.nextDelay(rt.newRetryState(), withCause('CERT_HAS_EXPIRED'), 0) === null)
+}
+{
+  const ac = new AbortController(); let calls = 0; const notes = []; const sleeps = []; let beats = 0
+  const fakeSleep = async (ms) => { sleeps.push(ms) }
+  const ok = await rt.withRetries(async () => { if (++calls < 3) throw new Error('HTTP 502'); return 'ok' }, ac.signal, (m) => notes.push(m), { sleep: fakeSleep, random: () => 0.5 })
+  t('withRetries recovers', ok === 'ok' && calls === 3 && notes.length === 2 && /retry 1\/10/.test(notes[0]))
+  calls = 0
+  let threw = false
+  try { await rt.withRetries(async (mark) => { calls++; mark(); throw new Error('HTTP 502') }, ac.signal, undefined, { sleep: fakeSleep }) } catch { threw = true }
+  t('no retry after output was emitted', threw && calls === 1)
+  calls = 0; threw = false
+  try { await rt.withRetries(async () => { calls++; throw new Error('HTTP 401') }, ac.signal, undefined, { sleep: fakeSleep }) } catch { threw = true }
+  t('no retry on 401', threw && calls === 1)
+  calls = 0; sleeps.length = 0
+  await rt.withRetries(async () => { if (++calls < 2) throw Object.assign(new Error('HTTP 429'), { retryAfterMs: 100000 }); return 1 }, ac.signal, undefined, { sleep: fakeSleep, heartbeat: () => beats++, random: () => 0.5 })
+  t('long waits sleep in 30s slices with heartbeats', sleeps.join(',') === '30000,30000,30000,10000' && beats === 3)
+  const ac2 = new AbortController(); ac2.abort(new Error('stopped'))
+  let stopped = false
+  try { await rt.withRetries(async () => { throw new Error('HTTP 503') }, ac2.signal, undefined, { sleep: fakeSleep }) } catch (e) { stopped = true }
+  t('aborted run is not retried', stopped)
+  const ac3 = new AbortController(); setTimeout(() => ac3.abort(new Error('stop')), 20)
+  let cancelled = false
+  try { await rt.abortableSleep(5000, ac3.signal) } catch { cancelled = true }
+  t('sleep is cancellable', cancelled)
+}
+
+// file checkpoints (rewind)
+{
+  const root = tmp + '/ck', proj = tmp + '/proj'
+  fs.mkdirSync(proj, { recursive: true })
+  const a = proj + '/a.txt', b = proj + '/sub/b.txt'
+  fs.writeFileSync(a, 'one')
+  cp.recordPreImage(root, 'c1', 't1', a); fs.writeFileSync(a, 'two')
+  cp.recordPreImage(root, 'c1', 't1', a); fs.writeFileSync(a, 'two-again') // second record in same turn is ignored
+  fs.mkdirSync(proj + '/sub'); cp.recordPreImage(root, 'c1', 't1', b); fs.writeFileSync(b, 'new file')
+  cp.recordPreImage(root, 'c1', 't2', a); fs.writeFileSync(a, 'three')
+  t('pending lists files that differ', cp.pendingRestores(root, 'c1', ['t2']).join() === a)
+  t('pending from t1 covers both files', cp.pendingRestores(root, 'c1', ['t1', 't2']).length === 2)
+  const r2 = cp.restoreFiles(root, 'c1', ['t2'])
+  t('restore last turn only', fs.readFileSync(a, 'utf8') === 'two-again' && r2.restored.length === 1 && fs.existsSync(b))
+  const r1 = cp.restoreFiles(root, 'c1', ['t1', 't2'])
+  t('restore earliest pre-image, remove agent-created file', fs.readFileSync(a, 'utf8') === 'one' && !fs.existsSync(b) && r1.deleted.length === 1)
+  t('turns are dropped after restore', cp.pendingRestores(root, 'c1', ['t1', 't2']).length === 0)
+  t('record never throws on bad path', (() => { try { cp.recordPreImage(root, 'c1', 't3', '/nonexistent/\0/x'); return true } catch { return false } })())
+  cp.dropConversation(root, 'c1')
+  t('dropConversation removes data', !fs.existsSync(root + '/c1'))
+}
 
 console.log(fails ? ('FAILURES=' + fails) : 'ALL PASS')
 process.exit(fails ? 1 : 0)

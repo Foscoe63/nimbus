@@ -288,6 +288,8 @@ export interface AgentRunRequest {
   goal?: Goal
   /** conversation/session id this run belongs to (mods' session context) */
   conversationId?: string
+  /** id of the user message that started this run; file checkpoints for Rewind are grouped by it */
+  checkpointKey?: string
 }
 
 export interface PermissionRequest {

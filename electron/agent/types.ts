@@ -49,6 +49,8 @@ export interface TurnHandlers {
   onToolStart(id: string, name: string): void
   /** transient provider failure being retried (429/5xx/network before first token) */
   onRetry?(message: string): void
+  /** called every ~30s while waiting to retry, so idle watchdogs know the run is alive */
+  onWait?(): void
 }
 
 export interface TurnParams {

@@ -1,4 +1,5 @@
 // All ipcMain handlers (the main-process half of src/types/preload.d.ts).
+import { checkpointRoot, pendingRestores, restoreFiles } from '../agent/checkpoints'
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
 import type { IpcMainInvokeEvent } from 'electron'
 import type { AgentRunRequest, AppConfig, Conversation, McpServerConfig, McpServerState, Project } from '../../shared/types'
@@ -82,6 +83,8 @@ export function registerIpc(): void {
   })
 
   // ---- agent ----
+  h('checkpoint:pending', (_e, conv: string, keys: string[]) => pendingRestores(checkpointRoot(), conv, keys))
+  h('checkpoint:restore', (_e, conv: string, keys: string[]) => restoreFiles(checkpointRoot(), conv, keys))
   h('agent:run', async (e, req: AgentRunRequest) => {
     const sender = e.sender
     const cfg = getConfigSync()

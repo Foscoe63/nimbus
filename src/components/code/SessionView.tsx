@@ -56,6 +56,8 @@ export function SessionView(p: SessionViewProps) {
   const [draftTitle, setDraftTitle] = useState('')
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [rewindOpen, setRewindOpen] = useState(false)
+  const [restoreFiles, setRestoreFiles] = useState(true)
+  const [pendingFiles, setPendingFiles] = useState<Record<number, string[]>>({})
   const [btw, setBtw] = useState<Btw | null>(null)
   const btwCancel = useRef<(() => void) | null>(null)
   const cwd = session.worktreePath || session.cwd || ''
@@ -201,10 +203,27 @@ export function SessionView(p: SessionViewProps) {
   ]
 
   const userMsgs = messages.map((m, i) => ({ m, i })).filter((x) => x.m.role === 'user').reverse()
-  const rewindTo = (idx: number): void => {
+  // user-message ids from `idx` onward, in order: the turns whose file edits a rewind to `idx` undoes
+  const keysFrom = (idx: number): string[] => messages.slice(idx).filter((m) => m.role === 'user' && m.id).map((m) => m.id as string)
+  useEffect(() => {
+    if (!rewindOpen) return
+    let dead = false
+    void Promise.all(userMsgs.map(async ({ i }) => [i, await window.nimbus.checkpointPending(session.id, keysFrom(i)).catch(() => [] as string[])] as const))
+      .then((rows) => { if (!dead) setPendingFiles(Object.fromEntries(rows)) })
+    return () => { dead = true }
+  }, [rewindOpen]) // eslint-disable-line react-hooks/exhaustive-deps
+  const rewindTo = async (idx: number): Promise<void> => {
     const target = messages[idx]
     const kept = messages.slice(0, idx)
-    replaceMessages(sess, [...kept, { role: 'system', id: 'rewind:' + uid(), content: 'Rewound to before “' + clip(target.content.replace(/\s+/g, ' '), 60) + '”. File changes on disk were not undone.', ts: Date.now() }])
+    let note = ''
+    if (restoreFiles && (pendingFiles[idx]?.length || 0) > 0) {
+      const r = await window.nimbus.checkpointRestore(session.id, keysFrom(idx)).catch(() => null)
+      if (r) {
+        const n = r.restored.length + r.deleted.length
+        note = ' Restored ' + n + ' file' + (n === 1 ? '' : 's') + (r.deleted.length ? ' (' + r.deleted.length + ' created by the agent removed)' : '') + (r.skipped.length ? '; ' + r.skipped.length + ' too large to restore' : '') + (r.failed.length ? '; ' + r.failed.length + ' could not be restored' : '') + '. Changes made by shell commands are not undone.'
+      } else note = ' Files could not be restored.'
+    } else note = ' File changes on disk were not undone.'
+    replaceMessages(sess, [...kept, { role: 'system', id: 'rewind:' + uid(), content: 'Rewound to before “' + clip(target.content.replace(/\s+/g, ' '), 60) + '”.' + note, ts: Date.now() }])
     setRewindOpen(false)
     comp.current?.setText(target.content)
   }
@@ -317,12 +336,14 @@ export function SessionView(p: SessionViewProps) {
 
       <Modal open={rewindOpen} onClose={() => setRewindOpen(false)} title="Rewind to an earlier message" width={560} bodyScroll>
         <div className="cd-rewind">
-          <p className="cd-hint">Choose a message to go back to. Everything from that message on is removed from the conversation and the message returns to the input. Files on disk are not restored.</p>
+          <p className="cd-hint">Choose a message to go back to. Everything from that message on is removed from the conversation and the message returns to the input. Files the agent edited with its file tools can be restored to how they were before.</p>
+          <label className="cd-rewind-opt"><input type="checkbox" checked={restoreFiles} onChange={(e) => setRestoreFiles(e.target.checked)} /> Also restore edited files (overwrites any changes you made to them since)</label>
           {userMsgs.length === 0 && <div className="cd-hint">There are no messages to rewind to.</div>}
           {userMsgs.map(({ m, i }) => (
-            <button key={i} type="button" className="cd-rewind-row" onClick={() => rewindTo(i)}>
+            <button key={i} type="button" className="cd-rewind-row" onClick={() => void rewindTo(i)}>
               <History size={14} />
               <span className="cd-rewind-text">{clip(m.content.replace(/\s+/g, ' '), 140)}</span>
+              {(pendingFiles[i]?.length || 0) > 0 && <span className="cd-muted" title={pendingFiles[i].join('\n')}>{pendingFiles[i].length} file{pendingFiles[i].length === 1 ? '' : 's'}</span>}
               <span className="cd-muted">{m.ts ? new Date(m.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''}</span>
             </button>
           ))}

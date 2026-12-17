@@ -141,6 +141,7 @@ async function streamTurn(inst: AgentInstance, set: ToolSet): Promise<{ turn: Tu
     onText: (s: string) => { armIdle(); gate.push(s) },
     onThinking: (s: string) => { armIdle(); inst.emit({ type: 'thinking', content: s }) },
     onRetry: (message: string) => { armIdle(); inst.emit({ type: 'notice', level: 'warn', message }) },
+    onWait: () => armIdle(),
     onToolStart: (id: string, name: string) =>
       inst.emitCall({ id, name, input: {}, status: 'pending', startedAt: Date.now() })
   }

@@ -99,6 +99,8 @@ export interface NimbusApi {
   resetAppData(): Promise<void> // deletes config + chats, then relaunches
   relaunch(): Promise<void>
   notify(title: string, body: string, opts?: { silent?: boolean; bounce?: boolean }): Promise<void>
+  checkpointPending(conv: string, keys: string[]): Promise<string[]>
+  checkpointRestore(conv: string, keys: string[]): Promise<{ restored: string[]; deleted: string[]; skipped: string[]; failed: string[] }>
   windowAction(a: 'new-window' | 'close' | 'minimize' | 'zoom' | 'fullscreen' | 'reload' | 'devtools'): Promise<void>
   quickSubmit(prompt: string): Promise<void> // from the Quick Entry window
   quickClose(): Promise<void>
