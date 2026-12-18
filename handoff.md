@@ -504,3 +504,12 @@ Known residual: notarization credentials required for Gatekeeper-ready distribut
 - Pushed main, pr/sync-mod-engine and feat/rune-parity all at d7a38b9590e3dfa92cf63aa26a52afa071a17e00; working tree clean.
 - Note: dist/latest-mac.yml is a stale release-build artifact and not used by dist:app; run npm run dist + npm run verify:release before publishing a GitHub release.
 
+
+## 44. Release v0.12.0 (2026-12-18)
+
+Version bump 0.11.0 -> 0.12.0 (package.json, package-lock.json, README badge) shipping section 43 and the prior sections 40-42.
+
+- Checks: npm run typecheck clean; npm test ALL PASS; npm run dist:app signed Developer ID Application: Edward Griswold (5XKHL47YG3); notarization skipped (no NOTARY_PROFILE/APPLE_ID credentials).
+- Installed /Applications/Nimbus.app version 0.12.0; app.asar sha256 4a0580cb91a3339e643313de1e7ac64d2248438b8f5521b14d50f9fce0985911 matches dist/mac-arm64/Nimbus.app; isolated smoke launch alive.
+- Release assets: dist/Nimbus-0.12.0-macOS-arm64.zip (131,613,805 bytes, sha256 c3f283aaab7f588874ebd5610894087713547bb56ae7326337cbfea37249c7ee), .sha256, and electron-updater dist/latest-mac.yml (verified by scripts/verify-release.cjs).
+
