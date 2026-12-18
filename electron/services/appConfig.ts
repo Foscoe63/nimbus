@@ -7,6 +7,7 @@ import { applyZoomAll, broadcast } from './windows'
 import { rebuildMenu } from '../menu'
 import { syncTray } from './tray'
 import { syncQuickShortcut } from './quick'
+import { syncDictationHud } from './dictationHud'
 import { syncBreakReminders } from './notify'
 import { refreshKeepAwake } from './power'
 import { log } from './log'
@@ -19,6 +20,7 @@ export function applySideEffects(cfg: AppConfig): void {
   } catch (e) { log.warn('setLoginItemSettings failed', e) }
   syncTray(Boolean(cfg.desktop.menuBar))
   syncQuickShortcut(cfg)
+  syncDictationHud(cfg)
   applyZoomAll(cfg)
   syncBreakReminders(cfg)
   refreshKeepAwake()

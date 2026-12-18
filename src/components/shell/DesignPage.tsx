@@ -1,6 +1,6 @@
 import { createElement, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  ArrowLeft, ArrowUpDown, Ellipsis, FolderOpen, LayoutGrid, List, MessageCircle, MonitorPlay, Palette,
+  AppWindow, ArrowLeft, ArrowUpDown, Ellipsis, Eye, FileDown, FolderOpen, LayoutGrid, List, MessageCircle, MessageSquarePlus, MonitorPlay, Palette,
   Globe, LayoutTemplate, Pencil, RotateCw, Search, Share2, Sparkles, Trash2, X
 } from 'lucide-react'
 import {
@@ -13,6 +13,11 @@ import { PageHeader } from './PageHeader'
 import { ARTIFACT_CREATE_ORDER, ARTIFACT_KIND_META, customTemplatesForKind, templatePickerItems } from './artifactMeta'
 import { copyText } from '../chat/util'
 import { injectArtifactBridge, useArtifactBridge } from '../../lib/artifactBridge'
+import { CommentsPanel, DesignEditor, SlidesEditor } from './ArtifactStudio'
+import {
+  normalizeComments, normalizeDesignDoc, normalizeSlidesDoc, parseDesignHtml, parseSlidesHtml, renderDesignHtml, renderSlidesHtml,
+  type ArtifactComment, type CommentAnchor, type DesignDoc, type SlidesDoc
+} from '../../../shared/artifactStudio'
 
 export interface DesignPageProps {
   artifacts: ArtifactInfo[]
@@ -26,7 +31,7 @@ export interface DesignPageProps {
   onCloseArtifact(): void
   onRename(id: string, title: string): void
   onDelete(id: string): void
-  onAsk(a: ArtifactInfo): void
+  onAsk(a: ArtifactInfo, comment?: string): void
 }
 
 type DesignTab = 'all' | 'yours' | 'shared'
@@ -317,7 +322,7 @@ function ArtifactViewer(p: {
   onBack(): void
   onRename(id: string, title: string): void
   onDelete(id: string): void
-  onAsk(a: ArtifactInfo): void
+  onAsk(a: ArtifactInfo, comment?: string): void
   onSaveAsTemplate(a: ArtifactInfo): void
 }) {
   const a = p.artifact
@@ -326,6 +331,19 @@ function ArtifactViewer(p: {
   const [loadError, setLoadError] = useState<string | null>(null)
   const [mode, setMode] = useState<'webview' | 'iframe'>('webview')
   const [reloadNonce, setReloadNonce] = useState(0)
+  const [studioMode, setStudioMode] = useState<'preview' | 'edit'>('preview')
+  const [slidesDoc, setSlidesDoc] = useState<SlidesDoc | null>(null)
+  const [designDoc, setDesignDoc] = useState<DesignDoc | null>(null)
+  const [comments, setComments] = useState<ArtifactComment[]>([])
+  const [commentsOpen, setCommentsOpen] = useState(false)
+  const [pendingAnchor, setPendingAnchor] = useState<CommentAnchor | null>(null)
+  const [selectedCommentId, setSelectedCommentId] = useState<string | null>(null)
+  const [activeSlide, setActiveSlide] = useState(0)
+  const [activeBoard, setActiveBoard] = useState(0)
+  const [activeEl, setActiveEl] = useState<string | null>(null)
+  const [apps, setApps] = useState<{ artifactId: string; title: string; appPath: string }[]>([])
+  const saveTimer = useRef<number | null>(null)
+  const installedApp = apps.find((x) => x.artifactId === a.id) || null
   const stageRef = useRef<HTMLDivElement>(null)
   const wvRef = useRef<HTMLElement | null>(null)
 
@@ -335,14 +353,57 @@ function ArtifactViewer(p: {
     let alive = true
     setHtml(null)
     setLoadError(null)
+    setStudioMode('preview')
+    setPendingAnchor(null)
+    setSelectedCommentId(null)
+    setSlidesDoc(null)
+    setDesignDoc(null)
+    setComments([])
+    setActiveSlide(0)
+    setActiveBoard(0)
+    setActiveEl(null)
+    const live = (): boolean => alive
     api.readTextFile(a.entry)
-      .then((text) => { if (alive) setHtml(text) })
+      .then((text) => {
+        if (!alive) return
+        setHtml(text)
+        if (a.kind === 'slides') {
+          api.artifactReadExtra(a.id, 'slides.json').then((j) => {
+            if (!live()) return
+            let raw: unknown = null
+            if (j) { try { raw = JSON.parse(j) } catch { raw = null } }
+            if (!raw) raw = parseSlidesHtml(text)
+            setSlidesDoc(normalizeSlidesDoc(raw, a.title))
+          }).catch(() => { if (live()) setSlidesDoc(normalizeSlidesDoc(parseSlidesHtml(text), a.title)) })
+        }
+        if (a.kind === 'design') {
+          api.artifactReadExtra(a.id, 'design.json').then((j) => {
+            if (!live()) return
+            let raw: unknown = null
+            if (j) { try { raw = JSON.parse(j) } catch { raw = null } }
+            if (!raw) raw = parseDesignHtml(text)
+            setDesignDoc(normalizeDesignDoc(raw))
+          }).catch(() => { if (live()) setDesignDoc(normalizeDesignDoc(parseDesignHtml(text))) })
+        }
+      })
       .catch((e) => { if (alive) setLoadError((e as Error).message || 'Could not load this artifact.') })
+    api.artifactReadExtra(a.id, 'comments.json').then((j) => {
+      if (!alive) return
+      let raw: unknown = null
+      if (j) { try { raw = JSON.parse(j) } catch { raw = null } }
+      setComments(normalizeComments(raw))
+    }).catch(() => { /* no comments yet */ })
+    api.artifactAppsList().then((l) => { if (alive) setApps(l) }).catch(() => { /* none */ })
     return () => { alive = false }
-  }, [a.id, a.entry, reloadNonce])
+  }, [a.id, a.entry, reloadNonce, a.kind, a.title])
 
   const iframeRef = useRef<HTMLIFrameElement | null>(null)
-  useArtifactBridge(iframeRef, a.id)
+  useArtifactBridge(iframeRef, a.id, (d) => {
+    if (d.type === 'selection' && typeof d.text === 'string' && d.text.trim()) {
+      setPendingAnchor({ text: d.text.trim().slice(0, 300), selector: typeof d.selector === 'string' && d.selector ? d.selector : undefined })
+    }
+  })
+  useEffect(() => { if (commentsOpen) setMode('iframe') }, [commentsOpen])
   const dataUrl = useMemo(() => (html === null ? null : toDataUrl(injectArtifactBridge(html))), [html])
 
   // Webviews are only available when the window enables them; fall back to an iframe if loading fails or stalls.
@@ -388,10 +449,72 @@ function ArtifactViewer(p: {
     else toast({ title: 'Could not copy the folder path', body: a.dir, kind: 'warning' })
   }
 
+  const saveStudio = (which: 'slides' | 'design', doc: SlidesDoc | DesignDoc): void => {
+    if (which === 'slides') setSlidesDoc(doc as SlidesDoc)
+    else setDesignDoc(doc as DesignDoc)
+    if (saveTimer.current) window.clearTimeout(saveTimer.current)
+    saveTimer.current = window.setTimeout(() => {
+      saveTimer.current = null
+      void (async () => {
+        try {
+          const nextHtml = which === 'slides' ? renderSlidesHtml(doc as SlidesDoc, a.title) : renderDesignHtml(doc as DesignDoc, a.title)
+          await api.artifactWriteExtra(a.id, which === 'slides' ? 'slides.json' : 'design.json', JSON.stringify(doc))
+          await api.artifactWriteExtra(a.id, 'index.html', nextHtml)
+          setHtml(nextHtml)
+        } catch (e) { toast({ title: 'Could not save the artifact', body: (e as Error).message || 'Please try again.', kind: 'error' }) }
+      })()
+    }, 600)
+  }
+  const persistComments = (next: ArtifactComment[]): void => {
+    setComments(next)
+    void api.artifactWriteExtra(a.id, 'comments.json', JSON.stringify(next)).catch((e) => toast({ title: 'Could not save comments', body: (e as Error).message || 'Please try again.', kind: 'error' }))
+  }
+  const exportArtifact = async (as: 'pdf' | 'pptx'): Promise<void> => {
+    try {
+      const r = as === 'pdf' ? await api.artifactExportPdf(a.id) : await api.artifactExportPptx(a.id, slidesDoc || undefined)
+      if (r.saved) toast({ title: 'Exported', body: r.path || '', kind: 'success', duration: 3500 })
+      else if (r.error) toast({ title: 'Export failed', body: r.error, kind: 'error' })
+    } catch (e) { toast({ title: 'Export failed', body: (e as Error).message || 'Please try again.', kind: 'error' }) }
+  }
+  const installApp = async (): Promise<void> => {
+    try {
+      const rec = await api.artifactAppInstall(a.id)
+      setApps(await api.artifactAppsList())
+      toast({ title: 'App installed', body: rec.appPath, kind: 'success', duration: 4000 })
+    } catch (e) { toast({ title: 'Could not install app', body: (e as Error).message || 'Please try again.', kind: 'error' }) }
+  }
+  const uninstallApp = async (): Promise<void> => {
+    try { await api.artifactAppUninstall(a.id); setApps(await api.artifactAppsList()); toast({ title: 'App removed', kind: 'success', duration: 2500 }) }
+    catch (e) { toast({ title: 'Could not remove app', body: (e as Error).message || 'Please try again.', kind: 'error' }) }
+  }
+  const selectComment = (c: ArtifactComment): void => {
+    setSelectedCommentId(c.id)
+    const an = c.anchor
+    if (!an) return
+    if (studioMode === 'edit') {
+      if (an.slide !== undefined) setActiveSlide(an.slide)
+      if (an.elementId) setActiveEl(an.elementId)
+      return
+    }
+    if (an.selector) {
+      if (mode === 'webview') setMode('iframe')
+      window.setTimeout(() => { try { iframeRef.current?.contentWindow?.postMessage({ __nimbusArtifact: true, type: 'highlight', selector: an.selector }, '*') } catch { /* frame gone */ } }, 80)
+    } else if (an.slide !== undefined) {
+      setActiveSlide(an.slide)
+      toast({ title: 'Comment is on slide ' + (an.slide + 1), kind: 'info', duration: 2000 })
+    }
+  }
   const menuItems: MenuItem[] = [
+    { id: 'export-pdf', label: 'Export as PDF…', icon: <FileDown size={15} />, onSelect: () => void exportArtifact('pdf') },
+    ...(a.kind === 'slides' ? [{ id: 'export-pptx', label: 'Export as PPTX…', icon: <FileDown size={15} />, onSelect: () => void exportArtifact('pptx') }] : []),
+    { id: 'sep1', type: 'separator' as const },
+    installedApp
+      ? { id: 'uninstall-app', label: 'Uninstall App', icon: <AppWindow size={15} />, onSelect: () => void uninstallApp() }
+      : { id: 'install-app', label: 'Install as App', icon: <AppWindow size={15} />, onSelect: () => void installApp() },
+    ...(installedApp ? [{ id: 'reveal-app', label: 'Show Installed App in Finder', icon: <FolderOpen size={15} />, onSelect: () => void api.revealPath(installedApp.appPath) }] : []),
     { id: 'reveal', label: 'Reveal in Finder', icon: <FolderOpen size={15} />, onSelect: () => void api.revealPath(a.dir) },
     { id: 'save-template', label: 'Save as template…', icon: <LayoutTemplate size={15} />, onSelect: () => p.onSaveAsTemplate(a) },
-    { id: 'sep', type: 'separator' },
+    { id: 'sep2', type: 'separator' as const },
     { id: 'delete', label: 'Delete', icon: <Trash2 size={15} />, danger: true, onSelect: () => p.onDelete(a.id) }
   ]
 
@@ -420,6 +543,12 @@ function ArtifactViewer(p: {
             {a.kind === 'slides' && (
               <Button size="sm" variant="primary" icon={<MonitorPlay size={14} />} onClick={present}>Present</Button>
             )}
+            {(a.kind === 'slides' || a.kind === 'design') && (
+              <Button size="sm" icon={studioMode === 'edit' ? <Eye size={14} /> : <Pencil size={14} />} onClick={() => setStudioMode(studioMode === 'edit' ? 'preview' : 'edit')}>
+                {studioMode === 'edit' ? 'Preview' : 'Edit'}
+              </Button>
+            )}
+            <IconButton label={comments.length ? 'Comments (' + comments.length + ')' : 'Comments'} icon={<MessageSquarePlus size={16} />} active={commentsOpen} onClick={() => setCommentsOpen((v) => !v)} />
             <IconButton label="Reload preview" icon={<RotateCw size={16} />} onClick={reload} />
             <IconButton label="Open in Browser" icon={<Globe size={16} />} onClick={() => window.dispatchEvent(new CustomEvent('nimbus:open-browser-url', { detail: { url: 'file://' + a.entry } }))} />
             <IconButton label="Share artifact folder" icon={<Share2 size={16} />} onClick={() => void share()} />
@@ -429,30 +558,49 @@ function ArtifactViewer(p: {
         }
       />
       <div className="av-body">
-        <div className="av-stage" ref={stageRef}>
-          {loadError ? (
-            <div className="av-error">
-              <p>Could not load this artifact.</p>
-              <span>{loadError}</span>
-              <Button size="sm" icon={<RotateCw size={13} />} onClick={reload}>Try again</Button>
-            </div>
-          ) : !dataUrl ? (
-            <div className="av-loading">Loading preview…</div>
-          ) : mode === 'webview' ? (
-            createElement('webview' as never, {
-              key: a.id + ':' + reloadNonce,
-              ref: (el: HTMLElement | null) => { wvRef.current = el },
-              src: dataUrl,
-              className: 'av-frame'
-            })
-          ) : (
-            <iframe ref={iframeRef} key={a.id + ':' + reloadNonce} className="av-frame" title={a.title} src={dataUrl} sandbox="allow-scripts allow-modals" />
+        <div className="av-workspace">
+          <div className="av-stage" ref={stageRef}>
+            {studioMode === 'edit' && a.kind === 'slides' && slidesDoc ? (
+              <SlidesEditor doc={slidesDoc} onChange={(d) => saveStudio('slides', d)} active={activeSlide} onActive={setActiveSlide} />
+            ) : studioMode === 'edit' && a.kind === 'design' && designDoc ? (
+              <DesignEditor doc={designDoc} onChange={(d) => saveStudio('design', d)} activeBoard={activeBoard} onActiveBoard={setActiveBoard} selectedEl={activeEl} onSelectEl={setActiveEl} />
+            ) : loadError ? (
+              <div className="av-error">
+                <p>Could not load this artifact.</p>
+                <span>{loadError}</span>
+                <Button size="sm" icon={<RotateCw size={13} />} onClick={reload}>Try again</Button>
+              </div>
+            ) : !dataUrl ? (
+              <div className="av-loading">Loading preview…</div>
+            ) : mode === 'webview' ? (
+              createElement('webview' as never, {
+                key: a.id + ':' + reloadNonce,
+                ref: (el: HTMLElement | null) => { wvRef.current = el },
+                src: dataUrl,
+                className: 'av-frame'
+              })
+            ) : (
+              <iframe ref={iframeRef} key={a.id + ':' + reloadNonce} className="av-frame" title={a.title} src={dataUrl} sandbox="allow-scripts allow-modals" />
+            )}
+            {a.kind === 'slides' && dataUrl && !loadError && studioMode === 'preview' && <div className="av-hint">← → to navigate slides</div>}
+          </div>
+          {commentsOpen && (
+            <CommentsPanel
+              comments={comments}
+              onChange={persistComments}
+              selectedId={selectedCommentId}
+              onSelect={selectComment}
+              pendingAnchor={pendingAnchor ?? (studioMode === 'edit' && a.kind === 'slides' && slidesDoc ? { slide: activeSlide } : studioMode === 'edit' && a.kind === 'design' && designDoc && activeEl ? { elementId: activeEl } : null)}
+              onClearAnchor={() => setPendingAnchor(null)}
+              onAsk={(c) => p.onAsk(a, 'Please address this comment' + (c.anchor?.text ? ' on "' + c.anchor.text + '"' : '') + ': ' + c.body)}
+            />
           )}
-          {a.kind === 'slides' && dataUrl && !loadError && <div className="av-hint">← → to navigate slides</div>}
         </div>
-        <button type="button" className="av-ask" onClick={() => p.onAsk(a)}>
-          <MessageCircle size={16} /> Ask Nimbus
-        </button>
+        {studioMode === 'preview' && (
+          <button type="button" className="av-ask" onClick={() => p.onAsk(a)}>
+            <MessageCircle size={16} /> Ask Nimbus
+          </button>
+        )}
       </div>
     </div>
   )

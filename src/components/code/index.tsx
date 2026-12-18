@@ -53,6 +53,12 @@ export function CodeMode(props: CodeModeProps) {
   const [envPref, setEnvPref] = useLocalState<string>('nimbus.code.env', '')
   const [viewState, setViewState] = useState<ViewLevel | null>(viewOverride)
   const [extPrompt, setExtPrompt] = useState<{ text: string; n: number } | null>(null)
+  const [splitId, setSplitId] = useState<string | null>(null)
+  useEffect(() => {
+    const h = (e: Event): void => { const id = (e as CustomEvent).detail as string; if (id) setSplitId((cur) => cur === id ? null : id) }
+    window.addEventListener('nimbus:split-session', h)
+    return () => window.removeEventListener('nimbus:split-session', h)
+  }, [])
   const view: ViewLevel = viewState ?? config.code.defaultTranscriptView
   const setView = (v: ViewLevel): void => { viewOverride = v; setViewState(v) }
 
@@ -178,10 +184,30 @@ export function CodeMode(props: CodeModeProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session?.id, sessionMessages, config.capabilities.artifacts])
 
+  const splitSession = splitId ? sessions.find((s) => s.id === splitId && s.id !== session?.id) || null : null
+  const sessionProps = {
+    config, models: props.models, skills, mcpTools: mcp.tools, view,
+    onView: setView, panelOpen: props.sidePanelOpen, onTogglePanel: () => props.onSidePanelOpenChange(!props.sidePanelOpen),
+    onShowDetails: () => openTab('details'), onShowChanges: () => openTab('changes'),
+    onSessionChange: props.onSessionChange, onCreateSession: props.onCreateSession, onDeleteSession: props.onDeleteSession,
+    onOpenArtifact: openArtifact, onOpenSettings: props.onOpenSettings, onRequestModels: props.onRequestModels
+  }
+  const pane = (s: Conversation, keyPrefix: string) => (
+    <div key={keyPrefix + s.id} style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', borderLeft: keyPrefix === 'split' ? '1px solid var(--nb-border, rgba(128,128,128,.25))' : undefined }}>
+      <SessionView key={s.id} session={s} {...sessionProps} />
+    </div>
+  )
+
   return (
     <div className={'cd-root' + (expanded && props.sidePanelOpen ? ' is-panel-expanded' : '')} data-code-root>
-      <main className="cd-main">
+      <main className="cd-main" style={splitSession ? { flexDirection: 'row' } : undefined}>
         {session ? (
+          splitSession ? (
+            <div style={{ display: 'flex', flex: 1, minWidth: 0, minHeight: 0 }}>
+              {pane(session, 'main')}
+              {pane(splitSession, 'split')}
+            </div>
+          ) : (
           <SessionView
             key={session.id}
             session={session}
@@ -202,6 +228,7 @@ export function CodeMode(props: CodeModeProps) {
             onOpenSettings={props.onOpenSettings}
             onRequestModels={props.onRequestModels}
           />
+          )
         ) : (
           <NewSession
             config={config}

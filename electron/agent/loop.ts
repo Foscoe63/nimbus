@@ -511,6 +511,10 @@ export async function runLoop(inst: AgentInstance): Promise<LoopResult> {
           for (let k = i; k < calls.length; k++) results[k] = { content: 'Aborted', isError: true }
           break
         }
+        inst.nestedExec = async (name: string, input: Record<string, unknown>) => {
+          const r = await execTool(inst, set, { id: ctx.newId('code_'), name, input })
+          return { content: r.content, isError: r.isError }
+        }
         if (isParallel(set, inst, calls[i].name, calls[i].input)) {
           const group: number[] = []
           let j = i

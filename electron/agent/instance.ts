@@ -171,6 +171,8 @@ export class AgentInstance {
   usage = { inputTokens: 0, outputTokens: 0 }
   lastInputTokens = 0
   activatedTools = new Set<string>()
+  /** experimental Code Mode: call another tool from inside RunCode (set by the loop) */
+  nestedExec?: (name: string, input: Record<string, unknown>) => Promise<{ content: string; isError: boolean }>
   /** index in messages of the assistant turn that is currently executing tool calls (for fork) */
   currentTurnIndex = -1
   finalText = ''

@@ -31,6 +31,7 @@ export interface ChatHomeProps {
   onNewProject(): void
   onAddFolder(): void
   onToggleMemory(on: boolean): void
+  incognito?: boolean
   onToggleIncognito(): void
   onOpenConversation(id: string): void
   onShowAll(): void
@@ -47,7 +48,7 @@ export const ChatHome = forwardRef<ComposerHandle, ChatHomeProps>(function ChatH
     pickFiles: async () => { await inner.current?.pickFiles() }
   }), [])
   const name = p.config.profile.name.trim()
-  const incognito = !p.config.privacy.localConversations
+  const incognito = p.incognito ?? !p.config.privacy.localConversations
   const suggestions = p.config.code.promptSuggestions ? suggestionPrompts(4) : []
   const recentItems: MenuItem[] = p.recents.slice(0, 8).map((c) => ({
     id: c.id,

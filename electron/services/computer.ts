@@ -3,6 +3,7 @@ import { app } from 'electron'
 import path from 'path'
 import type { ComputerDriver } from '../agent/types'
 import { ensureComputerHelper, type ComputerHelper } from '../agent/computerSwift'
+import { axBinDir, runAxTree } from '../agent/axSwift'
 
 let helperPromise: Promise<ComputerHelper> | null = null
 
@@ -27,6 +28,7 @@ export class ElectronComputerDriver implements ComputerDriver {
   async type(text: string): Promise<void> { await this.run(['type', text]) }
   async key(keys: string[]): Promise<void> { await this.run(['key', keys.join('+')]) }
   async scroll(x: number, y: number, dy: number): Promise<void> { await this.run(['scroll', String(x), String(y), String(dy)]) }
+  async axTree(maxNodes = 80): Promise<string> { return runAxTree(axBinDir(app.getPath('userData')), maxNodes) }
   async permissions(): Promise<{ accessibility: 'granted' | 'denied' | 'unknown'; screenRecording: 'granted' | 'denied' | 'unknown' }> {
     try {
       const h = await getComputerHelper()

@@ -3,6 +3,7 @@ import { Kbd, Section, Segmented, Select } from '../../common'
 import type { AppConfig } from '../../../lib/types'
 import { DText, Gate, SRow, type PageCtx } from '../kit'
 import { Toggle } from '../../common'
+import { makeT, resolveLocale } from '../../../lib/i18n'
 
 /* Theme ids stored in appearance.codeThemeLight / codeThemeDark.
    The shell's CSS maps these ids to --hl-* colours; this page only stores the id and draws a preview. */
@@ -93,9 +94,10 @@ export function AppearancePage({ ctx }: { ctx: PageCtx }) {
   const { config } = ctx
   const a = config.appearance
   const set = (k: keyof AppConfig['appearance']) => (v: unknown) => ctx.patch('appearance.' + k, v)
+  const t = makeT(resolveLocale(config.desktop.locale ?? ''))
   return (
     <>
-      <Section title="General">
+      <Section title={t('appearance.section.general')}>
         <SRow
           title="Theme"
           kw="dark light system color scheme"
@@ -110,6 +112,15 @@ export function AppearancePage({ ctx }: { ctx: PageCtx }) {
                 { value: 'dark', icon: <Moon size={16} />, title: 'Dark' }
               ]}
             />
+          }
+        />
+        <SRow
+          title={t('appearance.language')}
+          kw="language locale english german spanish french japanese chinese i18n"
+          description={t('appearance.language.description')}
+          control={
+            <Select variant="plain" value={config.desktop.locale || ''} aria-label={t('appearance.language')} onChange={(v) => ctx.patch('desktop.locale', v)}
+              options={[{ value: '', label: t('appearance.language.system') }, { value: 'en', label: 'English' }, { value: 'de', label: 'Deutsch' }, { value: 'es', label: 'Español' }, { value: 'fr', label: 'Français' }, { value: 'ja', label: '日本語' }, { value: 'zh', label: '中文' }]} />
           }
         />
         <SRow
@@ -150,7 +161,7 @@ export function AppearancePage({ ctx }: { ctx: PageCtx }) {
         />
       </Section>
 
-      <Section title="Accessibility">
+      <Section title={t('appearance.section.accessibility')}>
         <SRow
           title="Motion"
           description="Reduce motion in the app, or follow your system setting."
@@ -199,7 +210,7 @@ export function AppearancePage({ ctx }: { ctx: PageCtx }) {
         />
       </Section>
 
-      <Section title="Code">
+      <Section title={t('appearance.section.code')}>
         <Gate text="code theme light dark preview diff">
           <div className="st-themes">
             <div className="st-theme">

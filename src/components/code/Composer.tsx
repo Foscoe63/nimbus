@@ -100,7 +100,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     const skillCmds: SlashCommand[] = p.skills.filter((s) => s.enabled && !names.has(s.name)).map((s) => ({ name: s.name, description: s.description || 'Run this skill', arg: 'arguments', skill: true, run: () => undefined }))
     return [...p.commands, ...skillCmds]
   }, [p.commands, p.skills])
-  const m = /^\/([\w:.-]*)$/.exec(text)
+  const m = /^\s*\/([\w:.-]*)$/.exec(text)
   const matches = useMemo(() => (m ? filterCommands(allCmds, m[1]) : []), [allCmds, m ? m[1] : null]) // eslint-disable-line react-hooks/exhaustive-deps
   const slashOpen = !!m && !slashClosed && matches.length > 0
   useEffect(() => { setMenuIdx(0); setSlashClosed(false) }, [m ? m[1] : null]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -129,7 +129,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     // /command with an argument
     const mm = /^\/([\w:.-]+)\s+([\s\S]*)$/.exec(t) || /^\/([\w:.-]+)$/.exec(t)
     if (mm) {
-      const cmd = allCmds.find((c) => c.name === mm[1])
+      const cmd = allCmds.find((c) => c.name.toLowerCase() === mm[1].toLowerCase())
       if (cmd) { runCommand(cmd, (mm[2] || '').trim()); return }
     }
     if (!t && !atts.length) return

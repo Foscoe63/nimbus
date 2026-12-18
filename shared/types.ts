@@ -79,6 +79,8 @@ export interface Conversation {
   // --- added in v2 (all optional so old files still load) ---
   mode?: AppMode // default 'chat'
   pinned?: boolean
+  /** Per-chat incognito: kept in memory only; excluded from history, search, Spotlight and memory. */
+  ephemeral?: boolean
   archived?: boolean
   projectId?: string // chat: belongs to a Project
   cwd?: string // code: working folder (environment)
@@ -467,7 +469,9 @@ export interface AppConfig {
     /** per-MCP-server per-tool permission: serverId -> toolName -> policy (default 'ask') */
     mcpToolPolicies: Record<string, Record<string, 'allow' | 'ask' | 'deny'>>
     computerUse: boolean
+    computerAllowedApps?: { bundleId: string; name: string }[]
     iosSimulator: boolean
+    androidEmulator?: boolean
     googleConnectors: { clientId: string; clientSecret: string }
   }
 
@@ -507,7 +511,8 @@ export interface AppConfig {
     autoPRs: boolean
     prAsDraft: boolean
     autoMemory: boolean
-    outputStyle: 'default' | 'concise' | 'explanatory' | 'learning'
+    outputStyle: string
+    codeMode?: boolean
     branchPrefix: string
     labelSessions: boolean
     defaultTranscriptView: 'normal' | 'focus' | 'thinking' | 'verbose'
@@ -553,6 +558,10 @@ export interface AppConfig {
     openLinksInBuiltInBrowser: boolean
     enterSendsMessage: boolean
     shortcuts: Record<string, string> // action id -> accelerator override
+    locale: string // '' = system language, else 'en'|'de'|'es'|'fr'|'ja'|'zh'
+    autoCheckUpdates: boolean
+    updateFeedUrl: string // '' = default GitHub releases generic feed
+    spotlightIndexing: boolean
   }
 }
 

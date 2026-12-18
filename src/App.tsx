@@ -50,6 +50,8 @@ export default function App() {
 function MainWindow() {
   // ---------------------------------------------------------------- config
   const [config, setConfigState] = useState<AppConfig | null>(null)
+  const [searchInitial, setSearchInitial] = useState('')
+  const [draftIncognito, setDraftIncognito] = useState(false)
   const configRef = useRef<AppConfig | null>(null)
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -296,7 +298,11 @@ function MainWindow() {
       setProjects(projs)
       const chat = sorted.find((c) => c.id === cfg.activeConversationId && c.mode !== 'code')
       const code = sorted.find((c) => c.id === cfg.ui.lastCodeSessionId && c.mode === 'code')
-      const first: Loc = { mode: cfg.ui.mode === 'code' ? 'code' : 'chat', page: null, chatId: chat ? chat.id : null, codeId: code ? code.id : null, artifactId: null }
+      const popoutId = new URLSearchParams(window.location.search).get('popout')
+      const pop = popoutId ? sorted.find((c) => c.id === popoutId) : undefined
+      const first: Loc = pop
+        ? { mode: pop.mode === 'code' ? 'code' : 'chat', page: null, chatId: pop.mode === 'code' ? null : pop.id, codeId: pop.mode === 'code' ? pop.id : null, artifactId: null }
+        : { mode: cfg.ui.mode === 'code' ? 'code' : 'chat', page: null, chatId: chat ? chat.id : null, codeId: code ? code.id : null, artifactId: null }
       locRef.current = first
       setLocState(first)
       hist.current = { stack: [first], idx: 0 }
@@ -463,8 +469,10 @@ function MainWindow() {
         projectId: projectId || undefined,
         effort: cfg.defaults.effort,
         permissionMode: cfg.defaults.permissionMode,
+        ephemeral: draftIncognito || undefined,
         pinned: draftPinnedRef.current || undefined
       }
+      setDraftIncognito(false)
       draftPinnedRef.current = false
       setConvs((l) => [conv, ...l])
       persist(conv.id)
@@ -472,7 +480,7 @@ function MainWindow() {
       void engine.run(conv.id)
       return true
     },
-    [resolveModel, needModel, setConvs, persist, go, engine, modInfo.commands]
+    [resolveModel, needModel, setConvs, persist, go, engine, modInfo.commands, draftIncognito]
   )
 
   const sendInConv = useCallback(
@@ -499,9 +507,10 @@ function MainWindow() {
   )
 
   const newChat = useCallback(
-    (o?: { projectId?: string | null; prompt?: string; send?: boolean; pinned?: boolean }) => {
+    (o?: { projectId?: string | null; prompt?: string; send?: boolean; pinned?: boolean; attachments?: Attachment[] }) => {
       draftPinnedRef.current = !!o?.pinned
-      if (o?.prompt && o.send && startChat(o.prompt, [], o.projectId ?? null)) return
+      const atts = o?.attachments ?? []
+      if (o && (o.prompt || atts.length) && o.send && startChat(o.prompt || '', atts, o.projectId ?? null)) return
       go({ mode: 'chat', page: null, chatId: null })
       setDraftProjectId(o?.projectId ?? null)
       if (o?.prompt) setSeed({ text: o.prompt, nonce: ++counters.current.seed })
@@ -705,8 +714,8 @@ function MainWindow() {
     })
   }, [deleteArtifactNow])
 
-  const askAboutArtifact = useCallback((a: ArtifactInfo) => {
-    newChat({ prompt: 'Help me with this ' + ARTIFACT_KIND_META[a.kind].label + ' artifact — ' + a.title + ' (' + a.entry + '): ' })
+  const askAboutArtifact = useCallback((a: ArtifactInfo, comment?: string) => {
+    newChat({ prompt: 'Help me with this ' + ARTIFACT_KIND_META[a.kind].label + ' artifact — ' + a.title + ' (' + a.entry + '): ' + (comment || '') })
   }, [newChat])
 
   // ---------------------------------------------------------------- code mode
@@ -931,9 +940,28 @@ function MainWindow() {
           go({ mode: 'code', page: null })
           toast({ title: 'No sessions are waiting for you', kind: 'info', duration: 2500 })
         }
+      } else if (link.path === 'chat/open' || link.path === 'code/open') {
+        const id = link.params.get('id') || link.params.get('session') || ''
+        const conv = id ? convsRef.current.find((c) => c.id === id) : undefined
+        if (conv) gotoSession(conv.id)
+        else toast({ title: id ? 'That conversation is not on this Mac' : 'Missing conversation id', kind: 'info', duration: 3000 })
+      } else if (link.path === 'artifact' || link.path === 'artifact/open') {
+        const id = link.params.get('id') || ''
+        const title = link.params.get('title') || ''
+        if (id && artifactsRef.current.some((a) => a.id === id)) openArtifact(id)
+        else {
+          const hit = title ? artifactsRef.current.find((a) => a.title.toLowerCase() === title.toLowerCase()) : undefined
+          if (hit) openArtifact(hit.id)
+          else toast({ title: 'Artifact not found', body: 'No local artifact matches that link.', kind: 'info', duration: 3000 })
+        }
+      } else if (link.path === 'search') {
+        setSearchInitial(link.params.get('q') || link.params.get('query') || '')
+        setSearchOpen('search')
+      } else if (link.path === 'settings') {
+        openSettings(link.params.get('page') || undefined)
       }
     },
-    [newChat, createSession, sendCodePrompt, go, gotoSession, nextWaiting]
+    [newChat, createSession, sendCodePrompt, go, gotoSession, nextWaiting, openArtifact, openSettings]
   )
 
   const handleMenu = (a: MenuAction): void => {
@@ -1015,7 +1043,23 @@ function MainWindow() {
         break
       case 'quick-submit': {
         const prompt = typeof a.payload === 'string' ? a.payload : a.payload?.prompt
-        if (prompt) newChat({ prompt: String(prompt), send: true })
+        const file = typeof a.payload === 'object' && a.payload ? a.payload.file : ''
+        const image = typeof a.payload === 'object' && a.payload ? a.payload.image : ''
+        const extra: Attachment[] = image ? [{ name: 'Screenshot.png', kind: 'image', mime: 'image/png', data: String(image) }] : []
+        if (file) {
+          void api.attachmentsFromPaths([file]).catch(() => []).then((atts) => {
+            newChat({ prompt: prompt ? String(prompt) : '', send: true, attachments: [...((atts || []) as Attachment[]), ...extra] })
+          })
+        } else if (prompt || extra.length) newChat({ prompt: prompt ? String(prompt) : '', send: true, attachments: extra })
+        break
+      }
+      case 'open-file': {
+        const p = String(a.payload || '')
+        if (!p) break
+        void api.attachmentsFromPaths([p]).catch(() => []).then((atts) => {
+          const list = (atts || []) as Attachment[]
+          if (list.length) newChat({ prompt: 'Help me with this file: ' + p.split('/').pop(), send: true, attachments: list })
+        })
         break
       }
       case 'deep-link': handleDeepLink(a.payload); break
@@ -1100,14 +1144,9 @@ function MainWindow() {
   const toggleMemory = (on: boolean): void =>
     updateConfig((c) => ({ ...c, yourNimbus: { ...c.yourNimbus, memory: { ...c.yourNimbus.memory, useMemory: on } } }))
   const toggleIncognito = (): void => {
-    const turningOn = config.privacy.localConversations
-    updateConfig((c) => ({ ...c, privacy: { ...c.privacy, localConversations: !c.privacy.localConversations } }))
-    toast({
-      title: turningOn ? 'Incognito is on' : 'Incognito is off',
-      body: turningOn ? 'New chats are not kept on this Mac after you quit.' : 'Chats are saved on this Mac again.',
-      kind: 'info',
-      duration: 3000
-    })
+    const turningOn = !draftIncognito
+    setDraftIncognito(turningOn)
+    toast({ title: turningOn ? 'Incognito chat on' : 'Incognito chat off', body: turningOn ? 'This chat stays out of history, search, Spotlight and memory and is discarded when Nimbus quits.' : 'New chats are saved normally again.', kind: 'info', duration: 3000 })
   }
 
   const chatProject = activeChat?.projectId ? projects.find((p) => p.id === activeChat.projectId) : undefined
@@ -1214,6 +1253,7 @@ function MainWindow() {
           seed={seed}
           recents={chats}
           onDraftProject={setDraftProjectId}
+          incognito={draftIncognito}
           onSend={(t, a) => startChat(t, a, draftProjectId)}
           onPickModel={pickModel}
           onEffort={pickEffort}
@@ -1342,7 +1382,8 @@ function MainWindow() {
         variant={searchOpen || 'palette'}
         conversations={conversations}
         projects={projects}
-        onClose={() => setSearchOpen(null)}
+        onClose={() => { setSearchOpen(null); setSearchInitial('') }}
+        initialQuery={searchInitial}
         onOpenConversation={gotoSession}
         onOpenProject={(id) => newChat({ projectId: id })}
         onNewChat={(prompt) => newChat({ prompt, send: !!prompt })}

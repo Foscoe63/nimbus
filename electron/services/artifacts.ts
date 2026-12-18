@@ -3,7 +3,7 @@ import { app } from 'electron'
 import fs from 'fs'
 import path from 'path'
 import type { ArtifactInfo, ArtifactKind } from '../../shared/types'
-import { createArtifact, deleteArtifact, kvDelete, kvGet, kvKeys, kvSet, listArtifacts, listTemplates, readArtifact, readTemplateHtml, templateCreateFromArtifact as createTemplateFromArtifact, templateDelete as deleteTemplate, updateArtifactMeta, writeMeta } from '../agent/artifacts'
+import { createArtifact, deleteArtifact, isInsideDir, kvDelete, kvGet, kvKeys, kvSet, listArtifacts, listTemplates, readArtifact, readTemplateHtml, templateCreateFromArtifact as createTemplateFromArtifact, templateDelete as deleteTemplate, updateArtifactMeta, writeMeta } from '../agent/artifacts'
 import { getConfigSync } from '../store'
 
 export function artifactsDir(): string {
@@ -163,5 +163,44 @@ export function saveChatArtifact(input: ChatArtifactSave): ArtifactInfo {
     updatedAt: now,
     owner: existing?.owner || 'you',
     pinned: existing?.pinned || false
+  })
+}
+
+// --- Artifact Studio sidecars + comments ---
+const EXTRA_FILES = ['slides.json', 'design.json', 'comments.json', 'index.html']
+
+export function artifactGet(id: string): ArtifactInfo | null {
+  return readArtifact(artifactsDir(), String(id))
+}
+
+function extraPath(id: string, name: string): { root: string; info: ArtifactInfo; file: string } {
+  if (!EXTRA_FILES.includes(name)) throw new Error('Unsupported artifact file: ' + name)
+  const root = artifactsDir()
+  const info = readArtifact(root, String(id))
+  if (!info) throw new Error('Artifact not found: ' + id)
+  const file = path.join(info.dir, name)
+  if (!isInsideDir(file, root) || !isInsideDir(file, info.dir)) throw new Error('Refusing to access a file outside the artifact folder')
+  return { root, info, file }
+}
+
+export function artifactReadExtra(id: string, name: string): string | null {
+  try {
+    const { file } = extraPath(id, name)
+    return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null
+  } catch { return null }
+}
+
+export function artifactWriteExtra(id: string, name: string, content: string): ArtifactInfo {
+  const { root, info, file } = extraPath(id, name)
+  fs.writeFileSync(file, String(content ?? ''), 'utf8')
+  return writeMeta(root, {
+    id: info.id,
+    kind: info.kind,
+    title: info.title,
+    createdAt: info.createdAt,
+    updatedAt: Date.now(),
+    owner: info.owner,
+    pinned: info.pinned,
+    schemaVersion: 1
   })
 }

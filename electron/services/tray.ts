@@ -3,6 +3,7 @@ import { app, Menu, nativeImage, Tray } from 'electron'
 import type { NativeImage } from 'electron'
 import { showMainWindow, sendToMain } from './windows'
 import { toggleQuick } from './quick'
+import { getConversationsSync } from '../store'
 
 let tray: Tray | null = null
 
@@ -38,13 +39,22 @@ export function makeTrayIcon(): NativeImage {
   return img
 }
 
+function usageSummary(): string {
+  const cs = getConversationsSync().filter((c) => !c.ephemeral)
+  const tokens = cs.reduce((n, c) => n + (c.usage?.inputTokens || 0) + (c.usage?.outputTokens || 0), 0)
+  return cs.length + ' chats · ' + tokens.toLocaleString() + ' tokens'
+}
+
 function menu(): Menu {
   return Menu.buildFromTemplate([
     { label: 'Show Nimbus', click: () => showMainWindow() },
+    { label: usageSummary(), enabled: false },
     { type: 'separator' },
     { label: 'New Chat', click: () => { showMainWindow(); sendToMain({ id: 'go-chat' }, { focus: true }); sendToMain({ id: 'new-chat' }) } },
     { label: 'New Code Session', click: () => { showMainWindow(); sendToMain({ id: 'go-code' }, { focus: true }); sendToMain({ id: 'new-chat' }) } },
     { label: 'Quick Entry', click: () => toggleQuick(true) },
+    { label: 'Dictation HUD', click: () => { void import('./dictationHud').then((m) => m.toggleDictationHud()) } },
+    { label: 'Usage…', click: () => { showMainWindow(); sendToMain({ id: 'open-settings-page', payload: { page: 'usage' } }, { focus: true }) } },
     { type: 'separator' },
     { label: 'Settings\u2026', click: () => { showMainWindow(); sendToMain({ id: 'settings' }, { focus: true }) } },
     { type: 'separator' },

@@ -10,6 +10,7 @@ import { focusedMain, resetWindowPosition } from './windows'
 import { logFilePath, tailLog } from './log'
 import { updateConfig } from './appConfig'
 import { wipeAppData } from './files'
+import { checkForUpdatesNow, downloadUpdate } from './updater'
 
 function parent(): BrowserWindow | undefined {
   return focusedMain() || undefined
@@ -122,7 +123,36 @@ export async function confirmResetAppData(): Promise<void> {
 }
 
 export async function checkForUpdates(): Promise<void> {
-  await box({ type: 'info', message: 'You are running the latest version', detail: 'Nimbus ' + app.getVersion(), buttons: ['OK'] })
+  const status = await checkForUpdatesNow()
+  if (status.state === 'available') {
+    const r = await box({
+      type: 'info',
+      message: 'A new version of Nimbus is available',
+      detail: status.version ? 'Version ' + status.version + ' is available. Download it now?' : 'Download it now?',
+      buttons: ['Download', 'Later'],
+      defaultId: 0,
+      cancelId: 1
+    })
+    if (r.response === 0) {
+      const dl = await downloadUpdate()
+      if (dl.state === 'downloaded') {
+        await box({ type: 'info', message: 'Update downloaded', detail: 'Version ' + (dl.version || '') + ' is ready to install. Restart Nimbus from Settings → Desktop to install it.', buttons: ['OK'] })
+      } else if (dl.state === 'error') {
+        await box({ type: 'error', message: dl.message || 'Could not download the update.', detail: 'Nimbus ' + app.getVersion(), buttons: ['OK'] })
+      }
+    }
+    return
+  }
+  if (status.state === 'error') {
+    await box({ type: 'error', message: status.message || 'Could not check for updates.', detail: 'Nimbus ' + app.getVersion(), buttons: ['OK'] })
+    return
+  }
+  if (status.state === 'not-available') {
+    await box({ type: 'info', message: 'You are running the latest version', detail: 'Nimbus ' + app.getVersion(), buttons: ['OK'] })
+    return
+  }
+  // checking/downloading/downloaded raced the dialog: report honestly, never claim 'latest'.
+  await box({ type: 'info', message: status.message || 'Update check in progress…', detail: 'Nimbus ' + app.getVersion(), buttons: ['OK'] })
 }
 
 export function showAbout(): void {

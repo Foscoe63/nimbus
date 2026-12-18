@@ -27,7 +27,7 @@ export const SLASH_META: Array<Omit<SlashCommand, 'run'>> = [
   { name: 'focus', description: 'Toggle the focused transcript (prose only)' },
   { name: 'plan', description: 'Toggle plan mode: explore and plan without changing anything' },
   { name: 'compact', description: 'Summarize older messages to free up context', sessionOnly: true },
-  { name: 'clear', description: 'Start a fresh context in this session', sessionOnly: true }
+  { name: 'clear', description: 'Clear this conversation and start a fresh context', sessionOnly: true }
 ]
 
 export function filterCommands(cmds: SlashCommand[], q: string): SlashCommand[] {

@@ -137,6 +137,7 @@ export interface CoreConfig {
   worktreeLocation: 'inside' | 'home'
   branchPrefix: string
   outputStyle: string
+  codeMode?: boolean
   summaryAndNextSteps: boolean
   unrelatedTask: 'ask' | 'ignore' | 'new-chat'
   dynamicWorkflows: boolean
@@ -155,7 +156,9 @@ export interface CoreConfig {
   /** per-provider on/off (Settings → Providers); absent entry = on */
   providersEnabled?: Record<string, boolean>
   computerUse: boolean
+  computerAllowedApps?: { bundleId: string; name: string }[]
   iosSimulator: boolean
+  androidEmulator?: boolean
   /** chat artifacts capability (Settings → Capabilities); absent = on */
   artifacts?: boolean
   charts?: boolean
@@ -205,6 +208,7 @@ export interface ComputerDriver {
   key(keys: string[]): Promise<void>
   scroll(x: number, y: number, dy: number): Promise<void>
   permissions(): Promise<{ accessibility: 'granted' | 'denied' | 'unknown'; screenRecording: 'granted' | 'denied' | 'unknown' }>
+  axTree?(maxNodes?: number): Promise<string>
 }
 
 export interface SimulatorDriver {

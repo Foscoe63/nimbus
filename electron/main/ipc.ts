@@ -22,13 +22,29 @@ import { googleServerConfigs } from '../services/agentHost'
 import { simErase, simInstall, simLaunch, simList, simOpenUrl, simShutdown, simBoot } from '../agent/simulator'
 import { registerModsIpc } from '../services/modsGlue'
 import { simScreenshotDataUrl } from '../services/simulator'
-import { createMainWindow, focusedMain, setUiState, showMainWindow } from '../services/windows'
-import { submitQuick, hideQuick } from '../services/quick'
+import { createMainWindow, createSessionWindow, focusedMain, setUiState, showMainWindow } from '../services/windows'
+import { submitQuick, hideQuick, getFrontFile, captureQuickScreenshot } from '../services/quick'
+import { prewarmFrontFile } from '../services/frontFile'
+import * as quickAction from '../services/quickAction'
+import { artifactExportPdf, artifactExportPptx } from '../services/artifactExport'
+import { installArtifactApp, listArtifactApps, uninstallArtifactApp } from '../services/artifactApp'
+import { artifactGet, artifactReadExtra, artifactWriteExtra } from '../services/artifacts'
+import { scheduleSpotlightSync, syncSpotlightNow } from '../services/spotlight'
 import { notify } from '../services/notify'
 import * as files from '../services/files'
 import * as git from '../services/git'
 import * as term from '../services/terminal'
 import { log } from '../services/log'
+import { indexConversation, rebuildConversationIndex, removeConversationFromIndex, searchConversationsFts, searchFileContents } from '../services/searchIndex'
+import { addDesignSystem, listDesignSystems, removeDesignSystem, setDefaultDesignSystem, updateDesignSystem } from '../services/designSystems'
+import { exportBackup, importBackup, importCliSessions } from '../services/migration'
+import { closeDictationHud, insertDictatedText, toggleDictationHud } from '../services/dictationHud'
+import { listOutputStyles } from '../services/outputStyles'
+import { previewCleanup, runCleanup } from '../services/cleanup'
+import { allowFrontApp, listAllowedApps, removeAllowedApp } from '../services/computerApps'
+import { startWatch, stopWatch, watchStatus } from '../services/watchRecord'
+import { chromeBridgeStatus, openChromeExtensionFolder } from '../services/chromeBridge'
+import { checkForUpdatesNow, downloadUpdate, getUpdaterStatus, initUpdater, quitAndInstallUpdate } from '../services/updater'
 
 const chatAborts = new Map<string, AbortController>()
 
@@ -48,11 +64,13 @@ export function registerIpc(): void {
 
   // ---- config / data ----
   h('config:get', () => loadConfig())
-  h('config:set', (_e, cfg: AppConfig) => setConfig(cfg))
+  h('config:set', async (_e, cfg: AppConfig) => { const saved = await setConfig(cfg); scheduleSpotlightSync(); return saved })
   h('conversations:get', () => loadConversations())
-  h('conversations:upsert', async (e, conv: Conversation) => { const l = await upsertConversation(conv); notifyOthers(e.sender); return l })
-  h('conversations:delete', async (e, id: string) => { const l = await deleteConversation(id); notifyOthers(e.sender); return l })
-  h('conversations:clear', async (e) => { const l = await clearConversations(); notifyOthers(e.sender); return l })
+  h('conversations:upsert', async (e, conv: Conversation) => { const l = await upsertConversation(conv); indexConversation(conv); notifyOthers(e.sender); scheduleSpotlightSync(); return l })
+  h('conversations:delete', async (e, id: string) => { const l = await deleteConversation(id); removeConversationFromIndex(id); notifyOthers(e.sender); scheduleSpotlightSync(); return l })
+  h('conversations:clear', async (e) => { const l = await clearConversations(); rebuildConversationIndex([]); notifyOthers(e.sender); scheduleSpotlightSync(); return l })
+  h('search:chats', (_e, query: string, limit?: number) => searchConversationsFts(String(query || ''), Number(limit) || 20))
+  h('search:files', (_e, root: string, query: string, limit?: number) => searchFileContents(String(root || ''), String(query || ''), Number(limit) || 50))
   h('projects:get', () => loadProjects())
   h('projects:upsert', (_e, p: Project) => upsertProject(p))
   h('projects:delete', (_e, id: string) => deleteProject(id))
@@ -162,8 +180,39 @@ export function registerIpc(): void {
       case 'devtools': if (w) { if (w.webContents.isDevToolsOpened()) w.webContents.closeDevTools(); else w.webContents.openDevTools({ mode: 'detach' }) } break
     }
   })
-  h('quick:submit', (_e, prompt: string) => { submitQuick(prompt) })
+  h('chrome:status', () => chromeBridgeStatus())
+  h('chrome:open-extension', () => openChromeExtensionFolder())
+  h('computer:allowed-apps', () => listAllowedApps())
+  h('computer:allow-front-app', () => allowFrontApp())
+  h('computer:remove-allowed-app', (_e, id: string) => removeAllowedApp(String(id)))
+  h('watch:start', () => startWatch())
+  h('watch:stop', () => stopWatch())
+  h('watch:status', () => watchStatus())
+  h('output-styles:list', () => listOutputStyles())
+  h('cleanup:preview', () => previewCleanup())
+  h('cleanup:run', () => runCleanup())
+  h('dictation:toggle', () => toggleDictationHud())
+  h('dictation:close', () => closeDictationHud())
+  h('dictation:insert', (_e, text: string) => insertDictatedText(String(text || '')))
+  h('design-systems:list', () => listDesignSystems())
+  h('design-systems:add', (_e, folder: string) => addDesignSystem(folder || ''))
+  h('design-systems:update', (_e, id: string, folder: string) => updateDesignSystem(String(id), folder || ''))
+  h('design-systems:remove', (_e, id: string) => removeDesignSystem(String(id)))
+  h('design-systems:set-default', (_e, id: string) => setDefaultDesignSystem(String(id || '')))
+  h('app:backup-export', (e) => exportBackup(winOf(e)))
+  h('app:backup-import', (e, mode: 'own' | 'sessions' | 'merge') => importBackup(winOf(e), mode || 'sessions'))
+  h('app:import-cli-sessions', () => importCliSessions())
+  h('window:popout-session', (_e, id: string) => { if (id) createSessionWindow(String(id)) })
+  h('quick:submit', (_e, prompt: string, file?: string, image?: string) => { submitQuick(prompt, file, image) })
+  h('quick:screenshot', () => captureQuickScreenshot())
   h('quick:close', () => { hideQuick() })
+  h('quick:front-file', () => getFrontFile())
+  h('files:attachments-from-paths', (e, paths: string[]) => files.filesToAttachments(Array.isArray(paths) ? paths : [], winOf(e)))
+  h('quick-action:status', () => quickAction.quickActionStatus())
+  h('quick-action:install', () => quickAction.installQuickAction())
+  h('spotlight:sync', () => syncSpotlightNow())
+  prewarmFrontFile()
+  scheduleSpotlightSync()
   h('ui:state', (e, s: { sidebarOpen: boolean; sidePanelOpen: boolean; mode: 'chat' | 'code' }) => {
     setUiState(e.sender.id, { sidebarOpen: Boolean(s.sidebarOpen), sidePanelOpen: Boolean(s.sidePanelOpen), mode: s.mode === 'code' ? 'code' : 'chat' })
   })
@@ -231,6 +280,17 @@ export function registerIpc(): void {
   h('artifact:kv-set', (_e, id: string, key: string, value: unknown) => artifactKvSet(id, key, value))
   h('artifact:kv-delete', (_e, id: string, key: string) => artifactKvDelete(id, key))
   h('artifact:kv-keys', (_e, id: string) => artifactKvKeys(id))
+  h('artifact:read-extra', (_e, id: string, name: string) => artifactReadExtra(String(id), String(name)))
+  h('artifact:write-extra', (_e, id: string, name: string, content: string) => artifactWriteExtra(String(id), String(name), String(content)))
+  h('artifact:export-pdf', (e, id: string) => artifactExportPdf(String(id), winOf(e)))
+  h('artifact:export-pptx', (e, id: string, model?: unknown) => artifactExportPptx(String(id), winOf(e), model))
+  h('artifact-app:list', () => listArtifactApps())
+  h('artifact-app:install', (_e, id: string) => {
+    const info = artifactGet(String(id))
+    if (!info) throw new Error('Artifact not found: ' + id)
+    return installArtifactApp({ id: info.id, title: info.title, entry: info.entry, standalone: true })
+  })
+  h('artifact-app:uninstall', (_e, id: string) => uninstallArtifactApp(String(id)))
   h('sim:list', () => simList())
   h('sim:boot', (_e, udid: string) => simBoot(udid))
   h('sim:shutdown', (_e, udid: string) => simShutdown(udid))
@@ -250,5 +310,12 @@ export function registerIpc(): void {
   h('voice:transcribe', (_e, data: ArrayBuffer | Uint8Array, opts?: { language?: string; model?: string }) => transcribeWav(Buffer.from(data as any), opts || {}))
   h('voice:speak', (_e, text: string, opts?: { voiceName?: string; speed?: 'slow' | 'normal' | 'fast' }) => speak(String(text || ''), opts || {}))
   h('voice:stop', () => { stopSpeaking() })
+
+  // ---- updates ----
+  initUpdater()
+  h('updater:check', () => checkForUpdatesNow())
+  h('updater:download', () => downloadUpdate())
+  h('updater:quit-install', () => quitAndInstallUpdate())
+  h('updater:status', () => getUpdaterStatus())
   void showMainWindow
 }

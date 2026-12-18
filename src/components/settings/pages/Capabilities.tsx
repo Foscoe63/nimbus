@@ -61,6 +61,8 @@ export function CapabilitiesPage({ ctx }: { ctx: PageCtx }) {
   const [vBusy, setVBusy] = useState(false)
   const [mics, setMics] = useState<MicDevice[]>([])
   const [permsBusy, setPermsBusy] = useState(false)
+  const [allowedApps, setAllowedApps] = useState<{ bundleId: string; name: string }[]>([])
+  const [recording, setRecording] = useState<{ recording: boolean; frames: number }>({ recording: false, frames: 0 })
   const [permsErr, setPermsErr] = useState('')
 
   useEffect(() => {
@@ -83,6 +85,7 @@ export function CapabilitiesPage({ ctx }: { ctx: PageCtx }) {
     }
   }, [])
   useEffect(() => { void loadPerms() }, [loadPerms])
+  useEffect(() => { void api.computerAllowedApps().then(setAllowedApps).catch(() => undefined); void api.watchStatus().then(setRecording).catch(() => undefined) }, [])
 
   const loadVoice = useCallback(async (): Promise<void> => {
     setVBusy(true)
@@ -206,6 +209,14 @@ export function CapabilitiesPage({ ctx }: { ctx: PageCtx }) {
         <SRow
           indent={1}
           disabled={!c.browserTools}
+          title="Real Chrome bridge"
+          kw="chrome extension native messaging browser bridge"
+          description="Load the generated unpacked extension from chrome://extensions (Developer mode → Load unpacked) to let Nimbus control tabs in your real Chrome. Reopen Chrome after first setup."
+          control={<Button disabled={!c.browserTools} onClick={() => { void api.chromeOpenExtension().then(() => toast({ title: 'Extension folder opened', body: 'Load it unpacked in chrome://extensions, then reopen Chrome.' })) }}>Open extension folder</Button>}
+        />
+        <SRow
+          indent={1}
+          disabled={!c.browserTools}
           title="Allowed websites"
           description={siteSummary(c.allowedSites)}
           control={<Button disabled={!c.browserTools} onClick={() => setSites(true)}>Manage</Button>}
@@ -225,6 +236,13 @@ export function CapabilitiesPage({ ctx }: { ctx: PageCtx }) {
             </Notice>
           )}
         </SRow>
+        {c.computerUse && (
+          <>
+            <SRow title="Per-app always allow" kw="computer use allowed apps" description="Apps listed here can be controlled in computer-use sessions without asking for each new app; risky actions still follow permission mode." control={<Button size="sm" onClick={() => { void api.computerAllowFrontApp().then((l) => { setAllowedApps(l); toast({ title: 'Front app allowed' }) }).catch((e) => toast({ title: 'Could not identify front app', body: errMsg(e), kind: 'error' })) }}>Allow front app</Button>} />
+            {allowedApps.map((x) => <SRow key={x.bundleId} title={x.name} description={x.bundleId} control={<Button size="sm" variant="ghost" onClick={() => { void api.computerRemoveAllowedApp(x.bundleId).then(setAllowedApps) }}>Remove</Button>} />)}
+            <SRow title="Record a skill" kw="watch record screen ocr teach" description={recording.recording ? 'Recording screen (' + recording.frames + ' frames) — click Stop to build a skill.' : 'Capture screen frames + OCR while you perform a task, then save the result as a reusable skill.'} control={<Button variant={recording.recording ? 'primary' : undefined} onClick={() => { if (recording.recording) { void api.watchStop().then((r) => { setRecording({ recording: false, frames: 0 }); toast({ title: r.file ? 'Skill created: ' + r.skill : 'Recording stopped', body: r.error || r.file || '', kind: r.error ? 'warning' : 'success', duration: 7000 }) }).catch((e) => toast({ title: 'Could not stop recording', body: errMsg(e), kind: 'error' })) } else { void api.watchStart().then((s) => { setRecording(s); toast({ title: 'Watching your screen', body: 'Perform the task, then return and click Stop.' }) }).catch((e) => toast({ title: 'Could not start recording', body: errMsg(e), kind: 'error' })) } }}>{recording.recording ? 'Stop & make skill' : 'Record a skill'}</Button>} />
+          </>
+        )}
       </Section>
 
       <Section
@@ -276,6 +294,12 @@ export function CapabilitiesPage({ ctx }: { ctx: PageCtx }) {
           title="Dictation"
           description="Show a microphone button in the composer. Audio is transcribed locally by Whisper."
           control={<Toggle checked={v.dictation} label="Dictation" onChange={(val) => ctx.patch('capabilities.voice.dictation', val)} />}
+        />
+        <SRow
+          title="Global dictation HUD"
+          kw="hud overlay hotkey anywhere global dictation"
+          description="Press ⌃⇧Space anywhere to open a floating recorder; the transcript is pasted into the frontmost app (needs Accessibility permission)."
+          control={<Button onClick={() => { void api.dictationToggle() }}>Try HUD</Button>}
         />
         <SRow
           title="Microphone"

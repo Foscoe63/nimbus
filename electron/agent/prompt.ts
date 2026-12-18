@@ -1,5 +1,7 @@
 // System prompts for the main coding agent and subagents (Nimbus's own wording).
 import os from 'os'
+import fs from 'fs'
+import path from 'path'
 import type { AgentDef } from '../../shared/types'
 import type { AgentInstance, RunContext } from './instance'
 
@@ -62,6 +64,18 @@ const ENGINE = `You are Nimbus, an agentic coding assistant working directly in 
 
 const CHAT_ENGINE = 'You are Nimbus, a helpful conversational assistant. Answer questions clearly and concisely, use tools when they genuinely help (looking things up, reading or writing files you are asked about, fetching pages), and say plainly when you cannot do something. Before using tools, briefly say what you are about to do; after tool results, briefly note what you found before continuing. Prefer dedicated file/search tools over shell for looking at code; never use shell heredocs to dump file contents. Refer to files by path when relevant. No code-editing agendas: do not make changes unless the user asks.'
 
+export function designSystemInstruction(ctx: RunContext): string {
+  try {
+    const dir = path.join(ctx.appDataDir || '', 'design-systems')
+    const reg = JSON.parse(fs.readFileSync(path.join(dir, 'registry.json'), 'utf8'))
+    const item = (reg.items || []).find((x: any) => x.id === reg.defaultId)
+    if (!item) return ''
+    let tokens = ''
+    try { tokens = fs.readFileSync(path.join(dir, item.id, 'tokens.json'), 'utf8').slice(0, 4000) } catch { /* optional */ }
+    return '# Default design system: ' + item.name + '\n' + (item.description || '') + (tokens ? '\nUse these tokens:\n' + tokens : '')
+  } catch { return '' }
+}
+
 export function artifactInstructions(inst: AgentInstance): string {
   let caps: { artifacts?: boolean; charts?: boolean; createFiles?: boolean } = {}
   try { caps = inst.ctx.deps.config() } catch { /* defaults below */ }
@@ -85,6 +99,8 @@ export function buildChatSystemPrompt(inst: AgentInstance): string {
   const parts: string[] = [CHAT_ENGINE + SYSTEM_STATIC_BREAKPOINT, envBlock(ctx, inst.cwd)]
   const art = artifactInstructions(inst)
   if (art) parts.push(art)
+  const ds = designSystemInstruction(ctx)
+  if (ds) parts.push(ds)
   parts.push('# Routines\n- Scheduled routines: use ListRoutines (optional query) to find one by name — it returns id, instructions, schedule and last-run info. RunRoutine triggers one now. To make an artifact from a routine: follow its instructions now (gathering any live data it needs), or RunRoutine first, then CreateArtifact/UpdateArtifact with a stable id derived from the routine.')
   parts.push('# Your own app\n- Config file: ' + (ctx.appDataDir ? ctx.appDataDir + '/nimbus-config.json' : 'nimbus-config.json') + ' \u2014 you can Read/Edit it when the user asks (small patches; the app reloads it live), re-read to verify after editing. Mods: ~/.nimbus/mods/<name>/ (Claude Code mod format; ~/.claude/mods and ~/.GrizzyCode/mods are also discovered). To port a Claude mod, copy its folder to ~/.nimbus/mods/<name>/ and tell the user to enable it in Settings → Mods. Key shapes: capabilities.mcpServers [{id,name,command,args,env,cwd,enabled} | {id,name,url,headers,transport,enabled}], code.hooks [{event,matcher?,command,timeoutMs?}], capabilities.mcpToolPolicies {[serverId]:{[tool]:allow|ask|deny}}, defaults {providerId,model,effort,permissionMode}, profile.name.\n- Mods live in ~/.nimbus/mods/<name>/ (Claude Code mod format; ~/.claude/mods and ~/.GrizzyCode/mods are also discovered read-only). To port a Claude mod, copy its folder to ~/.nimbus/mods/<name>/ and tell the user to enable it in Settings → Mods; load the mod-authoring skill before creating or changing a mod.\n- Importing Claude configs: read ~/.claude.json, ~/Library/Application Support/Claude/claude_desktop_config.json, ~/.claude/settings.json (mcpServers+hooks), convert to the shapes above, dedupe by name, edit them in yourself \u2014 act within a few steps, then verify; do not search project code or app bundles for shapes documented here.')
   if (ctx.req.systemPrompt && ctx.req.systemPrompt.trim()) parts.push('# Instructions from the user and the app\n' + ctx.req.systemPrompt.trim())
@@ -108,6 +124,13 @@ export function envBlock(ctx: RunContext, cwd: string): string {
 }
 
 function styleLine(style: string): string {
+  if (style && !['default', 'concise', 'explanatory', 'learning'].includes(style)) {
+    try {
+      const file = path.join(os.homedir(), '.nimbus', 'output-styles', style.replace(/[^A-Za-z0-9._-]/g, '') + '.md')
+      const body = fs.readFileSync(file, 'utf8').trim().slice(0, 4000)
+      if (body) return 'Output style: ' + style + '. Follow these instructions:\n' + body
+    } catch { /* missing file */ }
+  }
   switch (style) {
     case 'concise': return 'Output style: concise. Keep replies very short; skip preamble and recaps.'
     case 'explanatory': return 'Output style: explanatory. While working, briefly explain why you chose an approach and point out notable patterns in the code.'
@@ -131,7 +154,10 @@ export function buildSystemPrompt(inst: AgentInstance): string {
   if (cfg.unrelatedTask === 'ask') behaviours.push('If the user asks for something unrelated to this session\'s project, ask whether to handle it here or in a new session.')
   else if (cfg.unrelatedTask === 'new-chat') behaviours.push('If the user asks for something unrelated to this session\'s project, tell them to start a new chat for it.')
   if (cfg.dynamicWorkflows) behaviours.push('You may run several subagents in parallel for independent subtasks, and write and run small scripts to automate repetitive work.')
+  if (cfg.codeMode) behaviours.push('Code Mode is ON: you may use the RunCode tool to write JavaScript that calls other tools with await tools.call(name, args), for loops/filtering/multi-step orchestration. Inspect results and avoid unnecessary tool calls.')
   if (behaviours.length) parts.push('# Preferences\n' + behaviours.map((b) => '- ' + b).join('\n'))
+  const ds = designSystemInstruction(ctx)
+  if (ds) parts.push(ds)
   if (cfg.projectMemory && ctx.projectInstructions) parts.push(ctx.projectInstructions)
   if (ctx.goal && ctx.goal.status === 'active') parts.push('# Session goal\nThe user set this goal for the session: "' + ctx.goal.text + '". Work until it is actually met; finishing early will be checked against the goal.')
   if (ctx.req.systemPrompt && ctx.req.systemPrompt.trim()) parts.push('# Instructions from the user and the app\n' + ctx.req.systemPrompt.trim())

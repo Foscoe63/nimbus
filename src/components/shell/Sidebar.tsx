@@ -13,6 +13,7 @@ import { convMenuItems } from './convMenu'
 import { LINKS } from './links'
 import { ARTIFACT_KIND_META, artifactCreateMenuItem } from './artifactMeta'
 import { ArtifactRenameModal } from './DesignPage'
+import { makeT, resolveLocale } from '../../lib/i18n'
 
 export type PageId = 'library' | 'explore' | 'design' | null
 
@@ -303,6 +304,7 @@ export function Sidebar(p: SidebarProps) {
   const code = p.mode === 'code'
   const name = p.config.profile.name.trim() || 'You'
   const shortcuts = p.config.desktop.shortcuts
+  const tr = makeT(resolveLocale(p.config.desktop.locale ?? ''))
   const list = code ? p.codeSessions : p.chats
   const pinned = list.filter((c) => c.pinned).sort((a, b) => b.updatedAt - a.updatedAt)
   const pinnedArtifacts = code ? [] : p.artifacts.filter((a) => a.pinned).sort((x, y) => y.updatedAt - x.updatedAt)
@@ -377,7 +379,7 @@ export function Sidebar(p: SidebarProps) {
   }
 
   const account: MenuItem[] = [
-    { id: 'settings', label: 'Settings', icon: <Settings size={16} />, shortcut: accelFor('settings', shortcuts), onSelect: () => p.onOpenSettings() },
+    { id: 'settings', label: tr('sidebar.settings'), icon: <Settings size={16} />, shortcut: accelFor('settings', shortcuts), onSelect: () => p.onOpenSettings() },
     {
       id: 'usage', label: 'Usage', icon: <BarChart3 size={16} />,
       badge: <span className="nb-muted">{formatTokens(usage7d)} tokens · 7d</span>,
@@ -423,7 +425,7 @@ export function Sidebar(p: SidebarProps) {
     <aside className="sb" aria-label="Sidebar">
       <div className="sb-inner">
         <div className="sb-top">
-          <Row icon={<SquarePen size={17} />} label={code ? 'New session' : 'New chat'} active={!p.page && p.activeId === null} onClick={p.onNew} />
+          <Row icon={<SquarePen size={17} />} label={tr(code ? 'sidebar.newSession' : 'sidebar.newChat')} active={!p.page && p.activeId === null} onClick={p.onNew} />
           <Menu
             placement="right-start"
             minWidth={220}
@@ -431,7 +433,7 @@ export function Sidebar(p: SidebarProps) {
             trigger={(t) => (
               <button type="button" className="sb-row" {...t}>
                 <span className="sb-icon"><Plus size={17} /></span>
-                <span className="sb-label">Create</span>
+                <span className="sb-label">{tr('sidebar.create')}</span>
                 <span className="sb-chev is-end"><ChevronRight size={15} /></span>
               </button>
             )}
@@ -442,12 +444,12 @@ export function Sidebar(p: SidebarProps) {
           {!code ? (
             <section>
               <div className="sb-heading-row">
-                <h3 className="sb-heading">Pinned</h3>
-                <IconButton label="New pinned chat" icon={<Plus size={14} />} tooltip={false} onClick={() => (p.onNewPinnedChat ? p.onNewPinnedChat() : p.onNew())} />
+                <h3 className="sb-heading">{tr('sidebar.pinned')}</h3>
+                <IconButton label={tr('sidebar.newPinnedChat')} icon={<Plus size={14} />} tooltip={false} onClick={() => (p.onNewPinnedChat ? p.onNewPinnedChat() : p.onNew())} />
               </div>
               <Row
                 icon={<Palette size={17} style={{ color: '#b18cff' }} />}
-                label="Design"
+                label={tr('sidebar.design')}
                 active={p.page === 'design' && !p.activeArtifactId}
                 onClick={p.onOpenDesign}
               />
@@ -469,8 +471,8 @@ export function Sidebar(p: SidebarProps) {
           ) : pinned.length > 0 ? (
             <section>
               <div className="sb-heading-row">
-                <h3 className="sb-heading">Pinned</h3>
-                <IconButton label="New session" icon={<Plus size={14} />} tooltip={false} onClick={p.onNew} />
+                <h3 className="sb-heading">{tr('sidebar.pinned')}</h3>
+                <IconButton label={tr('sidebar.newSession')} icon={<Plus size={14} />} tooltip={false} onClick={p.onNew} />
               </div>
               {pinned.map((c) => (
                 <ConvRow key={c.id} conv={c} active={c.id === p.activeId && !p.page} streaming={p.streamingIds.has(c.id)} {...rowProps} />
@@ -502,8 +504,8 @@ export function Sidebar(p: SidebarProps) {
             <>
               <section>
                 <div className="sb-heading-row">
-                  <h3 className="sb-heading">Recents</h3>
-                  <IconButton label="New chat" icon={<Plus size={14} />} tooltip={false} onClick={p.onNew} />
+                  <h3 className="sb-heading">{tr('sidebar.recents')}</h3>
+                  <IconButton label={tr('sidebar.newChat')} icon={<Plus size={14} />} tooltip={false} onClick={p.onNew} />
                 </div>
                 {recents.length === 0 && <div className="sb-empty">No chats yet</div>}
                 {recents.slice(0, RECENTS_LIMIT).map((c) => (
@@ -511,7 +513,7 @@ export function Sidebar(p: SidebarProps) {
                 ))}
                 {recents.length > 0 && (
                   <button type="button" className="sb-showall" onClick={p.onLibrary}>
-                    Show all
+                    {tr('sidebar.showAll')}
                   </button>
                 )}
               </section>
@@ -520,9 +522,9 @@ export function Sidebar(p: SidebarProps) {
         </nav>
 
         <div className="sb-bottom">
-          <Row icon={<LibraryBig size={17} />} label="Your library" active={p.page === 'library'} onClick={p.onLibrary} />
-          <Row icon={<Compass size={17} />} label="Explore" active={p.page === 'explore'} onClick={p.onExplore} />
-          <Row icon={<Search size={17} />} label="Search" onClick={p.onSearch} />
+          <Row icon={<LibraryBig size={17} />} label={tr('sidebar.library')} active={p.page === 'library'} onClick={p.onLibrary} />
+          <Row icon={<Compass size={17} />} label={tr('sidebar.explore')} active={p.page === 'explore'} onClick={p.onExplore} />
+          <Row icon={<Search size={17} />} label={tr('sidebar.search')} onClick={p.onSearch} />
           <Menu
             placement="top-start"
             width={300}

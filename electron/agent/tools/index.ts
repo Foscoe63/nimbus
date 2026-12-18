@@ -15,8 +15,11 @@ import { LSP } from './lsp'
 import { Workflow } from './workflow'
 import { GetGoal, PauseGoal, SetGoal } from './goals'
 import { BrowserClick, BrowserEvaluate, BrowserOpen, BrowserScreenshot, BrowserText, BrowserType, ScreenCapture } from './browsert'
-import { ComputerClick, ComputerDrag, ComputerKey, ComputerMove, ComputerScroll, ComputerType } from './computer'
+import { ComputerAx, ComputerClick, ComputerDrag, ComputerKey, ComputerMove, ComputerScroll, ComputerType } from './computer'
 import { SimulatorBoot, SimulatorInstall, SimulatorLaunch, SimulatorList, SimulatorOpenUrl, SimulatorScreenshot, SimulatorShutdown } from './simulator'
+import { AndroidInstall, AndroidLaunch, AndroidList, AndroidOpenUrl, AndroidScreenshot, AndroidStart, AndroidStop } from './android'
+import { RunCode } from './codeMode'
+import { ChromeActiveTab, ChromeEval, ChromeNavigate, ChromeScreenshot, ChromeTabs } from './chromeExt'
 import { ListAgents, PushNotification, ReadNotifications } from './agentsNotify'
 import { McpEvents, McpTaskCheck, McpTaskResumePolling, McpTaskShowQuestion, ReadMcpResourceDir, RefreshMcpTools, WaitForMcpServers } from './mcpTasks'
 import { CreateArtifact, ListArtifacts, ReadArtifact, UpdateArtifact } from './artifacts'
@@ -77,10 +80,13 @@ export const STATIC_TOOLS: Tool[] = [
   BrowserOpen, BrowserText, BrowserScreenshot, ScreenCapture,
   ListAgents, PushNotification, ReadNotifications,
   BrowserClick, BrowserType, BrowserEvaluate,
-  ComputerClick, ComputerDrag, ComputerType, ComputerKey, ComputerScroll, ComputerMove,
+  ComputerClick, ComputerDrag, ComputerType, ComputerKey, ComputerScroll, ComputerMove, ComputerAx,
   WaitForMcpServers, RefreshMcpTools, McpTaskCheck, McpTaskResumePolling, McpTaskShowQuestion, ReadMcpResourceDir, McpEvents,
   CreateArtifact, UpdateArtifact, ListArtifacts, ReadArtifact,
-  SimulatorList, SimulatorBoot, SimulatorShutdown, SimulatorInstall, SimulatorLaunch, SimulatorScreenshot, SimulatorOpenUrl
+  SimulatorList, SimulatorBoot, SimulatorShutdown, SimulatorInstall, SimulatorLaunch, SimulatorScreenshot, SimulatorOpenUrl,
+  AndroidList, AndroidStart, AndroidStop, AndroidInstall, AndroidLaunch, AndroidOpenUrl, AndroidScreenshot,
+  RunCode,
+  ChromeTabs, ChromeActiveTab, ChromeNavigate, ChromeEval, ChromeScreenshot
 ]
 
 function mcpToolObjects(inst: AgentInstance): Tool[] {

@@ -2,10 +2,10 @@ import { useCallback, useEffect, useState } from 'react'
 import { Folder, RotateCcw } from 'lucide-react'
 import { Badge, Button, Checkbox, Section, Select, TextField, Toggle, formatBytes, toast } from '../../common'
 import { api } from '../../../lib/api'
-import type { AppInfo } from '../../../types/preload'
+import type { AppInfo, UpdaterStatus } from '../../../types/preload'
 import type { AppConfig, SkillInfo } from '../../../lib/types'
 import { allSkillPresets, computeDisabledForSet, detectSkillProfile, type AnySkillPreset } from '../../../lib/skillProfiles'
-import { Link, SRow, errMsg, session, type PageCtx } from '../kit'
+import { DText, Link, SRow, errMsg, session, type PageCtx } from '../kit'
 import { TrustedFoldersModal } from '../managers'
 
 type Desk = AppConfig['desktop']
@@ -32,6 +32,12 @@ export function DesktopPage({ ctx }: { ctx: PageCtx }) {
   const [usageErr, setUsageErr] = useState(false)
   const [trusted, setTrusted] = useState(false)
   const [skills, setSkills] = useState<SkillInfo[]>([])
+  const [upd, setUpd] = useState<UpdaterStatus | null>(null)
+  const [qa, setQa] = useState<{ installed: boolean; path: string } | null>(null)
+  const [ds, setDs] = useState<any[]>([])
+  const [dsDefault, setDsDefault] = useState('')
+  const [migBusy, setMigBusy] = useState(false)
+  const [clean, setClean] = useState<{ bytes: number; entries: { path: string; label: string; bytes: number }[] } | null>(null)
   const hwChanged = session.hw !== null && session.hw !== d.hardwareAcceleration
 
   const loadUsage = useCallback(() => {
@@ -42,6 +48,39 @@ export function DesktopPage({ ctx }: { ctx: PageCtx }) {
     api.skillsList().then(setSkills).catch(() => setSkills([]))
     loadUsage()
   }, [loadUsage])
+  useEffect(() => {
+    api.updaterStatus().then(setUpd).catch(() => setUpd(null))
+    api.quickActionStatus().then(setQa).catch(() => setQa(null))
+    api.designSystemsList().then((l) => setDs(l || [])).catch(() => setDs([]))
+    api.cleanupPreview().then(setClean).catch(() => setClean(null))
+    return api.onUpdaterStatus(setUpd)
+  }, [])
+  const installQa = async (): Promise<void> => {
+    try {
+      const r = await api.quickActionInstall()
+      setQa(r)
+      if (r.installed) toast({ title: 'Finder Quick Action installed', body: 'Right-click files in Finder → Quick Actions → Send to Nimbus.', kind: 'success', duration: 4000 })
+      else toast({ title: 'Could not install the Quick Action', body: r.error || '', kind: 'error' })
+    } catch (e) { toast({ title: 'Could not install the Quick Action', body: errMsg(e), kind: 'error' }) }
+  }
+  const updLine = !upd
+    ? 'Checking update status…'
+    : upd.state === 'checking'
+      ? 'Checking for updates…'
+      : upd.state === 'available'
+        ? 'Version ' + (upd.version || '') + ' is available.'
+        : upd.state === 'downloading'
+          ? 'Downloading update…' + (upd.percent != null ? ' ' + upd.percent + '%' : '')
+          : upd.state === 'downloaded'
+            ? 'Version ' + (upd.version || '') + ' downloaded — restart to install.'
+            : upd.state === 'not-available'
+              ? 'You are running the latest version' + (upd.version ? ' (' + upd.version + ')' : info ? ' (' + info.version + ')' : '') + '.'
+              : upd.state === 'error'
+                ? (upd.message || 'Could not check for updates.')
+                : (upd.message || ('Nimbus ' + (info ? info.version : '—')))
+  const runUpd = async (fn: () => Promise<UpdaterStatus>) => {
+    try { setUpd(await fn()) } catch (e) { toast({ title: 'Update error', body: errMsg(e), kind: 'error' }) }
+  }
 
   const customs = d.skillPresets || []
   const profile = detectSkillProfile(skills, customs)
@@ -89,6 +128,21 @@ export function DesktopPage({ ctx }: { ctx: PageCtx }) {
     toast({ title: 'Preset deleted', kind: 'success', duration: 3000 })
   }
 
+  const addDs = async (): Promise<void> => {
+    try { const p = await api.pickFolder(); if (!p) return; setDs(await api.designSystemsAdd(p)); toast({ title: 'Design system added', body: p, kind: 'success' }) } catch (e) { toast({ title: 'Could not add design system', body: errMsg(e), kind: 'error' }) }
+  }
+  const updateDs = async (id: string): Promise<void> => {
+    try { const p = await api.pickFolder(); if (!p) return; setDs(await api.designSystemsUpdate(id, p)); toast({ title: 'Design system updated', kind: 'success' }) } catch (e) { toast({ title: 'Could not update design system', body: errMsg(e), kind: 'error' }) }
+  }
+  const removeDs = async (id: string): Promise<void> => {
+    try { setDs(await api.designSystemsRemove(id)); if (dsDefault === id) setDsDefault('') } catch (e) { toast({ title: 'Could not remove', body: errMsg(e), kind: 'error' }) }
+  }
+  const makeDefaultDs = async (id: string): Promise<void> => {
+    try { setDs(await api.designSystemsSetDefault(id)); setDsDefault(id); toast({ title: 'Default design system updated', kind: 'success' }) } catch (e) { toast({ title: 'Could not set default', body: errMsg(e), kind: 'error' }) }
+  }
+  const backup = async (): Promise<void> => { try { const r = await api.backupExport(); if (r.saved) toast({ title: 'Backup saved', body: r.path || '', kind: 'success' }) } catch (e) { toast({ title: 'Backup failed', body: errMsg(e), kind: 'error' }) } }
+  const importB = async (mode: 'own' | 'sessions' | 'merge'): Promise<void> => { setMigBusy(true); try { const r = await api.backupImport(mode); toast({ title: 'Import complete', body: r.imported + ' conversations imported' + (r.skipped ? ', ' + r.skipped + ' skipped' : '') + (r.error ? ' — ' + r.error : ''), kind: r.error ? 'error' : 'success' }) } catch (e) { toast({ title: 'Import failed', body: errMsg(e), kind: 'error' }) } finally { setMigBusy(false) } }
+  const importCli = async (): Promise<void> => { setMigBusy(true); try { const r = await api.importCliSessions(); toast({ title: 'Claude Code sessions', body: r.imported + ' imported' + (r.skipped ? ', ' + r.skipped + ' already present' : ''), kind: 'success' }) } catch (e) { toast({ title: 'Import failed', body: errMsg(e), kind: 'error' }) } finally { setMigBusy(false) } }
   const tg = (k: keyof Desk) => (v: boolean) => ctx.patch('desktop.' + k, v)
   const folder = d.storageFolder || usage?.path || info?.dataDir || ''
 
@@ -114,7 +168,6 @@ export function DesktopPage({ ctx }: { ctx: PageCtx }) {
           control={<span className="st-value">{info ? info.version : '—'}</span>}
           description={info ? 'Electron ' + info.electron + ' · ' + info.platform + (info.isPackaged ? '' : ' · development build') : undefined}
         />
-        <SRow title="Release channel" description="Nimbus has no update server. Updates are installed by replacing the app." control={<Badge size="md">{d.releaseChannel === 'beta' ? 'Beta' : 'Stable'}</Badge>} />
         <SRow title="Run on startup" kw="login launch open at login" description="Automatically start Nimbus when you log in to your computer." control={<Toggle checked={d.launchAtLogin} label="Run on startup" onChange={tg('launchAtLogin')} />} />
         <SRow
           title="Quick access shortcut"
@@ -179,6 +232,41 @@ export function DesktopPage({ ctx }: { ctx: PageCtx }) {
           }
         />
       </Section>
+      <Section title="Updates">
+        <SRow
+          title="Updates"
+          kw="update upgrade version download install release"
+          description={updLine}
+          control={(
+            <>
+              <Button disabled={upd?.state === 'checking' || upd?.state === 'downloading'} onClick={() => void runUpd(() => api.updaterCheck())}>Check for updates</Button>
+              {upd?.state === 'available' && <Button variant="primary" onClick={() => void runUpd(() => api.updaterDownload())}>Download</Button>}
+              {upd?.state === 'downloaded' && <Button variant="primary" onClick={() => void runUpd(() => api.updaterQuitInstall())}>Restart &amp; install</Button>}
+            </>
+          )}
+        />
+        <SRow title="Check automatically" kw="automatic updates auto check" description="Check for updates a few seconds after Nimbus starts. Nothing downloads until you ask." control={<Toggle checked={d.autoCheckUpdates} label="Check for updates automatically" onChange={tg('autoCheckUpdates')} />} />
+        <SRow
+          title="Update feed"
+          kw="update server feed url github releases"
+          description="Where Nimbus looks for updates. Leave empty for the default GitHub releases feed; a full latest-mac.yml URL is also accepted."
+          control={<DText className="st-w-260" mono value={d.updateFeedUrl || ''} placeholder="https://github.com/Foscoe63/nimbus/releases/latest/download" aria-label="Update feed URL" onCommit={(v) => ctx.patch('desktop.updateFeedUrl', v.trim())} />}
+        />
+      </Section>
+      <Section title="System integration">
+        <SRow
+          title="Spotlight"
+          kw="spotlight search index handoff continuity corespotlight"
+          description="Index chats in Spotlight and offer the latest chat for Handoff (nimbus://chat/open links). Uses a small compiled CoreSpotlight helper."
+          control={<Toggle checked={d.spotlightIndexing} label="Index chats in Spotlight" onChange={tg('spotlightIndexing')} />}
+        />
+        <SRow
+          title="Finder Quick Action"
+          kw="finder services quick action right click send to nimbus workflow"
+          description="Adds “Send to Nimbus” to Finder's right-click Quick Actions menu for selected files."
+          control={qa?.installed ? <Badge size="md">Installed</Badge> : <Button onClick={() => void installQa()}>Install</Button>}
+        />
+      </Section>
       <Section
         title="Skill presets"
         description={userSkills.length ? enabledCount + ' of ' + userSkills.length + ' skills enabled' + (profile === 'custom' ? ' · custom picks (Plugins → Skills)' : '') + '. Presets only enable the skills that session type truly needs, which trims every prompt.' : 'Loading skills…'}
@@ -232,6 +320,22 @@ export function DesktopPage({ ctx }: { ctx: PageCtx }) {
             </div>
           </div>
         )}
+      </Section>
+      <Section title="Design systems" description="Add a folder of tokens, fonts and components; pick a default Claude-style design system for new slides, designs and artifacts.">
+        {!ds.length && <div className="st-faint">No design systems yet. Add a folder with README.md, tokens.json and tokens.css.</div>}
+        {ds.map((x: any) => (
+          <SRow key={x.id} title={x.name} description={(x.description || x.id) + ' · ' + x.files + ' files · ' + formatBytes(x.bytes || 0)} control={<><Button size="sm" variant={dsDefault === x.id ? 'primary' : undefined} onClick={() => void makeDefaultDs(x.id)}>{dsDefault === x.id ? 'Default' : 'Set default'}</Button> <Button size="sm" onClick={() => void updateDs(x.id)}>Update…</Button> <Button size="sm" variant="ghost" onClick={() => void removeDs(x.id)}>Remove</Button></>} />
+        ))}
+        <SRow title="Add design system" description="Copies the chosen folder into Nimbus (up to 1,024 files / 256 MB)." control={<Button icon={<Folder size={14} />} onClick={() => void addDs()}>Add folder…</Button>} />
+      </Section>
+      <Section title="Storage cleanup" description={clean ? formatBytes(clean.bytes) + ' reclaimable (' + clean.entries.length + ' areas)' : 'Cache and temporary files'}>
+        {clean && clean.entries.map((e) => <SRow key={e.path} title={e.label} description={formatBytes(e.bytes)} />)}
+        <SRow title="Free space" description="Clears Chromium caches, logs, and tool-output spill files older than 7 days. Conversations and artifacts are untouched." control={<Button disabled={!clean?.bytes} onClick={() => { void api.cleanupRun().then((r) => { setClean(null); toast({ title: 'Freed ' + formatBytes(r.bytes), kind: 'success' }); loadUsage() }).catch((e) => toast({ title: 'Cleanup failed', body: errMsg(e), kind: 'error' })) }}>Clean up</Button>} />
+      </Section>
+      <Section title="Backup & migration" description="Export a portable backup or import chats, projects and settings. Credentials are never exported.">
+        <SRow title="Export backup" description="Save conversations, projects, routines, artifact metadata and non-secret settings." control={<Button disabled={migBusy} onClick={() => void backup()}>Export backup…</Button>} />
+        <SRow title="Import backup" description="Import sessions only, merge new items, or “Import as my own” (also non-secret settings)." control={<><Button disabled={migBusy} onClick={() => void importB('sessions')}>Sessions only</Button> <Button disabled={migBusy} onClick={() => void importB('merge')}>Merge</Button> <Button disabled={migBusy} onClick={() => void importB('own')}>Import as my own…</Button></>} />
+        <SRow title="Claude Code sessions" description="Import terminal Claude Code transcripts from ~/.claude/projects as Nimbus Code sessions." control={<Button disabled={migBusy} onClick={() => void importCli()}>Import CLI sessions</Button>} />
       </Section>
       <TrustedFoldersModal open={trusted} onClose={() => setTrusted(false)} ctx={ctx} />
     </>

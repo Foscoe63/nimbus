@@ -1,0 +1,149 @@
+// Chrome extension bridge: local HTTP queue <-> Chrome native-messaging host <-> extension.
+import { app, shell } from 'electron'
+import fs from 'fs'
+import os from 'os'
+import path from 'path'
+import http from 'http'
+import crypto from 'crypto'
+
+interface Cmd { id: string; method: string; params: Record<string, unknown> }
+let server: http.Server | null = null
+let port = 0
+let token = ''
+let queue: Cmd[] = []
+const pending = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }>()
+
+function extDir(): string { return path.join(app.getPath('userData'), 'chrome-extension') }
+function bridgeConfigFile(): string { return path.join(os.homedir(), '.nimbus', 'chrome-bridge.json') }
+
+function computeExtensionId(spki: Buffer): string {
+  const hex = crypto.createHash('sha256').update(spki).digest('hex').slice(0, 32)
+  return [...hex].map((c) => 'abcdefghijklmnop'[parseInt(c, 16)]).join('')
+}
+
+function ensureFiles(): { dir: string; id: string } {
+  const dir = extDir()
+  fs.mkdirSync(dir, { recursive: true })
+  const keyFile = path.join(dir, 'extension-key.json')
+  let spki: Buffer
+  if (fs.existsSync(keyFile)) {
+    const j = JSON.parse(fs.readFileSync(keyFile, 'utf8')) as { spki: string }
+    spki = Buffer.from(j.spki, 'base64')
+  } else {
+    const pair = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 })
+    spki = Buffer.from(pair.publicKey.export({ type: 'spki', format: 'der' }))
+    fs.writeFileSync(keyFile, JSON.stringify({ spki: spki.toString('base64') }), { mode: 0o600 })
+  }
+  const id = computeExtensionId(spki)
+  const manifest = {
+    manifest_version: 3, name: 'Nimbus Browser Bridge', version: '1.0.0',
+    description: 'Lets Nimbus control tabs in your real Chrome browser.',
+    key: spki.toString('base64'),
+    permissions: ['tabs', 'activeTab', 'scripting', 'debugger', 'nativeMessaging'],
+    host_permissions: ['<all_urls>'],
+    background: { service_worker: 'background.js' }
+  }
+  fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify(manifest, null, 2), 'utf8')
+  const bg = `let port = null
+function connect() {
+  try { port = chrome.runtime.connectNative('app.nimbus.chrome') } catch (e) { setTimeout(connect, 1500); return }
+  port.onMessage.addListener(async (msg) => {
+    let result = null, error = null
+    try {
+      const p = msg.params || {}
+      if (msg.method === 'tabs') result = await chrome.tabs.query({})
+      else if (msg.method === 'active_tab') result = (await chrome.tabs.query({ active: true, lastFocusedWindow: true }))[0] || null
+      else if (msg.method === 'navigate') { if (p.tabId) result = await chrome.tabs.update(Number(p.tabId), { url: String(p.url) }); else result = await chrome.tabs.create({ url: String(p.url) }) }
+      else if (msg.method === 'screenshot') { const w = p.windowId || (await chrome.windows.getLastFocused()).id; result = await chrome.tabs.captureVisibleTab(w, { format: 'png' }) }
+      else if (msg.method === 'eval') {
+        const target = { tabId: Number(p.tabId) }; await chrome.debugger.attach(target, '1.3')
+        try { const r = await chrome.debugger.sendCommand(target, 'Runtime.evaluate', { expression: String(p.code), awaitPromise: true, returnByValue: true }); result = r && r.result ? r.result.value : null } finally { try { await chrome.debugger.detach(target) } catch (e) {} }
+      }
+    } catch (e) { error = String(e && e.message || e) }
+    port.postMessage({ id: msg.id, result, error })
+  })
+  port.onDisconnect.addListener(() => { port = null; setTimeout(connect, 1500) })
+}
+connect()
+`
+  fs.writeFileSync(path.join(dir, 'background.js'), bg, 'utf8')
+  const hostJs = path.join(dir, 'chrome-native-host.cjs')
+  fs.writeFileSync(hostJs, `#!/usr/bin/env node
+const fs = require('fs'), os = require('os'), path = require('path'), http = require('http')
+const cfgPath = path.join(os.homedir(), '.nimbus', 'chrome-bridge.json')
+function cfg() { try { return JSON.parse(fs.readFileSync(cfgPath, 'utf8')) } catch { return null } }
+function post(route, body) {
+  const c = cfg(); if (!c || !c.port || !c.token) return
+  const data = Buffer.from(JSON.stringify(body || {}))
+  const req = http.request({ host: '127.0.0.1', port: c.port, path: route, method: 'POST', headers: { 'content-type': 'application/json', 'content-length': data.length, 'x-nimbus-token': c.token } }, () => {})
+  req.on('error', () => {}); req.end(data)
+}
+function send(obj) { const b = Buffer.from(JSON.stringify(obj)); const h = Buffer.alloc(4); h.writeUInt32LE(b.length, 0); process.stdout.write(Buffer.concat([h, b])) }
+let buf = Buffer.alloc(0), polling = false
+process.stdin.on('data', (d) => { buf = Buffer.concat([buf, d]); while (buf.length >= 4) { const len = buf.readUInt32LE(0); if (buf.length < 4 + len) break; const msg = JSON.parse(buf.subarray(4, 4 + len).toString('utf8')); buf = buf.subarray(4 + len); post('/result', msg) } })
+setInterval(() => {
+  if (polling) return; polling = true
+  const c = cfg(); if (!c || !c.port || !c.token) { polling = false; return }
+  const req = http.request({ host: '127.0.0.1', port: c.port, path: '/poll', method: 'POST', headers: { 'content-length': 0, 'x-nimbus-token': c.token } }, (res) => { let out = ''; res.on('data', (d) => { out += d }); res.on('end', () => { polling = false; try { const j = JSON.parse(out); if (j && j.id) send(j) } catch {} }) })
+  req.on('error', () => { polling = false }); req.end()
+}, 250)
+`, { mode: 0o755 })
+  const wrapper = path.join(dir, 'chrome-native-host')
+  fs.writeFileSync(wrapper, '#!/bin/sh\nexport ELECTRON_RUN_AS_NODE=1\nexec ' + JSON.stringify(process.execPath) + ' ' + JSON.stringify(hostJs) + ' "$@"\n', { mode: 0o755 })
+  const hostManifest = {
+    name: 'app.nimbus.chrome', description: 'Nimbus browser bridge host', path: wrapper, type: 'stdio',
+    allowed_origins: ['chrome-extension://' + id + '/']
+  }
+  const nmDir = path.join(os.homedir(), 'Library', 'Application Support', 'Google', 'Chrome', 'NativeMessagingHosts')
+  try { fs.mkdirSync(nmDir, { recursive: true }); fs.writeFileSync(path.join(nmDir, 'app.nimbus.chrome.json'), JSON.stringify(hostManifest, null, 2), 'utf8') } catch { /* best effort */ }
+  return { dir, id }
+}
+
+export function chromeExtensionDir(): string { return ensureFiles().dir }
+export function openChromeExtensionFolder(): void { const { dir } = ensureFiles(); void shell.openPath(dir) }
+
+export async function initChromeBridge(): Promise<void> {
+  if (server) return
+  token = crypto.randomBytes(24).toString('hex')
+  ensureFiles()
+  server = http.createServer((req, res) => {
+    if (req.headers['x-nimbus-token'] !== token) { res.writeHead(403); res.end(); return }
+    let raw = ''
+    req.on('data', (d) => { raw += d })
+    req.on('end', () => {
+      if (req.url === '/poll') { const cmd = queue.shift() || null; res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(cmd || {})); return }
+      if (req.url === '/result') {
+        try {
+          const j = JSON.parse(raw || '{}') as { id?: string; result?: unknown; error?: string }
+          const p = j.id ? pending.get(j.id) : undefined
+          if (p) { clearTimeout(p.timer); pending.delete(j.id!); if (j.error) p.reject(new Error(j.error)); else p.resolve(j.result) }
+        } catch { /* ignore */ }
+        res.writeHead(200); res.end('ok'); return
+      }
+      res.writeHead(404); res.end()
+    })
+  })
+  await new Promise<void>((resolve) => {
+    server!.listen(0, '127.0.0.1', () => {
+      const a = server!.address() as { port: number }
+      port = a.port
+      fs.mkdirSync(path.dirname(bridgeConfigFile()), { recursive: true })
+      fs.writeFileSync(bridgeConfigFile(), JSON.stringify({ port, token }), { mode: 0o600 })
+      resolve()
+    })
+  })
+}
+
+export function chromeBridgeStatus(): { running: boolean; port: number; extensionDir: string } {
+  return { running: Boolean(server), port, extensionDir: ensureFiles().dir }
+}
+export async function chromeExec(method: string, params: Record<string, unknown> = {}, timeoutMs = 20000): Promise<unknown> {
+  await initChromeBridge()
+  const id = crypto.randomUUID()
+  const cmd: Cmd = { id, method, params }
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { pending.delete(id); const i = queue.findIndex((c) => c.id === id); if (i >= 0) queue.splice(i, 1); reject(new Error('Chrome bridge timed out. Load the unpacked extension from ' + chromeExtensionDir() + ' and enable it in Chrome (extension needs the native host, re-open Chrome after first install).')) }, timeoutMs)
+    pending.set(id, { resolve, reject, timer })
+    queue.push(cmd)
+  })
+}

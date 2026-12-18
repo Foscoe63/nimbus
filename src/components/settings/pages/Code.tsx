@@ -183,8 +183,12 @@ function HooksSection({ ctx }: { ctx: PageCtx }) {
 
 /* ----------------------------------- page ---------------------------------- */
 
+const BUILTIN_OUTPUT_STYLES = [{ value: 'default', label: 'Default' }, { value: 'concise', label: 'Concise' }, { value: 'explanatory', label: 'Explanatory' }, { value: 'learning', label: 'Learning' }]
+
 export function CodePage({ ctx }: { ctx: PageCtx }) {
   const { config } = ctx
+  const [outputStyleOptions, setOutputStyleOptions] = useState(BUILTIN_OUTPUT_STYLES)
+  useEffect(() => { void api.outputStylesList().then((l) => { if (Array.isArray(l) && l.length) setOutputStyleOptions(l.map((x) => ({ value: x.id, label: x.name }))) }).catch(() => undefined) }, [])
   const c = config.code
   const caps = config.capabilities
   const [trusted, setTrusted] = useState(false)
@@ -230,13 +234,14 @@ export function CodePage({ ctx }: { ctx: PageCtx }) {
           description="How Nimbus structures its responses in new Code sessions."
           control={
             <Select<Code['outputStyle']> width={190} value={c.outputStyle} aria-label="Output style" onChange={(v) => ctx.patch('code.outputStyle', v)}
-              options={[
-                { value: 'default', label: 'Default' },
-                { value: 'concise', label: 'Concise' },
-                { value: 'explanatory', label: 'Explanatory' },
-                { value: 'learning', label: 'Learning' }
-              ]} />
+              options={outputStyleOptions} />
           }
+        />
+        <SRow
+          title="Code Mode (experimental)"
+          kw="javascript orchestration runcode experimental"
+          description="Lets the agent write JavaScript that calls its tools (RunCode). It runs with your permissions outside the Bash sandbox; enable only when you trust the task."
+          control={<Toggle checked={Boolean(c.codeMode)} label="Code Mode" onChange={(v) => ctx.patch('code.codeMode', v)} />}
         />
         <SRow
           title="Settings file"

@@ -2,7 +2,7 @@
 // Docs / Drive (the GrizzyBot model), fixed loopback redirect on 127.0.0.1:8765,
 // token file persistence (0600), status/disconnect. Old per-kind token files are
 // migrated to the unified shape on load.
-import { app, shell } from 'electron'
+import { app, shell, safeStorage } from 'electron'
 import fs from 'fs'
 import http from 'http'
 import path from 'path'
@@ -19,10 +19,24 @@ import { log } from './log'
 export { LOOPBACK_PORT, LOOPBACK_REDIRECT_URI }
 
 function tokensFile(): string { return path.join(app.getPath('userData'), 'google-tokens.json') }
+const TOK_ENC = 'enc:v1:'
+function encodeTokens(store: GoogleTokenStore): string {
+  const raw = JSON.stringify(store)
+  try { if (safeStorage.isEncryptionAvailable()) return JSON.stringify({ [TOK_ENC]: safeStorage.encryptString(raw).toString('base64') }) } catch { /* plaintext fallback */ }
+  return raw
+}
+function decodeTokens(text: string): GoogleTokenStore {
+  const parsed = JSON.parse(text)
+  if (parsed && typeof parsed[TOK_ENC] === 'string') {
+    if (!safeStorage.isEncryptionAvailable()) return {}
+    return JSON.parse(safeStorage.decryptString(Buffer.from(parsed[TOK_ENC], 'base64')))
+  }
+  return parsed
+}
 
 export function loadGoogleTokens(): GoogleTokenStore {
   try {
-    const raw = JSON.parse(fs.readFileSync(tokensFile(), 'utf8'))
+    const raw = decodeTokens(fs.readFileSync(tokensFile(), 'utf8'))
     const migrated = migrateLegacyTokenStore(raw)
     // Persist the migration once so later loads (and getAccessToken's scope
     // checks) see the unified credential, not a stale per-kind entry.
@@ -39,7 +53,7 @@ export function saveGoogleTokens(store: GoogleTokenStore): void {
   const cred = credentialOf(store)
   const clean: GoogleTokenStore = cred ? { credential: cred } : {}
   const tmp = file + '.tmp'
-  fs.writeFileSync(tmp, JSON.stringify(clean, null, 1), { mode: 0o600 })
+  fs.writeFileSync(tmp, encodeTokens(clean), { mode: 0o600 })
   fs.renameSync(tmp, file)
   try { fs.chmodSync(file, 0o600) } catch { /* ignore */ }
 }

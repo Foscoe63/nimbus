@@ -167,6 +167,25 @@ export function createMainWindow(): BrowserWindow {
   return win
 }
 
+export function createSessionWindow(sessionId: string): BrowserWindow {
+  const cfg = getConfigSync()
+  const win = new BrowserWindow({
+    width: 980, height: 760, minWidth: 680, minHeight: 480, titleBarStyle: 'hidden',
+    trafficLightPosition: { x: 18, y: 20 }, backgroundColor: backgroundFor(cfg), show: false,
+    webPreferences: { preload: preloadPath(), contextIsolation: true, nodeIntegration: false, sandbox: false, webviewTag: true }
+  })
+  mainWins.add(win)
+  const wcId = win.webContents.id
+  uiStates.set(wcId, { sidebarOpen: false, sidePanelOpen: cfg.ui.sidePanelOpen, mode: 'code' })
+  win.once('ready-to-show', () => win.show())
+  win.on('focus', () => { lastFocused = win; onChange?.() })
+  win.on('closed', () => { mainWins.delete(win); uiStates.delete(wcId); if (lastFocused === win) lastFocused = null; onChange?.() })
+  win.webContents.on('did-finish-load', () => applyZoom(win, getConfigSync()))
+  win.webContents.setWindowOpenHandler(({ url }) => { if (/^(https?|mailto):/i.test(url)) void shell.openExternal(url); return { action: 'deny' } })
+  loadRenderer(win, { popout: sessionId }).catch((e) => log.error('session window load failed', e))
+  return win
+}
+
 export function mainWindows(): BrowserWindow[] {
   return Array.from(mainWins).filter((w) => !w.isDestroyed())
 }

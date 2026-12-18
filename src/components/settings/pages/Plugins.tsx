@@ -5,6 +5,7 @@ import {
   type MenuItem
 } from '../../common'
 import { api, uid } from '../../../lib/api'
+import { MCP_PRESETS, presetToConfig } from '../../../lib/mcpPresets'
 import type { AgentDef, Conversation, McpServerConfig, McpServerState, PluginInfo, SkillInfo } from '../../../lib/types'
 import { DText, Dot, Link, Mono, Notice, basename, errMsg, matches, type PageCtx } from '../kit'
 
@@ -149,10 +150,12 @@ function McpModal({ open, initial, existing, onClose, onSave }: {
     }
   }
 
+  // A preset arrives with a fresh, not-yet-saved id, so it is an Add rather than an Edit even though initial prefills the form.
+  const editing = !!initial && existing.some((x) => x.id === initial.id)
   const parsedArgs = parseArgs(args)
   const remote = transport !== 'stdio'
   return (
-    <Modal open={open} onClose={onClose} title={initial ? 'Edit MCP server' : 'Add MCP server'} width={600} bodyScroll>
+    <Modal open={open} onClose={onClose} title={editing ? 'Edit MCP server' : 'Add MCP server'} width={600} bodyScroll>
       <div className="st-form">
         {!initial && (
           <div className="st-examples">
@@ -192,7 +195,7 @@ function McpModal({ open, initial, existing, onClose, onSave }: {
         )}
         <div className="st-mgr-foot">
           <Button onClick={onClose}>Cancel</Button>
-          <Button variant="primary" disabled={!valid} onClick={submit}>{initial ? 'Save' : 'Add server'}</Button>
+          <Button variant="primary" disabled={!valid} onClick={submit}>{editing ? 'Save' : 'Add server'}</Button>
         </div>
       </div>
     </Modal>
@@ -1017,6 +1020,25 @@ export function PluginsPage({ ctx }: { ctx: PageCtx }) {
             )
           })}
           <p className="st-google-note">Tools appear under Connectors below once connected — manage per-tool permissions there.</p>
+        </section>
+      )}
+
+      {showC && (
+        <section className="st-plug-section">
+          <SectionHead icon={<Plug size={13} />} color={C_CONN} label="Presets" count={MCP_PRESETS.length} />
+          <p className="st-plug-hint">Start from a preset — it opens in the MCP editor, ready to finish and enable.</p>
+          {MCP_PRESETS.map((preset) => (
+            <div key={preset.id} className="st-plug">
+              <Tile glyph={<Plug size={17} />} color={C_CONN} />
+              <div className="st-plug-main">
+                <div className="st-plug-name"><span title={preset.name}>{preset.name}</span></div>
+                <div className="st-plug-sub">{preset.blurb}</div>
+              </div>
+              <div className="st-plug-side">
+                <Button size="sm" icon={<Plus size={13} />} onClick={() => setEditor({ open: true, server: presetToConfig(preset) })}>Add</Button>
+              </div>
+            </div>
+          ))}
         </section>
       )}
 

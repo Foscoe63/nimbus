@@ -35,6 +35,13 @@ export interface VoiceStatusInfo {
   mic: string
 }
 
+export interface UpdaterStatus {
+  state: 'idle' | 'checking' | 'available' | 'downloading' | 'downloaded' | 'not-available' | 'error'
+  version?: string
+  percent?: number
+  message?: string
+}
+
 export interface AppInfo {
   name: string
   version: string
@@ -102,8 +109,39 @@ export interface NimbusApi {
   checkpointPending(conv: string, keys: string[]): Promise<string[]>
   checkpointRestore(conv: string, keys: string[]): Promise<{ restored: string[]; deleted: string[]; skipped: string[]; failed: string[] }>
   windowAction(a: 'new-window' | 'close' | 'minimize' | 'zoom' | 'fullscreen' | 'reload' | 'devtools'): Promise<void>
-  quickSubmit(prompt: string): Promise<void> // from the Quick Entry window
+  windowPopoutSession(id: string): Promise<void>
+  quickSubmit(prompt: string, file?: string, image?: string): Promise<void> // from the Quick Entry window
+  quickScreenshot(): Promise<string | null>
+  chromeStatus(): Promise<{ running: boolean; port: number; extensionDir: string }>
+  chromeOpenExtension(): Promise<void>
+  computerAllowedApps(): Promise<{ bundleId: string; name: string }[]>
+  computerAllowFrontApp(): Promise<{ bundleId: string; name: string }[]>
+  computerRemoveAllowedApp(id: string): Promise<{ bundleId: string; name: string }[]>
+  watchStart(): Promise<{ recording: boolean; frames: number; startedAt: number }>
+  watchStop(): Promise<{ skill?: string; file?: string; frames: number; error?: string }>
+  watchStatus(): Promise<{ recording: boolean; frames: number; startedAt: number }>
+  outputStylesList(): Promise<{ id: string; name: string; description: string; custom: boolean }[]>
+  cleanupPreview(): Promise<{ bytes: number; entries: { path: string; label: string; bytes: number; ageDays?: number }[] }>
+  cleanupRun(): Promise<{ bytes: number; entries: any[] }>
+  dictationToggle(): Promise<void>
+  dictationClose(): Promise<void>
+  dictationInsert(text: string): Promise<void>
+  designSystemsList(): Promise<{ id: string; name: string; description: string; addedAt: number; files: number; bytes: number; tokens: Record<string, unknown> | null }[]>
+  designSystemsAdd(folder: string): Promise<any[]>
+  designSystemsUpdate(id: string, folder: string): Promise<any[]>
+  designSystemsRemove(id: string): Promise<any[]>
+  designSystemsSetDefault(id: string): Promise<any[]>
+  backupExport(): Promise<{ saved: boolean; path?: string; error?: string }>
+  backupImport(mode: 'own' | 'sessions' | 'merge'): Promise<{ imported: number; skipped: number; error?: string }>
+  importCliSessions(): Promise<{ imported: number; skipped: number }>
   quickClose(): Promise<void>
+  quickFrontFile(): Promise<string | null> // file open in the previously frontmost app
+  searchChats(query: string, limit?: number): Promise<{ id: string; title: string; snippet: string }[]>
+  searchFiles(root: string, query: string, limit?: number): Promise<{ path: string; line: number; text: string }[]>
+  attachmentsFromPaths(paths: string[]): Promise<Attachment[]>
+  quickActionStatus(): Promise<{ installed: boolean; path: string }>
+  quickActionInstall(): Promise<{ installed: boolean; path: string; error?: string }>
+  spotlightSync(): Promise<{ enabled: boolean; indexed: number; lastSync: number; error?: string }>
 
   // ---- menu / deep links ----
   onMenuAction(cb: (a: MenuAction) => void): () => void
@@ -189,6 +227,13 @@ coworkApply(sessionId: string): Promise<{ applied: string[]; skipped: string[]; 
   artifactKvSet(id: string, key: string, value: unknown): Promise<boolean>
   artifactKvDelete(id: string, key: string): Promise<boolean>
   artifactKvKeys(id: string): Promise<string[]>
+  artifactReadExtra(id: string, name: string): Promise<string | null>
+  artifactWriteExtra(id: string, name: string, content: string): Promise<ArtifactInfo>
+  artifactExportPdf(id: string): Promise<{ saved: boolean; path?: string; error?: string }>
+  artifactExportPptx(id: string, model?: unknown): Promise<{ saved: boolean; path?: string; error?: string }>
+  artifactAppsList(): Promise<{ artifactId: string; title: string; appPath: string; bundleId: string; installedAt: number }[]>
+  artifactAppInstall(id: string): Promise<{ artifactId: string; title: string; appPath: string; bundleId: string; installedAt: number }>
+  artifactAppUninstall(id: string): Promise<boolean>
   logRenderer(level: string, message: string): Promise<void>
   voiceStatus(): Promise<VoiceStatusInfo>
   voiceVoices(): Promise<{ name: string; lang: string }[]>
@@ -203,6 +248,12 @@ coworkApply(sessionId: string): Promise<{ applied: string[]; skipped: string[]; 
   simInstall(udid: string, appPath: string): Promise<void>
   simLaunch(udid: string, bundleId: string): Promise<void>
   simOpenUrl(udid: string, url: string): Promise<void>
+  // ---- updates ----
+  updaterCheck(): Promise<UpdaterStatus>
+  updaterDownload(): Promise<UpdaterStatus>
+  updaterQuitInstall(): Promise<UpdaterStatus>
+  updaterStatus(): Promise<UpdaterStatus>
+  onUpdaterStatus(cb: (s: UpdaterStatus) => void): () => void
 }
 
 declare global {

@@ -21,7 +21,7 @@ export function parseDeepLink(raw: string): string | null {
     const u = new URL(raw)
     if (u.protocol !== APP_PROTOCOL + ':') return null
     const key = u.hostname + u.pathname.replace(/\/$/, '')
-    if (!['chat/new', 'code/new', 'code/continue', 'code/needs-input'].includes(key)) return null
+    if (!['chat/new', 'code/new', 'code/continue', 'code/needs-input', 'chat/open', 'code/open', 'artifact', 'artifact/open', 'search', 'settings'].includes(key)) return null
     return u.toString()
   } catch { return null }
 }

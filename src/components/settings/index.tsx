@@ -21,6 +21,7 @@ import { CodePage } from './pages/Code'
 import { AlwaysAllowPage } from './pages/AlwaysAllow'
 import { DesktopPage } from './pages/Desktop'
 import { ShortcutsPage } from './pages/Shortcuts'
+import { makeT, resolveLocale } from '../../lib/i18n'
 
 export interface SettingsModalProps {
   open: boolean
@@ -156,10 +157,15 @@ export function SettingsModal({ open, onClose, config, onConfigChange, initialPa
     case 'desktop': body = sub === 'shortcuts' ? <ShortcutsPage ctx={ctx} /> : <DesktopPage ctx={ctx} />; break
   }
 
+  const t = makeT(resolveLocale(config.desktop.locale ?? ''))
+  const railLabel = (id: string): string => {
+    const key: Record<string, string> = { account: 'settings.account', providers: 'settings.providers', usage: 'settings.usage', appearance: 'settings.appearance', 'your-nimbus': 'settings.yourNimbus', capabilities: 'settings.capabilities', notifications: 'settings.notifications', privacy: 'settings.privacy', wellbeing: 'settings.wellbeing', mods: 'settings.mods', plugins: 'settings.plugins', code: 'settings.code', 'always-allow': 'settings.alwaysAllow', desktop: 'settings.desktop' }
+    return key[id] ? t(key[id]) : (visible.find((p) => p.id === id)?.label ?? id)
+  }
   const groups = [0, 1, 2, 3].map((g) => visible.filter((p) => p.group === g)).filter((g) => g.length)
 
   return (
-    <Modal open={open} onClose={onClose} title="Settings" width={1020} height={775} className="st-modal">
+    <Modal open={open} onClose={onClose} title={t('settings.title')} width={1020} height={775} className="st-modal">
       <div className="st-root">
         <nav className="st-rail" aria-label="Settings pages">
           <div className="st-rail-search">
@@ -177,7 +183,7 @@ export function SettingsModal({ open, onClose, config, onConfigChange, initialPa
                     onClick={() => goto(p.id)}
                   >
                     {p.icon}
-                    <span>{p.label}</span>
+                    <span>{railLabel(p.id)}</span>
                   </button>
                 ))}
               </div>

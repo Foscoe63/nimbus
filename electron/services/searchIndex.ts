@@ -1,0 +1,108 @@
+// SQLite full-text index for chats and project files (node:sqlite when available, graceful fallback).
+import { app } from 'electron'
+import path from 'path'
+import fs from 'fs'
+import type { Conversation } from '../../shared/types'
+
+interface Db { exec(sql: string): void; prepare(sql: string): { run(...a: unknown[]): unknown; all(...a: unknown[]): unknown[]; get(...a: unknown[]): unknown }; close(): void }
+let db: Db | null = null
+let fts = false
+let initTried = false
+
+function open(): Db | null {
+  if (initTried) return db
+  initTried = true
+  try {
+    const sqlite = (process as any).getBuiltinModule?.('node:sqlite')
+    if (!sqlite?.DatabaseSync) return null
+    const file = path.join(app.getPath('userData'), 'nimbus-search.sqlite')
+    const d = new sqlite.DatabaseSync(file) as Db
+    d.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;')
+    try {
+      d.exec("CREATE VIRTUAL TABLE IF NOT EXISTS chats_fts USING fts5(id UNINDEXED, title, body, tokenize='unicode61')")
+      fts = true
+    } catch {
+      d.exec('CREATE TABLE IF NOT EXISTS chats_fts (id TEXT PRIMARY KEY, title TEXT, body TEXT)')
+      fts = false
+    }
+    db = d
+    return db
+  } catch { db = null; return null }
+}
+
+function bodyOf(c: Conversation): string {
+  return (c.messages || []).map((m) => (m.role === 'user' || m.role === 'assistant') ? (m.content || '') : '').filter(Boolean).join('\n').slice(0, 60000)
+}
+
+export function indexConversation(c: Conversation): void {
+  if (c.ephemeral) return
+  const d = open()
+  if (!d) return
+  try {
+    d.prepare('DELETE FROM chats_fts WHERE id = ?').run(c.id)
+    d.prepare('INSERT INTO chats_fts (id, title, body) VALUES (?, ?, ?)').run(c.id, c.title || '', bodyOf(c))
+  } catch { /* index best effort */ }
+}
+
+export function removeConversationFromIndex(id: string): void {
+  const d = open(); if (!d) return
+  try { d.prepare('DELETE FROM chats_fts WHERE id = ?').run(id) } catch { /* ignore */ }
+}
+
+export function rebuildConversationIndex(list: Conversation[]): void {
+  const d = open(); if (!d) return
+  try {
+    d.exec('BEGIN')
+    d.prepare('DELETE FROM chats_fts').run()
+    const stmt = d.prepare('INSERT INTO chats_fts (id, title, body) VALUES (?, ?, ?)')
+    for (const c of list) if (!c.ephemeral) stmt.run(c.id, c.title || '', bodyOf(c))
+    d.exec('COMMIT')
+  } catch { try { (open() as Db | null)?.exec('ROLLBACK') } catch { /* ignore */ } }
+}
+
+export function searchConversationsFts(query: string, limit = 20): Array<{ id: string; title: string; snippet: string }> {
+  const q = String(query || '').trim()
+  if (!q) return []
+  const d = open(); if (!d) return []
+  try {
+    if (fts) {
+      const safe = q.replace(/["*^():]/g, ' ').trim().split(/\s+/).filter(Boolean).map((w) => '"' + w + '"').join(' AND ')
+      if (!safe) return []
+      const rows = d.prepare('SELECT id, title, snippet(chats_fts, 2, \'…\', \'…\', \'…\', 16) AS snip FROM chats_fts WHERE chats_fts MATCH ? ORDER BY rank LIMIT ?').all(safe, limit) as Array<{ id: string; title: string; snip: string }>
+      return rows.map((r) => ({ id: String(r.id), title: String(r.title || ''), snippet: String(r.snip || '').replace(/\s+/g, ' ').trim() }))
+    }
+    const rows = d.prepare('SELECT id, title, body FROM chats_fts WHERE title LIKE ? OR body LIKE ? LIMIT ?').all('%' + q + '%', '%' + q + '%', limit) as Array<{ id: string; title: string; body: string }>
+    return rows.map((r) => { const i = String(r.body || '').toLowerCase().indexOf(q.toLowerCase()); return { id: String(r.id), title: String(r.title || ''), snippet: i >= 0 ? String(r.body).slice(Math.max(0, i - 40), i + 100).replace(/\s+/g, ' ').trim() : '' } })
+  } catch { return [] }
+}
+
+export function searchFileContents(root: string, query: string, limit = 50): Array<{ path: string; line: number; text: string }> {
+  const q = String(query || '').trim().toLowerCase()
+  if (!q || !root || !fs.existsSync(root)) return []
+  const out: Array<{ path: string; line: number; text: string }> = []
+  const skip = new Set(['node_modules', '.git', 'dist', 'out', 'build', '.next', 'target', '.venv', '__pycache__'])
+  const walk = (dir: string, depth: number): void => {
+    if (depth > 7 || out.length >= limit) return
+    let es: fs.Dirent[] = []
+    try { es = fs.readdirSync(dir, { withFileTypes: true }) } catch { return }
+    for (const e of es) {
+      if (out.length >= limit || skip.has(e.name)) continue
+      const p = path.join(dir, e.name)
+      if (e.isDirectory()) { walk(p, depth + 1); continue }
+      let st: fs.Stats; try { st = fs.statSync(p) } catch { continue }
+      if (st.size > 1024 * 1024) continue
+      if (!/\.(ts|tsx|js|jsx|json|md|txt|css|html|py|go|rs|java|c|cpp|h|swift|yml|yaml|toml|sh)$/i.test(e.name)) continue
+      let text = ''; try { text = fs.readFileSync(p, 'utf8') } catch { continue }
+      if (text.includes('\u0000')) continue
+      const lines = text.split('\n')
+      for (let i = 0; i < lines.length; i++) {
+        if (lines[i].toLowerCase().includes(q)) {
+          out.push({ path: path.relative(root, p), line: i + 1, text: lines[i].trim().slice(0, 240) })
+          if (out.length >= limit) return
+        }
+      }
+    }
+  }
+  walk(root, 0)
+  return out
+}

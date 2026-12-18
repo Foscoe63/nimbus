@@ -10,7 +10,7 @@ import { AgentHost } from '../agent/host'
 import { modHost } from '../mods/host'
 import { McpManager } from '../agent/mcp'
 import { Scheduler } from '../agent/scheduler'
-import { copySkillFolder, createSkillFile, discoverSkills, isInsideSkillsRoot, readSkill } from '../agent/skills'
+import { copySkillFolder, createSkillFile, discoverSkills, ensureBuiltinSkills, isInsideSkillsRoot, readSkill } from '../agent/skills'
 import { listModels } from '../providers/registry'
 import { updateConfig } from './appConfig'
 import { sendToMain } from './windows'
@@ -261,7 +261,7 @@ export const agentHost: AgentHost = new AgentHost({
     if (!words.length) return ''
     const scored: Array<{ score: number; text: string; title: string }> = []
     for (const c of getConversationsSync()) {
-      if (c.id === excludeConversationId) continue
+      if (c.id === excludeConversationId || c.ephemeral) continue
       for (const m of c.messages || []) {
         if (m.role !== 'user' && m.role !== 'assistant') continue
         const body = (m.content || '').trim()
@@ -314,6 +314,7 @@ export const agentHost: AgentHost = new AgentHost({
       worktreeLocation: c.code.worktreeLocation,
       branchPrefix: c.code.branchPrefix,
       outputStyle: c.code.outputStyle,
+      codeMode: Boolean(c.code.codeMode),
       summaryAndNextSteps: c.code.summaryAndNextSteps,
       unrelatedTask: c.code.unrelatedTask,
       dynamicWorkflows: c.code.dynamicWorkflows,
@@ -326,7 +327,9 @@ export const agentHost: AgentHost = new AgentHost({
       rememberedPermissions: c.code.rememberedPermissions || [],
       providersEnabled: Object.fromEntries(Object.entries(c.providers).map(([id, p]) => [id, (p as any).enabled !== false])),
       computerUse: c.capabilities.computerUse,
+      computerAllowedApps: c.capabilities.computerAllowedApps || [],
       iosSimulator: c.capabilities.iosSimulator,
+      androidEmulator: c.capabilities.androidEmulator !== false,
       artifacts: c.capabilities.artifacts !== false,
       charts: c.capabilities.charts !== false,
       createFiles: c.capabilities.createFiles !== false,
@@ -351,6 +354,7 @@ export const agentHost: AgentHost = new AgentHost({
 mcpManager.googleProvider = { store: () => loadGoogleTokens(), save: (s) => saveGoogleTokens(s), creds: () => googleCreds() }
 
 export function initAgentHost(): void {
+  try { ensureBuiltinSkills(path.join(app.getPath('userData'), 'skills')) } catch { /* best effort */ }
   agentHost.onActiveChange = (n) => setActiveRuns(n)
   scheduler.load()
 }

@@ -11,10 +11,60 @@ asar: true
 asarUnpack:
   - '**/node-pty/**'
 npmRebuild: false
+afterSign: scripts/notarize.cjs
+fileAssociations:
+  - ext: skill
+    name: Nimbus Skill
+    description: Skill bundle — import into Nimbus
+    role: Viewer
+  - ext: nimbus
+    name: Nimbus Extension
+    description: Nimbus extension bundle — import into Nimbus
+    role: Viewer
+  - ext: mcpb
+    name: MCP Desktop Extension
+    description: MCPB bundle — import MCP server into Nimbus
+    role: Viewer
+  - ext: dxt
+    name: Desktop Extension
+    description: DXT bundle — import MCP server into Nimbus
+    role: Viewer
+  - ext: pdf
+    name: PDF Document
+    description: Open a PDF attachment in Nimbus
+    role: Viewer
+  - ext: docx
+    name: Word Document
+    description: Open a Word document as an attachment in Nimbus
+    role: Viewer
+  - ext: pptx
+    name: PowerPoint Presentation
+    description: Open a presentation as an attachment in Nimbus
+    role: Viewer
+  - ext: xlsx
+    name: Excel Workbook
+    description: Open a spreadsheet as an attachment in Nimbus
+    role: Viewer
+  - ext: epub
+    name: EPUB Book
+    description: Open an EPUB as an attachment in Nimbus
+    role: Viewer
 mac:
   extendInfo:
     NSMicrophoneUsageDescription: Nimbus needs your microphone for voice dictation.
     NSSpeechRecognitionUsageDescription: Nimbus needs speech recognition for voice dictation.
+    NSAppleEventsUsageDescription: Nimbus uses Apple Events when you ask it to automate another app.
+    NSCameraUsageDescription: Nimbus needs your camera only when a feature you enable uses it.
+    NSLocationUsageDescription: Nimbus needs your location only when a feature you enable uses it.
+    NSBluetoothAlwaysUsageDescription: Nimbus uses Bluetooth for supported hardware accessories.
+    NSLocalNetworkUsageDescription: Nimbus needs local network access to reach development servers and local devices.
+    NSAudioCaptureUsageDescription: Nimbus needs audio capture when you record audio.
+    NSDocumentsFolderUsageDescription: Nimbus stores artifacts, routines and files you choose here.
+    NSDesktopFolderUsageDescription: Nimbus works with files on your Desktop when you choose them.
+    NSDownloadsFolderUsageDescription: Nimbus works with files in your Downloads folder when you choose them.
+    NSUserActivityTypes:
+      - app.nimbus.chat.session
+      - com.apple.corespotlightitem
     CFBundleURLTypes:
       - CFBundleURLName: Nimbus
         CFBundleURLSchemes:
@@ -25,6 +75,11 @@ mac:
     - target: zip
       arch:
         - arm64
-  hardenedRuntime: false
+  hardenedRuntime: true
   gatekeeperAssess: false
-  identity: "-"
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+
+publish:
+  - provider: generic
+    url: https://github.com/Foscoe63/nimbus/releases/latest/download

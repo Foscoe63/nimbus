@@ -1,7 +1,7 @@
 import type { ChatMessage, Conversation, ToolCall } from '../../lib/types'
 
 export const MAX_OUTPUT_CHARS = 2000
-export const FEEDBACK_URL = 'https://github.com/nimbus-app/nimbus/issues/new'
+export const FEEDBACK_URL = 'https://github.com/Foscoe63/nimbus/issues/new'
 
 export function basename(p: string): string {
   const s = p.replace(/[\\/]+$/, '')
@@ -119,6 +119,14 @@ export function toolFilePath(call: ToolCall): string {
 
 export function isInFlight(c: ToolCall): boolean {
   return c.status === 'pending' || c.status === 'running' || c.status === 'awaiting'
+}
+
+/** Transcript display: once a session has been /clear-ed, messages before the last clear divider are no longer shown. */
+export function afterLastClear(messages: ChatMessage[]): ChatMessage[] {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if ((messages[i].id || '').startsWith('clear:')) return messages.slice(i)
+  }
+  return messages
 }
 
 /** Messages after the last /clear marker, with the latest compaction summary placed first. */

@@ -1,12 +1,28 @@
 // Quick Entry: small frameless always-on-top prompt window + its global shortcut.
 import { app, BrowserWindow, globalShortcut, screen } from 'electron'
+import fs from 'fs'
 import type { AppConfig } from '../../shared/types'
 import { loadRenderer, preloadPath, backgroundFor, sendToMain } from './windows'
 import { getConfigSync } from '../store'
 import { log } from './log'
+import { captureFrontFile } from './frontFile'
+import { capturePrimaryScreen } from './browserDriver'
+export async function captureQuickScreenshot(): Promise<string | null> { const s = await capturePrimaryScreen(); return s ? 'data:' + s.mime + ';base64,' + s.data : null }
 
 let win: BrowserWindow | null = null
 let registered = ''
+let frontFile: { path: string; at: number } | null = null
+
+/** File open in the app that was frontmost when Quick Entry was invoked (valid for 20 s). */
+export function getFrontFile(): string | null {
+  if (!frontFile) return null
+  if (Date.now() - frontFile.at > 20000) return null
+  try { return fs.existsSync(frontFile.path) ? frontFile.path : null } catch { return null }
+}
+
+function captureFront(): Promise<void> {
+  return captureFrontFile().then((p) => { if (p) frontFile = { path: p, at: Date.now() } }).catch(() => undefined)
+}
 
 function ensure(): BrowserWindow {
   if (win && !win.isDestroyed()) return win
@@ -46,10 +62,12 @@ function place(w: BrowserWindow): void {
 export function toggleQuick(forceShow = false): void {
   const w = ensure()
   if (w.isVisible() && !forceShow) { w.hide(); return }
-  place(w)
-  w.show()
-  w.focus()
-  w.webContents.focus()
+  const show = (): void => { place(w); w.show(); w.focus(); w.webContents.focus() }
+  if (forceShow) { show(); return }
+  // Grab the frontmost app's open file BEFORE our window steals focus; never wait more than 180 ms.
+  const cap = captureFront()
+  const timeout = new Promise<void>((r) => setTimeout(r, 180))
+  void Promise.race([cap, timeout]).finally(show)
 }
 
 export function hideQuick(): void {
@@ -60,11 +78,12 @@ export function quickWebContentsId(): number | null {
   return win && !win.isDestroyed() ? win.webContents.id : null
 }
 
-export function submitQuick(prompt: string): void {
+export function submitQuick(prompt: string, file?: string, image?: string): void {
   hideQuick()
   const text = (prompt || '').trim()
-  if (!text) return
-  sendToMain({ id: 'quick-submit', payload: { prompt: text } }, { focus: true })
+  const attach = file && fs.existsSync(file) ? file : ''
+  if (!text && !attach && !image) return
+  sendToMain({ id: 'quick-submit', payload: { prompt: text, file: attach, image: image || '' } }, { focus: true })
 }
 
 /**

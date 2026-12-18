@@ -67,7 +67,7 @@ export function searchAll(query: string, convs: Conversation[], projects: Projec
   const q = query.trim()
   const hits: Hit[] = []
   for (const c of convs) {
-    if (c.archived) continue
+    if (c.archived || c.ephemeral) continue
     const code = c.mode === 'code'
     if (tab === 'chats' && code) continue
     if (tab === 'code' && !code) continue

@@ -467,3 +467,31 @@ Compared Nimbus against OpenCode (packages/core) and OpenCode Rune; commits 4ec8
 - **Provider retry policy** (`agent/retry.ts`, used by streamOpenAITurn/streamAnthropicTurn): up to 10 retries, 2s..10s jittered; Retry-After honored (cap 15 min); no-route failures (ENOTFOUND/EAI_AGAIN/ENETUNREACH/EHOSTUNREACH/ENETDOWN) get their own 1 h budget with <=30 s gaps; cert errors and 4xx (except 408/409/429) fail immediately; no retry after output was emitted; waits are abortable (Stop works) and heartbeat the 120 s stream-idle watchdog (`onWait` -> armIdle in loop.ts). A local server returning 500 for a bad request now takes ~80 s of retries to surface the error.
 - Dropped on purpose: my own transcript find (duplicate of the window-wide Find in shell/FindBar.tsx).
 - Known remaining gaps vs OpenCode/Rune: post-edit formatter, auto-updater, agent-side session-search / env-secret / wait tools, i18n, composer drafts survive restart (sessionStorage today), narrow-window layout, transcript search index.
+
+## 43. Claude.app deep parity pass 4 + P0-P2 implementation (2026-12-18)
+
+Deep REA dive of Claude.app 19.28495.1 (all app.asar/ion-dist JS, helpers, resources, guest FAT32 SDK image) followed by a full local parity implementation pass.
+
+**Security / P0**
+- Secrets at rest encrypted via Electron safeStorage (macOS Keychain): provider API keys, Google client secret, MCP env/headers, Google OAuth token file; legacy plaintext migrates on load/save.
+- Hardened-runtime entitlements expanded (audio-input, camera, Bluetooth, location, Apple Events); Info.plist usage strings + NSUserActivityTypes (Handoff/CoreSpotlight) added; document file associations added.
+- Finder Quick Action no longer depends on python3 (uses osascript/JXA).
+- Added scripts/verify-release.cjs + npm run verify:release to require latest-mac.yml and referenced assets before publishing.
+
+**Local capability / P1**
+- Document ingestion: Read + attachments support PDF (PDFKit helper, page ranges), DOCX, PPTX, XLSX and EPUB via built-in OOXML/ZIP extraction; Finder-opened docs become chat attachments. Original built-in skills seeded for Word/PDF/slides/sheets/design systems.
+- Global dictation HUD (Ctrl+Shift+Space): floating recorder -> local Whisper -> paste into frontmost app (needs Accessibility); Settings -> Capabilities button.
+- Computer-use depth: computer_ax Accessibility-tree helper; per-app always-allow list UI; screen watch-record -> Vision OCR timeline -> reusable skill.
+- Android emulator tools (android_list/start/stop/install/launch/open_url/screenshot) using SDK emulator/adb; capability toggle androidEmulator.
+- Real Chrome native-messaging bridge: generated Manifest V3 extension + native host + local queue; chrome_tabs/active_tab/navigate/eval/screenshot tools; Settings -> Capabilities opens extension folder.
+- Per-chat ephemeral Incognito chats (memory only; excluded from disk, Spotlight, memory/chat search); SQLite FTS5 chat index merged into SearchModal; searchFileContents backend.
+- Design Systems library: import folder copy (limits), update/remove/default, injected into prompts; Settings -> Desktop app UI.
+- Portable local backup export/import (sessions only / merge / import as own) + import of Claude Code CLI JSONL sessions from ~/.claude/projects.
+
+**Polish / P2**
+- Quick Entry screenshot attachment; artifact bridge NimbusArtifact.notify/openExternal capabilities; tray usage summary + Dictation HUD/Usage actions; custom output styles from ~/.nimbus/output-styles/*.md; storage cleanup planner/runner; standalone Swift/WKWebView artifact app (tray, notifications, floating window) when installed from UI; session popout window + split-view pane; experimental Code Mode RunCode tool with tools.call() (Code settings toggle, default off).
+
+**Verification**
+npm run typecheck clean; npm test ALL PASS; npm run build passes; npm run dist:app signs with Developer ID (notarization skipped without NOTARY_PROFILE/APPLE_ID credentials). Swift helpers compiled with swiftc (AX, PDF, standalone artifact app).
+Known residual: notarization credentials required for Gatekeeper-ready distribution; Chrome bridge needs user to load the generated unpacked extension once.
+

@@ -7,6 +7,7 @@ import { createMainWindow, focusedMain, mainWindows, onWindowStateChange, sendTo
 import { updateConfig } from './services/appConfig'
 import { URLS } from './constants'
 import * as ts from './services/troubleshoot'
+import { makeMenuT, resolveMenuLocale } from './services/i18n'
 
 const accelCache = new Map<string, string>()
 function safeAccel(a: string): string | undefined {
@@ -36,6 +37,7 @@ async function openFileDialog(kind: 'file' | 'folder'): Promise<void> {
 
 export function buildMenu(): Menu {
   const cfg = getConfigSync()
+  const t = makeMenuT(resolveMenuLocale(cfg.desktop.locale ?? '', app.getLocale()))
   const sc = cfg.desktop.shortcuts
   const win = focusedMain()
   const ui = uiStateFor(win)
@@ -53,41 +55,41 @@ export function buildMenu(): Menu {
   const zoomInDefault = accelFor('zoom-in', sc) === 'CommandOrControl+Plus'
   const template: MenuItemConstructorOptions[] = [
     {
-      label: 'Nimbus',
+      label: t('menu.app', 'Nimbus'),
       submenu: [
-        { label: 'About Nimbus', click: () => ts.showAbout() },
+        { label: t('menu.about', 'About Nimbus'), click: () => ts.showAbout() },
         sep,
-        act('settings', 'Settings\u2026'),
-        { label: 'Check for Updates\u2026', click: () => void ts.checkForUpdates() },
+        act('settings', t('menu.settings', 'Settings\u2026')),
+        { label: t('menu.checkForUpdates', 'Check for Updates\u2026'), click: () => void ts.checkForUpdates() },
         sep,
         { role: 'services' },
         sep,
-        { role: 'hide', label: 'Hide Nimbus' },
+        { role: 'hide', label: t('menu.hideNimbus', 'Hide Nimbus') },
         { role: 'hideOthers' },
         { role: 'unhide' },
         sep,
-        { role: 'quit', label: 'Quit Nimbus' }
+        { role: 'quit', label: t('menu.quitNimbus', 'Quit Nimbus') }
       ]
     },
     {
-      label: 'File',
+      label: t('menu.file', 'File'),
       submenu: [
-        act('new-chat', ui.mode === 'code' ? 'New Session' : 'New Chat'),
-        { label: 'New Window', accelerator: acc('new-window'), click: () => { createMainWindow() } },
-        act('new-side-chat', 'New Side Chat'),
+        act('new-chat', ui.mode === 'code' ? t('menu.newSession', 'New Session') : t('menu.newChat', 'New Chat')),
+        { label: t('menu.newWindow', 'New Window'), accelerator: acc('new-window'), click: () => { createMainWindow() } },
+        act('new-side-chat', t('menu.newSideChat', 'New Side Chat')),
         sep,
         { label: 'New Project\u2026', click: () => sendToMain({ id: 'new-project' }) },
         sep,
-        { label: 'Open File\u2026', accelerator: acc('open-file'), click: () => void openFileDialog('file') },
-        { label: 'Open Folder\u2026', accelerator: acc('open-folder'), click: () => void openFileDialog('folder') },
+        { label: t('menu.openFile', 'Open File\u2026'), accelerator: acc('open-file'), click: () => void openFileDialog('file') },
+        { label: t('menu.openFolder', 'Open Folder\u2026'), accelerator: acc('open-folder'), click: () => void openFileDialog('folder') },
         act('reopen-closed-session', 'Reopen Closed Session'),
         sep,
-        { role: 'close', label: 'Close Window' },
+        { role: 'close', label: t('menu.closeWindow', 'Close Window') },
         { label: 'Close All', accelerator: 'Alt+CommandOrControl+W', click: () => { for (const w of BrowserWindow.getAllWindows()) w.close() } }
       ]
     },
     {
-      label: 'Edit',
+      label: t('menu.edit', 'Edit'),
       submenu: [
         { role: 'undo' },
         { role: 'redo' },
@@ -102,9 +104,9 @@ export function buildMenu(): Menu {
         {
           label: 'Find',
           submenu: [
-            act('find', 'Find\u2026'),
-            act('find-next', 'Find Next'),
-            act('find-prev', 'Find Previous'),
+            act('find', t('menu.findItem', 'Find\u2026')),
+            act('find-next', t('menu.findNext', 'Find Next')),
+            act('find-prev', t('menu.findPrevious', 'Find Previous')),
             sep,
             act('find-in-files', 'Find in Files\u2026')
           ]
@@ -113,11 +115,11 @@ export function buildMenu(): Menu {
       ]
     },
     {
-      label: 'View',
+      label: t('menu.view', 'View'),
       submenu: [
-        act('palette', 'Command Palette\u2026'),
-        act('toggle-sidebar', ui.sidebarOpen ? 'Hide Sidebar' : 'Show Sidebar'),
-        act('toggle-side-panel', ui.sidePanelOpen ? 'Hide Side Panel' : 'Show Side Panel'),
+        act('palette', t('menu.commandPalette', 'Command Palette\u2026')),
+        act('toggle-sidebar', ui.sidebarOpen ? t('menu.hideSidebar', 'Hide Sidebar') : t('menu.showSidebar', 'Show Sidebar')),
+        act('toggle-side-panel', ui.sidePanelOpen ? t('menu.hideSidePanel', 'Hide Side Panel') : t('menu.showSidePanel', 'Show Side Panel')),
         sep,
         act('show-changes', 'Show Changes'),
         act('show-browser', 'Show Browser'),
@@ -126,22 +128,22 @@ export function buildMenu(): Menu {
         act('show-side-chat', 'Show Side Chat'),
         act('close-pane', 'Close Pane'),
         sep,
-        { label: 'Actual Size', accelerator: acc('zoom-reset'), click: () => zoomBy('reset') },
-        { label: 'Zoom In', accelerator: acc('zoom-in'), click: () => zoomBy(10) },
+        { label: t('menu.actualSize', 'Actual Size'), accelerator: acc('zoom-reset'), click: () => zoomBy('reset') },
+        { label: t('menu.zoomIn', 'Zoom In'), accelerator: acc('zoom-in'), click: () => zoomBy(10) },
         // "⌘+" needs Shift on most layouts; also bind the plain "=" key.
-        ...(zoomInDefault ? [{ label: 'Zoom In', accelerator: 'CommandOrControl+=', visible: false, click: () => zoomBy(10) } as MenuItemConstructorOptions] : []),
-        { label: 'Zoom Out', accelerator: acc('zoom-out'), click: () => zoomBy(-10) },
+        ...(zoomInDefault ? [{ label: t('menu.zoomIn', 'Zoom In'), accelerator: 'CommandOrControl+=', visible: false, click: () => zoomBy(10) } as MenuItemConstructorOptions] : []),
+        { label: t('menu.zoomOut', 'Zoom Out'), accelerator: acc('zoom-out'), click: () => zoomBy(-10) },
         sep,
-        { label: 'Reload', accelerator: 'CommandOrControl+R', click: () => { const w = focusedMain(); if (w) w.webContents.reload() } },
+        { label: t('menu.reload', 'Reload'), accelerator: 'CommandOrControl+R', click: () => { const w = focusedMain(); if (w) w.webContents.reload() } },
         sep,
         { role: 'togglefullscreen', label: 'Enter Full Screen' }
       ]
     },
     {
-      label: 'Go',
+      label: t('menu.go', 'Go'),
       submenu: [
-        act('go-back', 'Back'),
-        act('go-forward', 'Forward'),
+        act('go-back', t('menu.back', 'Back')),
+        act('go-forward', t('menu.forward', 'Forward')),
         sep,
         act('go-chat', 'Chat', { type: 'checkbox', checked: ui.mode === 'chat' }),
         act('go-code', 'Code', { type: 'checkbox', checked: ui.mode === 'code' }),
@@ -150,28 +152,28 @@ export function buildMenu(): Menu {
         act('next-session', 'Next Session'),
         act('next-waiting-session', 'Next Waiting Session'),
         sep,
-        act('search', 'Search\u2026')
+        act('search', t('menu.search', 'Search\u2026'))
       ]
     },
     {
-      label: 'Window',
+      label: t('menu.window', 'Window'),
       role: 'window',
       submenu: [
         { role: 'minimize' },
         { role: 'zoom' },
         sep,
-        { label: 'Show Main Window', click: () => { showMainWindow() } },
+        { label: t('menu.showMainWindow', 'Show Main Window'), click: () => { showMainWindow() } },
         sep,
-        { role: 'front', label: 'Bring All to Front' }
+        { role: 'front', label: t('menu.bringAllToFront', 'Bring All to Front') }
       ]
     },
     {
-      label: 'Help',
+      label: t('menu.help', 'Help'),
       role: 'help',
       submenu: [
-        { label: 'Nimbus Help', click: () => void shell.openExternal(URLS.help) },
-        act('keyboard-shortcuts', 'Keyboard Shortcuts'),
-        { label: 'View Changelog', click: () => void shell.openExternal(URLS.changelog) },
+        { label: t('menu.nimbusHelp', 'Nimbus Help'), click: () => void shell.openExternal(URLS.help) },
+        act('keyboard-shortcuts', t('menu.keyboardShortcuts', 'Keyboard Shortcuts')),
+        { label: t('menu.viewChangelog', 'View Changelog'), click: () => void shell.openExternal(URLS.changelog) },
         sep,
         {
           label: 'Troubleshooting',
@@ -189,8 +191,8 @@ export function buildMenu(): Menu {
           ]
         },
         sep,
-        { label: 'Get Support', click: () => void shell.openExternal(URLS.support) },
-        { label: 'Send Feedback\u2026', click: () => void shell.openExternal(URLS.feedback) },
+        { label: t('menu.getSupport', 'Get Support'), click: () => void shell.openExternal(URLS.support) },
+        { label: t('menu.sendFeedback', 'Send Feedback\u2026'), click: () => void shell.openExternal(URLS.feedback) },
         sep,
         { label: 'Usage Policy', click: () => void shell.openExternal(URLS.usagePolicy) },
         { label: 'Privacy Policy', click: () => void shell.openExternal(URLS.privacy) },

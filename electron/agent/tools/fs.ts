@@ -7,6 +7,7 @@ import { IMAGE_EXT, errText, looksBinary, replacementDiff, resolvePath, statSafe
 import { fireHooks, hookPayloadBase } from '../hooks'
 import type { SshTransport } from '../ssh'
 import { checkpointRoot, recordPreImage } from '../checkpoints'
+import { DOC_EXT, extractDocument } from '../docExtract'
 
 /** Save the file's pre-edit state for this turn so Rewind can restore it. */
 function checkpoint(inst: import('../instance').AgentInstance, file: string): void {
@@ -34,7 +35,7 @@ export const Read: Tool = {
   readOnly: true,
   parallel: true,
   description: () =>
-    'Read a file from the local filesystem. Returns numbered lines (`cat -n` style). Reads up to 2000 lines by default; use offset/limit (1-based line numbers) for big files. Always Read a file before you Write over it or Edit it. Binary files are refused; images are reported but not rendered.',
+    'Read a file from the local filesystem. Returns numbered lines (`cat -n` style). Reads up to 2000 lines by default; use offset/limit (1-based line numbers) for big files. PDF, DOCX, PPTX, XLSX and EPUB are converted to text; for PDF pass pages (e.g. "1-5,8"). Always Read a file before you Write over it or Edit it. Binary files are refused; images are reported but not rendered.',
   schema: {
     type: 'object',
     properties: {
@@ -66,6 +67,19 @@ export const Read: Tool = {
     if (!st) return { output: 'File not found: ' + p, isError: true }
     if (st.isDirectory()) return { output: p + ' is a directory. Use Glob or Bash ls to list it.', isError: true }
     const ext = path.extname(p).toLowerCase()
+    if (DOC_EXT.has(ext)) {
+      try {
+        const doc = await extractDocument(p, { pages: input.pages ? String(input.pages) : undefined })
+        inst.readSet.set(p, st.mtimeMs)
+        const text = doc.text || '(no extractable text)'
+        const lines = text.split('\n')
+        const offset = Math.max(1, Math.floor(Number(input.offset) || 1))
+        const limit = Math.max(1, Math.floor(Number(input.limit) || 2000))
+        const slice = lines.slice(offset - 1, offset - 1 + limit)
+        const width = String(offset + slice.length - 1).length
+        return { output: '[Extracted ' + doc.kind.toUpperCase() + ' text: ' + lines.length + ' lines]\n' + slice.map((l, i) => String(offset + i).padStart(width, ' ') + '\t' + (l.length > MAX_LINE ? l.slice(0, MAX_LINE) + '… [line truncated]' : l)).join('\n') }
+      } catch (e) { return { output: 'Document read failed: ' + errText(e), isError: true } }
+    }
     if (IMAGE_EXT.has(ext)) return { output: 'Image file (' + ext.slice(1) + ', ' + st.size + ' bytes). Image contents cannot be returned as text by this tool.' }
     if (ext === '.pdf') return { output: 'PDF files are not supported by Read in this build.', isError: true }
     if (st.size > HARD_READ_BYTES) return { output: 'File is too large to read (' + st.size + ' bytes). Use Grep or Bash (head/tail) instead.', isError: true }

@@ -10,8 +10,9 @@ import { fileURLToPath } from 'url'
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'nimbus-tests-'))
 const tsc = path.join(root, 'node_modules', '.bin', 'tsc')
-const files = ['src/lib/segments.ts', 'src/lib/toolSummary.ts', 'src/lib/estimate.ts', 'src/lib/skillProfiles.ts', 'electron/agent/stuck.ts', 'electron/agent/artifacts.ts', 'electron/agent/compact.ts', 'electron/agent/trace.ts', 'electron/mods/archive.ts', 'shared/shortcuts.ts', 'shared/modContract.ts', 'src/lib/diffComments.ts', 'electron/agent/retry.ts', 'electron/agent/checkpoints.ts']
+const files = ['src/lib/segments.ts', 'src/lib/toolSummary.ts', 'src/lib/estimate.ts', 'src/lib/skillProfiles.ts', 'electron/agent/stuck.ts', 'electron/agent/artifacts.ts', 'electron/agent/compact.ts', 'electron/agent/trace.ts', 'electron/mods/archive.ts', 'shared/shortcuts.ts', 'shared/modContract.ts', 'src/lib/diffComments.ts', 'electron/agent/retry.ts', 'electron/agent/checkpoints.ts', 'src/lib/i18n/index.ts', 'src/lib/i18n/catalogs.ts', 'electron/services/i18n.ts', 'src/lib/mcpPresets.ts', 'shared/artifactStudio.ts', 'electron/agent/pptxModel.ts', 'electron/services/artifactApp.ts', 'src/components/code/util.ts']
 execFileSync(tsc, [...files, '--ignoreConfig', '--module', 'commonjs', '--target', 'es2022', '--esModuleInterop', '--skipLibCheck', '--types', 'node', '--outDir', tmp + '/out'], { cwd: root, stdio: 'inherit' })
+try { fs.symlinkSync(path.join(root, 'node_modules'), path.join(tmp, 'node_modules'), 'dir') } catch { /* link already exists */ }
 const req = createRequire(import.meta.url)
 const seg = req(tmp + '/out/src/lib/segments.js')
 const ts = req(tmp + '/out/src/lib/toolSummary.js')
@@ -26,6 +27,13 @@ const mc = req(tmp + '/out/shared/modContract.js')
 const dc = req(tmp + '/out/src/lib/diffComments.js')
 const rt = req(tmp + '/out/electron/agent/retry.js')
 const cp = req(tmp + '/out/electron/agent/checkpoints.js')
+const i18n = req(tmp + '/out/src/lib/i18n/index.js')
+const studio = req(tmp + '/out/shared/artifactStudio.js')
+const pptxModel = req(tmp + '/out/electron/agent/pptxModel.js')
+const artifactApp = req(tmp + '/out/electron/services/artifactApp.js')
+const utilMod = req(tmp + '/out/src/components/code/util.js')
+const mi18n = req(tmp + '/out/electron/services/i18n.js')
+const presets = req(tmp + '/out/src/lib/mcpPresets.js')
 
 let fails = 0
 const t = (name, cond) => { console.log((cond ? 'PASS' : 'FAIL') + ' ' + name); if (!cond) fails++ }
@@ -225,6 +233,103 @@ t('classify reset', rt.classifyFailure(new Error('read ECONNRESET')).kind === 'n
   t('prune does nothing when the conversation list is empty', cp.pruneOrphans(root, [], 0).length === 0)
   cp.dropConversation(root, 'c1')
   t('dropConversation removes data', !fs.existsSync(root + '/c1'))
+}
+
+
+// ---- i18n (Lane B) ----
+{
+  t('i18n resolve explicit wins', i18n.resolveLocale('de', 'en-US') === 'de')
+  t('i18n resolve system region', i18n.resolveLocale('', 'es-419') === 'es' && i18n.resolveLocale('', 'zh-Hans') === 'zh' && i18n.resolveLocale('', 'fr-FR') === 'fr')
+  t('i18n resolve unknown falls back en', i18n.resolveLocale('', 'xx-YY') === 'en' && i18n.resolveLocale('zz', 'en-US') === 'en')
+  const td = i18n.makeT('de')
+  t('i18n translates', td('sidebar.newChat') !== 'New chat' && td('sidebar.newChat') === i18n.catalogs.de['sidebar.newChat'])
+  t('i18n interpolation', i18n.makeT('en')('sidebar.usageTokens', { tokens: 42 }) === '42 tokens · 7d')
+  t('i18n fallback missing key', i18n.makeT('de')('no.such.key') === 'no.such.key')
+  const enKeys = Object.keys(i18n.catalogs.en).sort()
+  for (const loc of i18n.SUPPORTED_LOCALES) {
+    const k = Object.keys(i18n.catalogs[loc]).sort()
+    t('i18n catalog parity ' + loc, JSON.stringify(k) === JSON.stringify(enKeys))
+  }
+  t('i18n menu locale', mi18n.resolveMenuLocale('', 'de-DE') === 'de' && mi18n.resolveMenuLocale('ja', 'en-US') === 'ja' && mi18n.makeMenuT('de')('menu.file') === 'Datei')
+  const mEn = Object.keys(mi18n.menuCatalogs.en).sort()
+  for (const loc of mi18n.SUPPORTED_LOCALES) t('menu catalog parity ' + loc, JSON.stringify(Object.keys(mi18n.menuCatalogs[loc]).sort()) === JSON.stringify(mEn))
+  t('menu keys mirrored in renderer catalog', mEn.every((k) => k in i18n.catalogs.en))
+  t('mcp presets shape', presets.MCP_PRESETS.length >= 3 && presets.MCP_PRESETS.every((p) => p.id && p.name && p.blurb && p.config && p.config.enabled === false))
+  const p1 = presets.presetToConfig(presets.MCP_PRESETS[0]); const p2 = presets.presetToConfig(presets.MCP_PRESETS[0])
+  t('mcp preset fresh ids + deep copy', p1.id !== p2.id && p1 !== p2 && p1.headers !== p2.headers)
+}
+
+
+// ---- artifact studio (slides/design models, comments), pptx export, artifact-app installer ----
+{
+  const sd = studio.defaultSlidesDoc('Deck')
+  t('studio slides default has 4 slides', sd.slides.length === 4 && sd.slides[0].layout === 'title')
+  const html = studio.renderSlidesHtml(sd, 'Deck')
+  t('studio slides html self-contained', html.startsWith('<!doctype html>') && html.includes('class="slide') && !/src="http/i.test(html))
+  const parsed = studio.parseSlidesHtml(html)
+  t('studio slides parse roundtrip', parsed && parsed.slides.length === 4 && parsed.slides[0].title === (sd.slides[0].title || 'Deck') && parsed.slides[1].bullets.length === 3 && parsed.slides[1].layout === 'bullets')
+  const norm = studio.normalizeSlidesDoc({ theme: { bg: '#000000' }, slides: [{ layout: 'bullets', title: 'T', bullets: ['a', 2, ''] }] }, 'X')
+  t('studio slides normalize bad values', norm.slides.length === 1 && norm.slides[0].bullets.join() === 'a' && norm.theme.accent === studio.DEFAULT_SLIDES_THEME.accent)
+  t('studio slides normalize null -> default', studio.normalizeSlidesDoc(null, 'Fallback').slides.length === 4)
+
+  const dd = studio.defaultDesignDoc()
+  t('studio design default has 2 boards', dd.artboards.length === 2 && dd.artboards[0].width === 560)
+  const dhtml = studio.renderDesignHtml(dd, 'Design')
+  t('studio design html has boards', dhtml.includes('class="board"') && dhtml.includes('data-board=') && dhtml.includes(dd.artboards[0].elements[1].text))
+  const dparsed = studio.parseDesignHtml(dhtml)
+  t('studio design parse boards/sizes', dparsed && dparsed.artboards.length === 2 && dparsed.artboards[0].width === 560 && dparsed.artboards[1].width === 300 && dparsed.artboards[0].elements.some((e) => e.text === 'Headline goes here'))
+  t('studio design normalize null -> default', studio.normalizeDesignDoc({}).artboards.length === 2)
+
+  const cm = studio.normalizeComments([{ body: 'Fix spacing', anchor: { text: 'Headline', selector: 'h1', slide: 0 }, resolved: true }, { body: '' }, 'bad'])
+  t('studio comments normalize', cm.length === 1 && cm[0].body === 'Fix spacing' && cm[0].anchor.selector === 'h1' && cm[0].resolved === true)
+
+  // pptx
+  const buf = await pptxModel.buildPptxBuffer(sd, 'Deck')
+  t('pptx buffer is a zip', Buffer.isBuffer(buf) && buf.length > 5000 && buf[0] === 0x50 && buf[1] === 0x4b)
+  const pptxFile = path.join(tmp, 'deck.pptx')
+  fs.writeFileSync(pptxFile, buf)
+  const entries = execFileSync('unzip', ['-Z1', pptxFile], { encoding: 'utf8' })
+  t('pptx contains 4 slides', entries.includes('ppt/slides/slide1.xml') && entries.includes('ppt/slides/slide4.xml') && entries.includes('ppt/presentation.xml'))
+  const s1 = execFileSync('unzip', ['-p', pptxFile, 'ppt/slides/slide1.xml'], { encoding: 'utf8' })
+  t('pptx slide1 has deck title', s1.includes('Your title here') || s1.includes('Deck'))
+
+  // artifact app bundle
+  const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'nimbus-apps-'))
+  const entry = path.join(fakeHome, 'index.html')
+  fs.writeFileSync(entry, '<!doctype html><title>App</title><h1>Hello</h1>')
+  const rec = artifactApp.installArtifactApp({ id: 'test-app', title: 'My Test App', entry }, fakeHome)
+  t('artifact app installs', fs.existsSync(rec.appPath) && fs.existsSync(path.join(rec.appPath, 'Contents', 'MacOS', 'launcher')))
+  const infoP = fs.readFileSync(path.join(rec.appPath, 'Contents', 'Info.plist'), 'utf8')
+  t('artifact app plist identity', infoP.includes('app.nimbus.artifact.test-app') && infoP.includes('NimbusArtifactId'))
+  const launcher = fs.readFileSync(path.join(rec.appPath, 'Contents', 'MacOS', 'launcher'), 'utf8')
+  t('artifact app launcher deep link', launcher.includes('nimbus://artifact?id=test-app') && fs.statSync(path.join(rec.appPath, 'Contents', 'MacOS', 'launcher')).mode & 0o111)
+  t('artifact app copy of html', fs.existsSync(path.join(rec.appPath, 'Contents', 'Resources', 'artifact.html')))
+  t('artifact app listed', artifactApp.listArtifactApps(fakeHome).length === 1)
+  const rec2 = artifactApp.installArtifactApp({ id: 'other-app', title: 'My Test App', entry }, fakeHome)
+  t('artifact app title collision keeps both', rec2.appPath !== rec.appPath && artifactApp.listArtifactApps(fakeHome).length === 2)
+  t('artifact app uninstall', artifactApp.uninstallArtifactApp('test-app', fakeHome) === true && !fs.existsSync(rec.appPath) && artifactApp.listArtifactApps(fakeHome).length === 1)
+}
+
+
+// ---- code /clear display ----
+{
+  const msgs = [{ role: 'user', content: 'a', id: 'u1' }, { role: 'assistant', content: 'b', id: 'a1' }, { role: 'system', content: 'Context cleared', id: 'clear:1' }, { role: 'user', content: 'c', id: 'u2' }]
+  const vis = utilMod.afterLastClear(msgs)
+  t('afterLastClear keeps clear divider and later messages', vis.length === 2 && vis[0].id === 'clear:1' && vis[1].id === 'u2')
+  t('afterLastClear returns all without clear marker', utilMod.afterLastClear(msgs.slice(0, 2)).length === 2)
+  t('afterLastClear uses last clear marker', utilMod.afterLastClear([...msgs, { role: 'system', id: 'clear:2', content: 'Context cleared' }]).length === 1)
+}
+
+
+// ---- slash command prompt expansion ----
+{
+  const ur = utilMod.expandCommandMessage({ role: 'user', content: '/ultrareview', id: 'cmd:ultrareview:abc' })
+  t('ultrareview expands to review prompt', ur.includes('review subagents in parallel') && !ur.startsWith('/'))
+  const st = utilMod.expandCommandMessage({ role: 'user', content: '/subtask fix the tests', id: 'cmd:subtask:abc' })
+  t('subtask expands with task text', st.includes('background subtask') && st.includes('fix the tests'))
+  const sk = utilMod.expandCommandMessage({ role: 'user', content: '/my-skill do it', id: 'cmd:skill:my-skill:abc' })
+  t('skill command expands to Skill tool', sk.includes('"my-skill" skill (Skill tool)') && sk.includes('do it'))
+  t('plain message unchanged', utilMod.expandCommandMessage({ role: 'user', content: 'hello', id: 'u1' }) === 'hello')
 }
 
 console.log(fails ? ('FAILURES=' + fails) : 'ALL PASS')

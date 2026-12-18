@@ -1,4 +1,4 @@
-import { app } from 'electron'
+import { app, safeStorage } from 'electron'
 import { promises as fs, readFileSync, unlinkSync } from 'fs'
 import path from 'path'
 import { DEFAULT_CONFIG, mergeConfig } from '../shared/defaults'
@@ -15,6 +15,60 @@ async function writeJsonAtomic(file: string, value: unknown): Promise<void> {
 
 async function backupFile(file: string): Promise<void> {
   try { await fs.copyFile(file, file + '.bak') } catch { /* no previous file yet */ }
+}
+
+// ---- secret encryption at rest (Electron safeStorage / macOS Keychain) ----
+const ENC_PREFIX = 'enc:v1:'
+export function encryptSecret(v: string): string {
+  if (!v || v.startsWith(ENC_PREFIX)) return v
+  try {
+    if (!safeStorage.isEncryptionAvailable()) return v
+    return ENC_PREFIX + safeStorage.encryptString(v).toString('base64')
+  } catch { return v }
+}
+export function decryptSecret(v: string): string {
+  if (!v || !v.startsWith(ENC_PREFIX)) return v
+  try {
+    if (!safeStorage.isEncryptionAvailable()) return ''
+    return safeStorage.decryptString(Buffer.from(v.slice(ENC_PREFIX.length), 'base64'))
+  } catch { return '' }
+}
+function encryptConfigPlain(cfg: AppConfig): AppConfig {
+  const c = JSON.parse(JSON.stringify(cfg)) as AppConfig
+  for (const p of Object.values(c.providers || {})) if (p && typeof p.apiKey === 'string') p.apiKey = encryptSecret(p.apiKey)
+  if (c.capabilities) {
+    const gc = c.capabilities.googleConnectors
+    if (gc && typeof gc.clientSecret === 'string') gc.clientSecret = encryptSecret(gc.clientSecret)
+    for (const s of c.capabilities.mcpServers || []) {
+      if (s && s.env) for (const k of Object.keys(s.env)) s.env[k] = encryptSecret(String(s.env[k] ?? ''))
+      if (s && s.headers) for (const k of Object.keys(s.headers)) s.headers[k] = encryptSecret(String(s.headers[k] ?? ''))
+    }
+  }
+  return c
+}
+function decryptConfigPlain(cfg: AppConfig): AppConfig {
+  for (const p of Object.values(cfg.providers || {})) if (p && typeof p.apiKey === 'string') p.apiKey = decryptSecret(p.apiKey)
+  if (cfg.capabilities) {
+    const gc = cfg.capabilities.googleConnectors
+    if (gc && typeof gc.clientSecret === 'string') gc.clientSecret = decryptSecret(gc.clientSecret)
+    for (const s of cfg.capabilities.mcpServers || []) {
+      if (s && s.env) for (const k of Object.keys(s.env)) s.env[k] = decryptSecret(String(s.env[k] ?? ''))
+      if (s && s.headers) for (const k of Object.keys(s.headers)) s.headers[k] = decryptSecret(String(s.headers[k] ?? ''))
+    }
+  }
+  return cfg
+}
+function needsSecretMigration(cfg: AppConfig): boolean {
+  const check = (v: unknown): boolean => typeof v === 'string' && v.length > 0 && !v.startsWith(ENC_PREFIX)
+  for (const p of Object.values(cfg.providers || {})) if (p && check(p.apiKey)) return true
+  if (cfg.capabilities) {
+    if (cfg.capabilities.googleConnectors && check(cfg.capabilities.googleConnectors.clientSecret)) return true
+    for (const s of cfg.capabilities.mcpServers || []) {
+      if (s?.env && Object.values(s.env).some(check)) return true
+      if (s?.headers && Object.values(s.headers).some(check)) return true
+    }
+  }
+  return false
 }
 
 let persist = true
@@ -41,10 +95,11 @@ function projectsPath(): string {
 export async function loadConfig(): Promise<AppConfig> {
   if (cfgCache) return cfgCache
   try {
-    cfgCache = mergeConfig(JSON.parse(await fs.readFile(cfgPath(), 'utf8')))
+    cfgCache = decryptConfigPlain(mergeConfig(JSON.parse(await fs.readFile(cfgPath(), 'utf8'))))
   } catch {
     cfgCache = mergeConfig({})
   }
+  if (needsSecretMigration(cfgCache)) { void writeJsonAtomic(cfgPath(), encryptConfigPlain(cfgCache)).catch(() => undefined) }
   persist = cfgCache.privacy.localConversations !== false
   return cfgCache
 }
@@ -52,7 +107,7 @@ export async function loadConfig(): Promise<AppConfig> {
 // Synchronous read used before app 'ready' (hardware acceleration must be decided early).
 export function readConfigSync(): AppConfig | null {
   try {
-    return mergeConfig(JSON.parse(readFileSync(cfgPath(), 'utf8')))
+    return decryptConfigPlain(mergeConfig(JSON.parse(readFileSync(cfgPath(), 'utf8'))))
   } catch {
     return null
   }
@@ -61,7 +116,7 @@ export function readConfigSync(): AppConfig | null {
 export async function saveConfig(next: AppConfig): Promise<AppConfig> {
   cfgCache = mergeConfig(next)
   persist = cfgCache.privacy.localConversations !== false
-  await writeJsonAtomic(cfgPath(), cfgCache)
+  await writeJsonAtomic(cfgPath(), encryptConfigPlain(cfgCache))
   return cfgCache
 }
 
@@ -113,7 +168,7 @@ export function getConversationsSync(): Conversation[] {
 }
 export async function saveConversations(list: Conversation[]): Promise<void> {
   convosCache = list
-  if (persist) { await fs.mkdir(path.dirname(convoPath()), { recursive: true }); await backupFile(convoPath()); await writeJsonAtomic(convoPath(), list) }
+  if (persist) { await fs.mkdir(path.dirname(convoPath()), { recursive: true }); await backupFile(convoPath()); await writeJsonAtomic(convoPath(), list.filter((c) => !c.ephemeral)) }
 }
 export async function upsertConversation(conv: Conversation): Promise<Conversation[]> {
   const list = await loadConversations()

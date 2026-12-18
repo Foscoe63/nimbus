@@ -57,7 +57,9 @@ export const DEFAULT_CONFIG: AppConfig = {
     disabledAgents: [],
     mcpToolPolicies: {},
     computerUse: false,
+    computerAllowedApps: [],
     iosSimulator: true,
+    androidEmulator: true,
     googleConnectors: { clientId: '', clientSecret: '' }
   },
   artifacts: { folder: '' },
@@ -91,6 +93,7 @@ export const DEFAULT_CONFIG: AppConfig = {
     prAsDraft: true,
     autoMemory: true,
     outputStyle: 'default',
+    codeMode: false,
     branchPrefix: 'nimbus',
     labelSessions: true,
     defaultTranscriptView: 'normal',
@@ -126,7 +129,11 @@ export const DEFAULT_CONFIG: AppConfig = {
     broadcastMode: false,
     openLinksInBuiltInBrowser: false,
     enterSendsMessage: true,
-    shortcuts: {}
+    shortcuts: {},
+    locale: '',
+    autoCheckUpdates: true,
+    updateFeedUrl: '',
+    spotlightIndexing: true
   }
 }
 

@@ -161,6 +161,8 @@ export function NewSession(p: NewSessionProps) {
     run('fast', () => setEffort(effort === 'low' ? 'medium' : 'low')),
     run('focus', () => p.onToggleFocus()),
     run('plan', () => setPlan((v) => !v)),
+    // Session-only commands: make it clear they need an open session instead of sending '/clear' to the model.
+    ...(['btw', 'ultrareview', 'rewind', 'fork', 'subtask', 'compact', 'clear'] as const).map((n) => run(n, () => toast({ title: '/' + n + ' needs an open session', body: 'Start a session first, then run /' + n + ' from its composer.', kind: 'info', duration: 3000 }))),
     // Mod commands (e.g. /mods) — same list as in a session; results toast here since there is no transcript yet.
     ...modInfo.commands.map((c): SlashCommand => ({
       name: c.name,

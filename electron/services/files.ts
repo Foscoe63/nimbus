@@ -5,9 +5,11 @@ import path from 'path'
 import type { AppConfig, Attachment, Conversation, FsEntry } from '../../shared/types'
 import type { AppInfo } from '../../src/types/preload'
 import { dataDir, loadConversations, getConfigSync } from '../store'
+import { DOC_EXT, extractDocument } from '../agent/docExtract'
 
 const MAX_TEXT = 200 * 1024
 const MAX_IMAGE = 8 * 1024 * 1024
+const MAX_DOC = 12 * 1024 * 1024
 const IMAGE_MIME: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' }
 
 function parentOf(win: BrowserWindow | null): BrowserWindow | undefined {
@@ -44,6 +46,16 @@ export async function filesToAttachments(paths: string[], win: BrowserWindow | n
         if (st.size > MAX_IMAGE) { rejected.push(name + ' (image larger than 8 MB)'); continue }
         out.push({ name, kind: 'image', mime: IMAGE_MIME[ext], data: 'data:' + IMAGE_MIME[ext] + ';base64,' + fs.readFileSync(p).toString('base64'), path: p })
         continue
+      }
+      if (DOC_EXT.has(ext)) {
+        if (st.size > MAX_DOC) { rejected.push(name + ' (document larger than 12 MB)'); continue }
+        try {
+          const doc = await extractDocument(p)
+          const text = doc.text
+          if (!text.trim()) { rejected.push(name + ' (no extractable text)'); continue }
+          out.push({ name, kind: 'text', mime: ext === '.pdf' ? 'application/pdf' : 'text/plain', data: '[Extracted ' + doc.kind.toUpperCase() + ' text from ' + name + ']\n' + text, path: p })
+          continue
+        } catch (e) { rejected.push(name + ' (' + (e instanceof Error ? e.message : String(e)) + ')'); continue }
       }
       if (st.size > MAX_TEXT) { rejected.push(name + ' (larger than 200 KB)'); continue }
       const buf = fs.readFileSync(p)

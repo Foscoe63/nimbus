@@ -17,7 +17,7 @@ import {
   addNote, applyCowork, compactSession, replaceMessages, effectiveMessages, recoverInterrupted, removeQueued, retryLast, sendMessage, sendQueuedNow,
   setPlanMode, stopRun, stopTask, useLive
 } from './useAgentRun'
-import { FEEDBACK_URL, clip, contextBreakdown, copyText, isSshCwd, sessionEnv, transcriptToMarkdown } from './util'
+import { afterLastClear, FEEDBACK_URL, clip, contextBreakdown, copyText, isSshCwd, sessionEnv, transcriptToMarkdown } from './util'
 
 export interface SessionViewProps {
   session: Conversation
@@ -49,7 +49,9 @@ interface Btw { q: string; a: string; busy: boolean; error?: string }
 export function SessionView(p: SessionViewProps) {
   const { session, config } = p
   const live = useLive(session.id)
-  const messages = effectiveMessages(session, live)
+  const rawMessages = effectiveMessages(session, live)
+  // A /clear divider starts a fresh transcript: earlier messages stay out of the view (and out of the next patch/save).
+  const messages = useMemo(() => afterLastClear(rawMessages), [rawMessages])
   const sess = useMemo<Conversation>(() => ({ ...session, messages }), [session, messages])
   const comp = useRef<ComposerHandle>(null)
   const [renaming, setRenaming] = useState(false)
@@ -156,7 +158,7 @@ export function SessionView(p: SessionViewProps) {
     meta('focus', () => p.onView(p.view === 'focus' ? config.code.defaultTranscriptView === 'focus' ? 'normal' : config.code.defaultTranscriptView : 'focus')),
     meta('plan', () => setPlanMode(sess, !live.planMode)),
     meta('compact', () => { if (idleOnly()) void doCompact() }),
-    meta('clear', () => { if (idleOnly()) replaceMessages(sess, [...messages, { role: 'system', content: 'Context cleared', id: 'clear:' + uid(), ts: Date.now() }]) }),
+    meta('clear', () => { if (idleOnly()) replaceMessages(sess, [{ role: 'system', content: 'Context cleared', id: 'clear:' + uid(), ts: Date.now() }]) }),
     ...modInfo.commands.map((c): SlashCommand => ({
       name: c.name,
       description: c.description || 'Mod command',
@@ -189,6 +191,8 @@ export function SessionView(p: SessionViewProps) {
 
   const menuItems: MenuItem[] = [
     { id: 'rename', label: 'Rename', icon: <Pencil size={15} />, onSelect: () => { setDraftTitle(session.title); setRenaming(true) } },
+    { id: 'popout', label: 'Open in new window', icon: <Share size={15} />, onSelect: () => void api.windowPopoutSession(session.id) },
+    { id: 'split', label: 'Open in split view', icon: <Share size={15} />, onSelect: () => window.dispatchEvent(new CustomEvent('nimbus:split-session', { detail: session.id })) },
     { id: 'pin', label: session.pinned ? 'Unpin' : 'Pin', icon: session.pinned ? <PinOff size={15} /> : <Pin size={15} />, onSelect: () => patch({ pinned: !session.pinned }) },
     { id: 'archive', label: 'Archive', icon: <Archive size={15} />, onSelect: () => { patch({ archived: true }); toast({ title: 'Session archived', kind: 'info', action: { label: 'Undo', onClick: () => p.onSessionChange({ ...sess, archived: false }) } }) } },
     ...(p.onDeleteSession ? [{ id: 'delete', label: 'Delete', icon: <Trash2 size={15} />, danger: true, onSelect: () => setConfirmDelete(true) }] : []),

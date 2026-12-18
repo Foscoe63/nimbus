@@ -4,6 +4,7 @@ import { CornerDownLeft, Code2, Folder, MessageCircle, MessageCirclePlus, Plus, 
 import { Kbd, Modal, Tabs, formatRelativeTime, useDebouncedValue } from '../common'
 import type { Conversation, Project } from '../../lib/types'
 import { searchAll, type Hit, type SearchTab } from './search'
+import { api } from '../../lib/api'
 
 export interface SearchModalProps {
   open: boolean
@@ -20,6 +21,8 @@ export interface SearchModalProps {
   /** Tab: compose a new chat from the query (text goes into the composer, not sent). */
   onCompose(query: string): void
   onTogglePin(id: string): void
+  /** Prefilled query when opened from a deep link (e.g. nimbus://search?q=…). */
+  initialQuery?: string
 }
 
 type Row =
@@ -77,17 +80,40 @@ export function SearchModal(p: SearchModalProps) {
   const [query, setQuery] = useState('')
   const [tab, setTab] = useState<SearchTab>('all')
   const [idx, setIdx] = useState(0)
+  const [fts, setFts] = useState<Hit[]>([])
   const q = useDebouncedValue(query, 90)
   const root = useRef<HTMLDivElement>(null)
   const list = useRef<HTMLDivElement>(null)
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null)
 
   useEffect(() => {
-    if (p.open) { setQuery(''); setTab('all'); setIdx(0) }
-  }, [p.open, p.variant])
+    if (p.open) { setQuery(p.initialQuery || ''); setTab('all'); setIdx(0) }
+  }, [p.open, p.variant, p.initialQuery])
   useEffect(() => { setIdx(0) }, [q, tab])
 
-  const hits = useMemo(() => (p.open ? searchAll(q, p.conversations, p.projects, tab, q ? 40 : 8) : []), [p.open, q, tab, p.conversations, p.projects])
+  useEffect(() => {
+    let live = true
+    if (!p.open || !q.trim()) { setFts([]); return }
+    const timer = setTimeout(() => {
+      void api.searchChats(q, 20).then((rows) => {
+        if (!live) return
+        const mapped: Hit[] = rows.map((r) => {
+          const c = p.conversations.find((x) => x.id === r.id)
+          const kind: Hit['kind'] = c?.mode === 'code' ? 'code' : 'chat'
+          return { id: r.id, kind, title: c?.title || r.title || 'Chat', sub: '', ts: c?.updatedAt || 0, score: 9, snippet: r.snippet || undefined }
+        }).filter((h) => h.title)
+        setFts(mapped)
+      }).catch(() => { if (live) setFts([]) })
+    }, 120)
+    return () => { live = false; clearTimeout(timer) }
+  }, [p.open, q, p.conversations])
+  const hits = useMemo(() => {
+    const base = p.open ? searchAll(q, p.conversations, p.projects, tab, q ? 40 : 8) : []
+    if (!p.open || !q.trim() || tab === 'projects') return base
+    const seen = new Set(base.map((h) => h.kind + h.id))
+    const extra = fts.filter((h) => (tab === 'all' || (tab === 'chats' && h.kind === 'chat') || (tab === 'code' && h.kind === 'code')) && !seen.has(h.kind + h.id))
+    return [...base, ...extra].slice(0, 40)
+  }, [p.open, q, tab, p.conversations, p.projects, fts])
 
   const rows: Row[] = useMemo(() => {
     const out: Row[] = hits.map((h) => ({ key: h.kind + h.id, type: 'hit', hit: h }))

@@ -95,3 +95,22 @@ export const ComputerMove: Tool = {
     return { output: 'Moved cursor to ' + num(input.x) + ',' + num(input.y) }
   }
 }
+
+
+export const ComputerAx: Tool = {
+  name: 'computer_ax',
+  group: 'browser',
+  readOnly: true,
+  parallel: true,
+  available: (inst) => inst.ctx.deps.config().computerUse && Boolean(inst.ctx.deps.computer),
+  description: () => 'Inspect the frontmost app via the macOS Accessibility tree (roles, titles, descriptions, values). Prefer this over blind coordinate clicking when the UI is accessible. max_nodes defaults to 80.',
+  schema: { type: 'object', properties: { max_nodes: { type: 'number' } } },
+  async run(inst, input) {
+    const d = inst.ctx.deps.computer
+    if (!d?.axTree) return { output: 'accessibility tree unavailable', isError: true }
+    try {
+      const max = Math.max(10, Math.min(Number(input.max_nodes) || 80, 400))
+      return { output: await d.axTree(max) }
+    } catch (e) { return { output: 'Accessibility tree failed (grant Accessibility permission in System Settings): ' + (e instanceof Error ? e.message : String(e)), isError: true } }
+  }
+}
