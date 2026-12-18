@@ -495,3 +495,12 @@ Deep REA dive of Claude.app 19.28495.1 (all app.asar/ion-dist JS, helpers, resou
 npm run typecheck clean; npm test ALL PASS; npm run build passes; npm run dist:app signs with Developer ID (notarization skipped without NOTARY_PROFILE/APPLE_ID credentials). Swift helpers compiled with swiftc (AX, PDF, standalone artifact app).
 Known residual: notarization credentials required for Gatekeeper-ready distribution; Chrome bridge needs user to load the generated unpacked extension once.
 
+
+**Build / install / push record (2026-12-18)**
+- Commit d7a38b9 ("feat: Claude parity pass 4 — security, documents, device tools, artifacts, Code Mode") includes the previously uncommitted sections 40-42 as well as section 43.
+- Final checks: npm run typecheck clean; npm test ALL PASS; npm run dist:app packaged signed Developer ID Application: Edward Griswold (5XKHL47YG3) (notarization skipped: no NOTARY_PROFILE/APPLE_ID credentials).
+- Installed /Applications/Nimbus.app from dist/mac-arm64/Nimbus.app; xattr -cr applied; installed and dist app.asar both sha256 23124e1fb889cf88df3ba98469ae459604eda230392d6fbe4e27c16b148af993.
+- Isolated-profile smoke test: installed app launched and stayed alive; only expected ECONNREFUSED for unconfigured local model endpoints.
+- Pushed main, pr/sync-mod-engine and feat/rune-parity all at d7a38b9590e3dfa92cf63aa26a52afa071a17e00; working tree clean.
+- Note: dist/latest-mac.yml is a stale release-build artifact and not used by dist:app; run npm run dist + npm run verify:release before publishing a GitHub release.
+

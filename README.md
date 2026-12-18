@@ -54,16 +54,16 @@ Point it at a local model server and it runs fully offline. Point it at Anthropi
 ### 💬 Chat
 
 - Agent-backed conversations with streaming replies, thinking, attachments, and tool use — Chat can read/write files, fetch pages, and call MCP tools when the task needs it. Attachments and `Read` support PDF, DOCX, PPTX, XLSX and EPUB; per-chat Incognito keeps a chat out of disk, search, Spotlight and memory.
-- **Artifacts window:** documents, pages, charts, and other standalone pieces open in a side window next to the chat — Preview/Code tabs, version history, copy, download, and full-screen present — and are saved into your artifact library on disk. Updating an artifact re-emits it as a new version under the same name. Agents (including scheduled routines) can also manage **live artifact folders** directly with `CreateArtifact`/`UpdateArtifact`/`ListArtifacts`/`ReadArtifact` — read one back and patch it in place on the next run. The folder location is yours to choose under Settings → Capabilities → Artifact folder. From any artifact you can also jump straight into the built-in browser (Open in Browser), and agents can `browser_open` artifact pages by their `file://` path. Opening an artifact's (even emptied) chat shows the artifact itself right in the panel.
+- **Artifacts window:** documents, pages, charts, slides, designs and other standalone pieces open in a side window next to the chat — Preview/Code tabs, Artifact Studio visual slides/design editors, comments, version history, copy, download, PDF/PPTX export, full-screen present — and are saved into your artifact library on disk. Updating an artifact re-emits it as a new version under the same name. Agents (including scheduled routines) can also manage **live artifact folders** directly with `CreateArtifact`/`UpdateArtifact`/`ListArtifacts`/`ReadArtifact` — read one back and patch it in place on the next run. The folder location is yours to choose under Settings → Capabilities → Artifact folder. From any artifact you can also jump straight into the built-in browser (Open in Browser), and agents can `browser_open` artifact pages by their `file://` path. Opening an artifact's (even emptied) chat shows the artifact itself right in the panel. Pages get `window.ArtifactStore` plus `window.NimbusArtifact` notify/openExternal capabilities; install an artifact as a standalone Swift/WKWebView app with optional tray, notifications and floating window from the artifact menu.
 - **Voice:** microphone dictation in the Chat and Code composers plus a global dictation HUD (**⌃⇧Space**, paste into any app), transcribed locally by Whisper on this Mac, plus read-aloud replies with a macOS voice. Configure under Settings → Capabilities → Voice. Hidden secrets (provider keys, Google OAuth tokens, MCP env/headers) are encrypted at rest with macOS Keychain via Electron safeStorage.
-- Projects to group related chats, a library of saved conversations and artifacts, search, and a Quick Entry capture window.
+- Projects to group related chats, a library of saved conversations and artifacts, full-text chat search (SQLite FTS5 index merged with the ⌘K palette), and a Quick Entry window that can attach the file open in the front app or a screenshot.
 - A model picker grouped by provider — expand or collapse each provider's section, search across models, and pick an effort level (Low / Medium / High), remembered per provider.
 
 ### 🧑‍💻 Code mode
 
 - Sessions scoped to a folder, with git status/diffs, worktrees, an integrated terminal, and file previews.
 - Plan mode, permission modes (manual, auto, accept-edits, don't-ask, bypass), an auto-approval safety classifier, hooks (PreToolUse/PostToolUse/SessionStart/…), and a Bash sandbox (Seatbelt: off / sandbox / strict). Choosing **Always allow** on a permission prompt saves the rule for future sessions — manage and delete saved rules under **Settings → Always Allow**; they persist across restarts.
-- Multiple transcript views (normal, focus, thinking, verbose), rewind, fork, side questions (`/btw`), and context compaction when chats get long.
+- Multiple transcript views (normal, focus, thinking, verbose), file-restoring rewind, fork, side questions (`/btw`), context compaction, review comments on diffs, a subagent strip, durable prompt queue, trace export (`NIMBUS_TRACE=1`), custom output styles from `~/.nimbus/output-styles/*.md`, and optional experimental Code Mode (`RunCode`: JavaScript calling `tools.call()`, off by default). Open a session in a new window or a split-view pane from its menu.
 
 ### 🤖 Agents & subagents
 
@@ -73,7 +73,7 @@ Point it at a local model server and it runs fully offline. Point it at Anthropi
 
 ### 🛠️ Tools & MCP
 
-- 50+ built-in tools: files (incl. PDF/Office docs), shell, search, web, browser, real Chrome bridge, computer control (AX tree + per-app allowlist + OCR watch-record skill), Android emulator, iOS Simulator, LSP, tasks, memory, goals, workflows, and optional experimental Code Mode (`RunCode`).
+- 50+ built-in tools: files (incl. PDF/DOCX/PPTX/XLSX/EPUB reading), shell, search, web, browser, real Chrome bridge (`chrome_tabs`/`active_tab`/`navigate`/`eval`/`screenshot` — load the generated extension once from Settings → Capabilities), computer control (Accessibility tree `computer_ax`, per-app always-allow list, Vision-OCR watch-record → skill), Android emulator (`android_*` via SDK emulator/adb), iOS Simulator, LSP, tasks, memory, goals, workflows, and optional experimental Code Mode (`RunCode`).
 - Full MCP client: stdio, Streamable HTTP, and legacy SSE servers; per-tool policies (allow / ask / deny); resources, prompts, elicitation, and sampling.
 - Built-in Google connectors — Gmail, Google Calendar, Sheets, Docs, and Drive — as internal MCP servers, using **your own** Google OAuth client (Desktop app type) from Settings → Plugins. One sign-in (fixed redirect `http://127.0.0.1:8765`) unlocks all five, so a client already registered with that redirect URI (e.g. for GrizzyBot) works here unchanged; tokens stay on disk with owner-only permissions. Gmail search/read/send/drafts (cc/bcc/html), Calendar reads by natural time window (“today”, “this week”, a date range) or text search, timed/all-day/recurring events (including day-of-month repeats like `{day: 5, repeat: monthly}`), Sheets read/append by id, URL or range, Docs create/find/read, and Drive search/upload/read.
 
@@ -81,11 +81,13 @@ Point it at a local model server and it runs fully offline. Point it at Anthropi
 
 - A Plugins page for MCP servers, connectors, skills, and agents, with colored sections, per-server tool policies, and bulk controls.
 - Claude-layout compatible: Nimbus discovers plugins, skills, and agents in `~/.claude` (and GrizzyCode's folders) read-only, alongside its own `~/.nimbus` folders. Claude desktop/Code config can be imported into Nimbus from Settings.
-- Create, import, and delete skills from the UI; agents and skills can also be authored as files.
+- Create, import, and delete skills from the UI; agents and skills can also be authored as files. Original built-in skills are seeded for Word documents, PDFs, presentations, spreadsheets and design systems.
+- **Design systems library:** add a folder of tokens/fonts/components under Settings → Desktop app, update/remove it, and set one as default; Nimbus copies it privately (up to 1,024 files / 256 MB) and injects it into new slides, designs and artifacts.
+- **Backup & migration:** export/import a portable local backup (sessions only, merge, or import as my own; credentials are never exported), import Claude Code CLI JSONL sessions from `~/.claude/projects`, and clean Chromium caches/logs/old tool outputs under Settings → Desktop app.
 
 ### 🎛️ Mods
 
-Design systems can be imported from a folder and set as default. Portable local backup/import and Claude Code CLI session import live under Settings → Desktop app, alongside storage cleanup and Skill presets. Mods are small sandboxed programs — panels, status bars, slash commands, and prompt helpers that hook around your chats, in the Claude Code mod format. **Migrate to Nimbus…** rewrites any Claude Code mod into native Nimbus form (root `plugin.json`, `'nimbus'` imports, `~/.nimbus` paths) so it runs standalone with no Claude Code files present. See [🧩 Mods](#-mods) below and [`docs/MODS.md`](docs/MODS.md).
+Mods are small sandboxed programs — panels, status bars, slash commands, and prompt helpers that hook around your chats, in the Claude Code mod format. **Migrate to Nimbus…** rewrites any Claude Code mod into native Nimbus form (root `plugin.json`, `'nimbus'` imports, `~/.nimbus` paths) so it runs standalone with no Claude Code files present. See [🧩 Mods](#-mods) below and [`docs/MODS.md`](docs/MODS.md).
 
 ### 🎨 Appearance & themes
 
@@ -95,9 +97,10 @@ Design systems can be imported from a folder and set as default. Portable local 
 ### ⏰ Routines, notifications & more
 
 - **Routines:** scheduled tasks (daily, weekly, on folder changes, webhook, …) that run headlessly and report back as chats, with a template gallery. Agents know your routines by name via `ListRoutines`/`RunRoutine`, so “build an artifact from my Morning Brief routine” just works.
-- Notifications with quiet hours, break reminders, keep-awake, login item, menu-bar tray, and `nimbus://` deep links.
+- Notifications with quiet hours, break reminders, keep-awake, login item, menu-bar tray with chat/token summary and usage actions, Spotlight indexing + Handoff donation, Finder Quick Action, and `nimbus://` deep links (chat/session, artifact, search, settings).
 - **Design tab & artifacts:** slides, documents, sheets, data views, and little interactive tools, with reusable templates.
-- **iOS Simulator pane:** list/boot/erase devices, install and launch apps, and screenshot — from the UI or through agent tools.
+- **iOS Simulator pane:** list/boot/erase devices, install and launch apps, and screenshot — from the UI or through agent tools. Android emulator tools cover AVD list/start/stop, APK install, app launch, URL open and screenshots.
+- **Security & storage:** provider keys, Google OAuth tokens and MCP secrets are encrypted at rest with macOS Keychain via Electron safeStorage; hardened-runtime entitlements and Info.plist usage strings are configured; signed builds use Developer ID (notarization requires `NOTARY_PROFILE` or App Store Connect credentials).
 
 ---
 
