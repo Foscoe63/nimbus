@@ -609,3 +609,10 @@ Second parity pass after section 45: closes all seven engineering residual areas
 - Live notarization + stapling requires Apple credentials (NOTARY_PROFILE or API key / Apple ID) and NOTARIZE_REQUIRED=1 npm run dist.
 - Live device/account flows not exercised on this machine: actual iOS Simulator gesture delivery (Simulator not running/Accessibility denied), Android SDK/emulator/Gradle (not installed), real microphone/Speech + Screen Recording/Accessibility watch capture, live Chrome extension + MCP connectors with real tokens/tenant, and manual UI click-through of new panes/modal (unit + packaged bridge/state smoke only).
 - Existing running Nimbus process predates the replacement build: quit and reopen to load 0.13.0.
+
+## 47. Notarized 0.13.0 build (2026-12-19)
+
+- Fixed scripts/notarize.cjs keychain-profile flag: xcrun notarytool expects --keychain-profile (not --profile).
+- NOTARY_PROFILE=nimbus-notary NOTARIZE_REQUIRED=1 npm run dist succeeded: submission ecc57fbb-c8dc-48ae-b1c1-d80dcd9c5755 Accepted; app stapled and Gatekeeper accepted (source=Notarized Developer ID).
+- npm run verify:release passes (Developer ID signature, notarization ticket, Gatekeeper acceptance, latest-mac.yml + Nimbus-0.13.0-arm64-mac.zip present).
+- Installed dist/mac-arm64/Nimbus.app over /Applications/Nimbus.app (0.13.0, app.asar sha256 462076a128db531b15457f8387c1f4fca6ce704fa86818d59d09c7f98811154b); spctl accepted, stapler validated, isolated smoke launched with no page errors.

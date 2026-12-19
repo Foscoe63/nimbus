@@ -28,7 +28,7 @@ function run(cmd, args, opts) {
 
 function creds() {
   const profile = process.env.NOTARY_PROFILE;
-  if (profile) return { kind: "profile", args: ["--profile", profile] };
+  if (profile) return { kind: "profile", args: ["--keychain-profile", profile] };
   const apiKey = process.env.APPLE_API_KEY;
   const apiKeyId = process.env.APPLE_API_KEY_ID;
   const apiIssuer = process.env.APPLE_API_ISSUER;
