@@ -7,11 +7,13 @@ import {
   type WatchStartOptions
 } from '../services/watchRecord'
 import type { WatchPatch } from '../../shared/watchTimeline'
+import { hideWatchHud, reviewWatchHud, showWatchHud, watchHudState, type WatchHudPosition } from '../services/watchHud'
 
 const CHANNELS = [
   'watch:start', 'watch:stop', 'watch:status', 'watch:capture-frame', 'watch:list', 'watch:load',
   'watch:update', 'watch:generate-skill', 'watch:discard', 'watch:frame', 'watch:narration-start',
-  'watch:narration-stop', 'watch:permissions', 'watch:open-permission-settings'
+  'watch:narration-stop', 'watch:permissions', 'watch:open-permission-settings',
+  'watch:hud-show', 'watch:hud-hide', 'watch:hud-review', 'watch:hud-state'
 ]
 
 function errMsg(e: unknown): string {
@@ -30,18 +32,23 @@ export function registerWatchIpc(ipcMain: IpcMain): void {
   h('watch:start', (_e, opts?: WatchStartOptions) => {
     try {
       lastError = ''
-      return startWatch(opts && typeof opts === 'object' ? opts : {})
+      const state = startWatch(opts && typeof opts === 'object' ? opts : {})
+      if (state.recording) showWatchHud()
+      return state
     } catch (e) {
       lastError = errMsg(e)
       return { ...watchStatus(), errors: [...(watchStatus().errors || []), lastError] }
     }
   })
-  h('watch:stop', async () => {
+  h('watch:stop', async (_e, opts?: { keepHud?: boolean }) => {
     try {
       lastError = ''
-      return await stopWatch()
+      const result = await stopWatch()
+      if (!opts || opts.keepHud !== true) hideWatchHud()
+      return result
     } catch (e) {
       lastError = errMsg(e)
+      if (!opts || opts.keepHud !== true) hideWatchHud()
       const s = watchStatus()
       return { id: s.id || '', frames: s.frames || 0, events: s.events || 0, error: lastError }
     }
@@ -83,7 +90,11 @@ export function registerWatchIpc(ipcMain: IpcMain): void {
     }
   })
   h('watch:discard', (_e, id: string) => {
-    try { return watchDiscardRecording(String(id || '')) } catch (e) { lastError = errMsg(e); throw new Error(lastError) }
+    try {
+      const ok = watchDiscardRecording(String(id || ''))
+      if (!watchStatus().recording) hideWatchHud()
+      return ok
+    } catch (e) { lastError = errMsg(e); throw new Error(lastError) }
   })
   h('watch:frame', (_e, id: string, file: string) => {
     try { return watchFrameDataUrl(String(id || ''), String(file || '')) } catch { return null }
@@ -104,5 +115,22 @@ export function registerWatchIpc(ipcMain: IpcMain): void {
   })
   h('watch:open-permission-settings', (_e, kind: string) => {
     try { return watchOpenPermissionSettings(String(kind || '')) } catch { return false }
+  })
+
+  // Floating HUD window controls.
+  h('watch:hud-show', (_e, opts?: { position?: WatchHudPosition }) => {
+    try {
+      showWatchHud(opts && typeof opts === 'object' ? opts : undefined)
+      return true
+    } catch (e) { lastError = errMsg(e); return false }
+  })
+  h('watch:hud-hide', () => {
+    try { hideWatchHud(); return true } catch { return false }
+  })
+  h('watch:hud-review', (_e, id?: string) => {
+    try { reviewWatchHud(typeof id === 'string' ? id : undefined); return true } catch { return false }
+  })
+  h('watch:hud-state', () => {
+    try { return watchHudState() } catch { return { visible: false, position: 'top-right' as const } }
   })
 }

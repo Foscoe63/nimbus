@@ -4,11 +4,11 @@ import { Button, EmptyState, IconButton, Spinner } from '../common'
 import { api } from '../../lib/api'
 import { injectArtifactBridge, kvIdForEntry, useArtifactBridge } from '../../lib/artifactBridge'
 import {
-  artifactPreviewRegister,
   artifactStandaloneFromHtml,
   hasArtifactPreviewProtocol,
   hasArtifactStandaloneExport
 } from '../../lib/artifactLibsApi'
+import { artifactRuntimePreviewRegister } from '../../lib/artifactsRuntimeApi'
 import { basename, isSvgPath } from './util'
 import { useT } from '../../lib/i18n/useT'
 
@@ -57,7 +57,7 @@ export function ArtifactPane({ path }: { path: string; active: boolean }) {
           // Serve the sandboxed preview from nimbus-artifact://preview/<token>/index.html so
           // artifact inline scripts, bundled offline libs (Chart/Grid/Mermaid) and local fonts
           // run under the artifact CSP without weakening the main window CSP.
-          previewUrl = await artifactPreviewRegister({ html: injectArtifactBridge(text), baseDir: dirnameOf(path), title: basename(path) })
+          previewUrl = await artifactRuntimePreviewRegister({ html: injectArtifactBridge(text), baseDir: dirnameOf(path), title: basename(path), artifactId: kvId })
           if (dead) return
         }
         setErr(null)
@@ -104,6 +104,7 @@ export function ArtifactPane({ path }: { path: string; active: boolean }) {
             className="cd-webview cd-artifact-iframe"
             title={basename(path)}
             sandbox="allow-scripts allow-modals allow-downloads"
+            allow="camera; microphone; geolocation; display-capture; midi; autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture"
             src={state.previewUrl}
             key={path + ':' + nonce}
           />
@@ -114,6 +115,7 @@ export function ArtifactPane({ path }: { path: string; active: boolean }) {
             className="cd-webview cd-artifact-iframe"
             title={basename(path)}
             sandbox="allow-scripts allow-modals allow-downloads"
+            allow="camera; microphone; geolocation; display-capture; midi; autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture"
             srcDoc={injectArtifactBridge(state.text)}
             key={path + ':' + nonce}
           />

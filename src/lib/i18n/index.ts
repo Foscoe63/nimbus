@@ -11,6 +11,35 @@ export type TFunction = (key: string, params?: Record<string, string | number>) 
 
 export const SUPPORTED_LOCALES: LocaleCode[] = ['en', 'de', 'es', 'fr', 'ja', 'zh', 'it', 'pt', 'ko', 'ru']
 
+/** Base language subtags that are written right-to-left. */
+export const RTL_LOCALES: ReadonlySet<string> = new Set(['ar', 'he', 'fa', 'ur'])
+
+/** 'rtl' for right-to-left languages (ar, he, fa, ur), else 'ltr'. Accepts region/variant tags like 'ar-EG'. */
+export function localeDirection(locale?: string | null): 'ltr' | 'rtl' {
+  if (!locale) return 'ltr'
+  const base = locale.trim().toLowerCase().replace(/_/g, '-').split('-')[0]
+  return RTL_LOCALES.has(base) ? 'rtl' : 'ltr'
+}
+
+/**
+ * Apply the active locale to the document: sets <html lang> and <html dir>.
+ * Empty string means follow the system locale. Safe to call in tests / non-DOM contexts.
+ */
+export function applyDocumentLocale(locale: string): LocaleCode {
+  const system = (globalThis as { navigator?: { language?: string } }).navigator?.language
+  const raw = (locale || system || 'en').trim() || 'en'
+  const base = raw.toLowerCase().replace(/_/g, '-').split('-')[0]
+  const effective = normalize(locale) ?? normalize(raw)
+  const lang = effective ?? (base || 'en')
+  const dir = localeDirection(raw)
+  const doc = (globalThis as { document?: { documentElement?: { lang: string; dir: string } } }).document
+  if (doc?.documentElement) {
+    doc.documentElement.lang = lang
+    doc.documentElement.dir = dir
+  }
+  return lang as LocaleCode
+}
+
 /** Base language subtag if supported ('es-419' -> 'es', 'zh-Hans' -> 'zh'), else null. */
 function normalize(raw?: string | null): LocaleCode | null {
   if (!raw) return null

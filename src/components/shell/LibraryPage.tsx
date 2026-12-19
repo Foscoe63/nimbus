@@ -7,6 +7,7 @@ import { PageHeader } from './PageHeader'
 import { fuzzy, convSub } from './search'
 import { basename, dirname } from '../chat/util'
 import { ROUTINE_TEMPLATES, humanizeSchedule, type RoutineTemplate } from './routineTemplates'
+import { useT } from '../../lib/i18n/useT'
 
 type Tab = 'all' | 'chats' | 'code' | 'files' | 'scheduled'
 
@@ -54,6 +55,7 @@ export function LibraryPage(p: {
   onToggleRoutine(r: RoutineInfo, enabled: boolean): void
   onRunRoutineNow(r: RoutineInfo): void
 }) {
+  const t = useT()
   const [q, setQ] = useState('')
   const [tab, setTab] = useState<Tab>('all')
   useEffect(() => {
@@ -78,16 +80,16 @@ export function LibraryPage(p: {
 
   return (
     <div className="pg">
-      <PageHeader left={<h1 className="pg-title">Your library</h1>} />
+      <PageHeader left={<h1 className="pg-title">{t('shell.library.title')}</h1>} />
       <div className="pg-scroll">
         <div className="pg-body">
           <div className="pg-toolbar">
-            <SearchInput value={q} onChange={setQ} placeholder="Search your library" className="pg-search" />
+            <SearchInput value={q} onChange={setQ} placeholder={t('shell.library.searchPlaceholder')} className="pg-search" />
             <Tabs<Tab>
               size="md"
               value={tab}
               onChange={setTab}
-              aria-label="Library filter"
+              aria-label={t('shell.library.filterAria')}
               tabs={[
                 { id: 'all', label: 'All', count: live.length },
                 { id: 'chats', label: 'Chats' },
@@ -111,7 +113,7 @@ export function LibraryPage(p: {
             />
           ) : tab === 'files' ? (
             fileRows.length === 0 ? (
-              <EmptyState icon={<FileText size={26} />} title="No files yet" description="Files Nimbus creates or edits in Code sessions are listed here." />
+              <EmptyState icon={<FileText size={26} />} title={t('shell.library.noFilesTitle')} description={t('shell.library.noFilesDescription')} />
             ) : (
               <ul className="pg-list">
                 {fileRows.map((f) => (
@@ -123,8 +125,8 @@ export function LibraryPage(p: {
                         <span className="pg-item-meta nb-truncate">{dirname(f.path)} · {f.sessionTitle}</span>
                       </span>
                       <span className="pg-item-time">{formatRelativeTime(f.ts)}</span>
-                      <IconButton label="Open session" icon={<Code2 size={15} />} onClick={(e) => { e.stopPropagation(); p.onOpen(f.sessionId) }} />
-                      <IconButton label="Reveal in Finder" icon={<FolderSearch size={15} />} onClick={(e) => { e.stopPropagation(); void api.revealPath(f.path) }} />
+                      <IconButton label={t('shell.library.openSession')} icon={<Code2 size={15} />} onClick={(e) => { e.stopPropagation(); p.onOpen(f.sessionId) }} />
+                      <IconButton label={t('shell.library.revealInFinder')} icon={<FolderSearch size={15} />} onClick={(e) => { e.stopPropagation(); void api.revealPath(f.path) }} />
                     </div>
                   </li>
                 ))}
@@ -156,7 +158,7 @@ export function LibraryPage(p: {
                           placement="bottom-end"
                           items={[
                             { id: 'pin', label: c.pinned ? 'Unpin' : 'Pin', icon: c.pinned ? <PinOff size={15} /> : <Pin size={15} />, onSelect: () => p.onPin(c.id, !c.pinned) },
-                            { id: 'del', label: 'Delete', icon: <Trash2 size={15} />, danger: true, onSelect: () => p.onDelete(c.id) }
+                            { id: 'del', label: t('shell.library.delete'), icon: <Trash2 size={15} />, danger: true, onSelect: () => p.onDelete(c.id) }
                           ]}
                           trigger={(t) => <IconButton label="More" icon={<Ellipsis size={16} />} {...(t as object)} />}
                         />
@@ -184,24 +186,25 @@ function ScheduledSection(p: {
   onRun(r: RoutineInfo): void
 }) {
   const [showTemplates, setShowTemplates] = useState(false)
+  const t = useT()
   const q = p.query.trim().toLowerCase()
   const list = p.routines.filter((r) => !q || r.title.toLowerCase().includes(q))
   return (
     <div className="rt">
       <div className="rt-head">
         <div className="rt-head-text">
-          <h2>Put tasks on repeat</h2>
-          <p>Nimbus runs them and leaves the results here.</p>
+          <h2>{t('shell.library.routinesTitle')}</h2>
+          <p>{t('shell.library.routinesDescription')}</p>
         </div>
-        <Button variant="primary" size="sm" icon={<Plus size={14} />} onClick={p.onNew}>New routine</Button>
+        <Button variant="primary" size="sm" icon={<Plus size={14} />} onClick={p.onNew}>{t('shell.library.newRoutine')}</Button>
       </div>
 
       {list.length === 0 ? (
         <EmptyState
           icon={<CalendarClock size={26} />}
-          title="No scheduled tasks yet"
-          description="Create a routine and Nimbus runs it on schedule, leaving the results in your library."
-          action={<Button size="sm" variant="primary" icon={<Plus size={14} />} onClick={p.onNew}>New routine</Button>}
+          title={t('shell.library.noScheduledTitle')}
+          description={t('shell.library.noScheduledDescription')}
+          action={<Button size="sm" variant="primary" icon={<Plus size={14} />} onClick={p.onNew}>{t('shell.library.newRoutine')}</Button>}
         />
       ) : (
         <ul className="pg-list">
@@ -213,23 +216,23 @@ function ScheduledSection(p: {
                   <span className="pg-item-title nb-truncate">{r.title}</span>
                   <span className="pg-item-meta nb-truncate">
                     {humanizeSchedule(r.schedule)}
-                    {r.lastRunAt ? ' · Last run ' + formatRelativeTime(r.lastRunAt) : ''}
-                    {r.lastStatus === 'error' ? ' · Last run failed' : ''}
-                    {r.lastStatus === 'running' ? ' · Running…' : ''}
-                    {r.lastStatus === 'interrupted' ? ' · Interrupted' : ''}
+                    {r.lastRunAt ? ' · ' + t('shell.library.lastRun') + ' ' + formatRelativeTime(r.lastRunAt) : ''}
+                    {r.lastStatus === 'error' ? t('shell.library.lastRunFailed') : ''}
+                    {r.lastStatus === 'running' ? t('shell.library.running') : ''}
+                    {r.lastStatus === 'interrupted' ? t('shell.library.interrupted') : ''}
                   </span>
                 </span>
-                <Toggle checked={r.enabled} onChange={(v) => p.onToggle(r, v)} label={'Enable ' + r.title} />
-                <IconButton label="Run now" icon={<Play size={15} />} onClick={() => p.onRun(r)} />
+                <Toggle checked={r.enabled} onChange={(v) => p.onToggle(r, v)} label={t('shell.library.enableRoutine', { title: r.title })} />
+                <IconButton label={t('shell.library.runNow')} icon={<Play size={15} />} onClick={() => p.onRun(r)} />
                 <Menu
                   placement="bottom-end"
                   items={[
-                    { id: 'run', label: 'Run now', icon: <Play size={15} />, onSelect: () => p.onRun(r) },
-                    { id: 'edit', label: 'Edit', icon: <Pencil size={15} />, onSelect: () => p.onEdit(r) },
+                    { id: 'run', label: t('shell.library.runNow'), icon: <Play size={15} />, onSelect: () => p.onRun(r) },
+                    { id: 'edit', label: t('shell.library.edit'), icon: <Pencil size={15} />, onSelect: () => p.onEdit(r) },
                     { id: 'sep', type: 'separator' },
-                    { id: 'del', label: 'Delete', icon: <Trash2 size={15} />, danger: true, onSelect: () => p.onDelete(r.id) }
+                    { id: 'del', label: t('shell.library.delete'), icon: <Trash2 size={15} />, danger: true, onSelect: () => p.onDelete(r.id) }
                   ]}
-                  trigger={(t) => <IconButton label="Routine actions" icon={<Ellipsis size={16} />} {...(t as object)} />}
+                  trigger={(tp) => <IconButton label={t('shell.library.routineActions')} icon={<Ellipsis size={16} />} {...(tp as object)} />}
                 />
               </div>
             </li>
@@ -238,7 +241,7 @@ function ScheduledSection(p: {
       )}
 
       <button type="button" className="rt-tpl-link" aria-expanded={showTemplates} onClick={() => setShowTemplates(!showTemplates)}>
-        Templates {showTemplates ? '↓' : '→'}
+        {t('shell.library.templates')} {showTemplates ? '↓' : '→'}
       </button>
 
       {showTemplates && (

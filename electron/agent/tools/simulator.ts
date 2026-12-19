@@ -1,10 +1,10 @@
 import type { Tool } from '../instance'
 import {
-  simAppearanceGet, simAppearanceSet, simBuild, simBuildRun, simGetAppContainer, simListApps, simPushNotification,
-  simStatusBar, simStatusBarList
+  simAppearanceGet, simAppearanceSet, simBuild, simBuildRun, simCreateDevice, simDeleteDevice, simGetAppContainer, simListApps,
+  simListDeviceTypes, simListRuntimes, simPushNotification, simResetDevice, simStatusBar, simStatusBarList
 } from '../../agent/simulator'
 import {
-  simLongPress, simPinch, simPressKey, simScroll, simSwipe, simTap, simTypeText, simUiInfo
+  simIdbStatus, simLongPress, simPinch, simPressKey, simScroll, simSwipe, simTap, simTypeText, simUiDescribe, simUiInfo
 } from '../../services/simInteraction'
 import type { DeviceRect } from '../../../shared/deviceUi'
 import { tailText } from '../../../shared/deviceUi'
@@ -450,5 +450,212 @@ export const SimulatorBuildRun: Tool = {
       const res = await simBuildRun(r.udid, { ...buildOpts(inst, input), udid: r.udid })
       return { output: 'Built, installed and launched ' + res.bundleId + ' on ' + r.udid + '\nApp: ' + (res.appPath || '') + '\nElapsed: ' + Math.round((res.elapsedMs || 0) / 1000) + 's\n\n' + tailText(res.output, 25, 3000) }
     } catch (e) { return { output: 'simulator_build_run failed: ' + out(e), isError: true } }
+  }
+}
+
+// ---------------------------------------------------------------- structured UI tree / element tap
+export const SimulatorUiTree: Tool = {
+  name: 'simulator_ui_tree',
+  group: 'core',
+  readOnly: true,
+  parallel: true,
+  available: gate,
+  description: () => 'Return a structured UI element tree from a booted iOS Simulator: role, label, value, accessibility id, normalized bounds (x,y,w,h in 0..1, top-left origin) and device frame (points for idb AX; pixels for the OCR fallback). Prefers idb ui describe-all --json when idb is installed and connected to the device; otherwise falls back to Vision OCR text lines from a screenshot. Use simulator_tap_element to tap a matched element.',
+  schema: {
+    type: 'object',
+    properties: {
+      udid: { type: 'string' },
+      max_elements: { type: 'number', description: 'maximum elements to return (default 80, cap 600)' },
+      filter: { type: 'string', description: 'optional case-insensitive substring matched against label/value/id/role' }
+    },
+    required: ['udid']
+  },
+  async run(inst, input) {
+    const r = await resolveUdid(inst, input.udid)
+    if ('output' in r) return r
+    try {
+      const maxElements = Math.max(1, Math.min(Number(input.max_elements) || 80, 600))
+      const desc = await simUiDescribe(r.udid, { maxElements: Math.max(maxElements, 300) })
+      const q = String(input.filter || '').trim().toLowerCase()
+      const matched = q ? desc.elements.filter((e) => [e.label, e.value, e.identifier, e.role].some((v) => (v || '').toLowerCase().includes(q))) : desc.elements
+      const els = matched.slice(0, maxElements)
+      const head = 'Simulator UI tree (' + r.udid + ') ' + desc.width + 'x' + desc.height + ' \u00b7 bridge: ' + desc.bridge + ' \u00b7 source: ' + desc.source + ' \u00b7 ' + desc.elements.length + ' element(s)' + (q ? ' \u00b7 matching "' + q + '": ' + matched.length : '') + (desc.note ? '\n' + desc.note : '')
+      if (!els.length) return { output: head + '\n(no elements)' }
+      const lines = els.map((e, i) => {
+        const b = e.bounds ? ' bounds=(' + e.bounds.x.toFixed(3) + ',' + e.bounds.y.toFixed(3) + ',' + e.bounds.w.toFixed(3) + ',' + e.bounds.h.toFixed(3) + ')' : ''
+        const f = e.frame ? ' frame=(' + Math.round(e.frame.x) + ',' + Math.round(e.frame.y) + ',' + Math.round(e.frame.width) + ',' + Math.round(e.frame.height) + ')' : ''
+        const center = e.bounds ? ' center=(' + (e.bounds.x + e.bounds.w / 2).toFixed(3) + ',' + (e.bounds.y + e.bounds.h / 2).toFixed(3) + ')' : ''
+        const label = e.label ? ' "' + e.label.replace(/\s+/g, ' ').slice(0, 100) + '"' : ''
+        const value = e.value ? ' value="' + String(e.value).replace(/\s+/g, ' ').slice(0, 80) + '"' : ''
+        return '[' + i + '] ' + e.role + label + value + (e.identifier ? ' id=' + e.identifier : '') + b + f + center + (e.confidence ? ' conf=' + e.confidence.toFixed(2) : '')
+      })
+      const extra = matched.length > els.length ? '\n\u2026 ' + (matched.length - els.length) + ' more (raise max_elements or filter)' : ''
+      return { output: head + '\n' + lines.join('\n') + extra }
+    } catch (e) { return { output: 'simulator_ui_tree failed: ' + out(e), isError: true } }
+  }
+}
+
+export const SimulatorTapElement: Tool = {
+  name: 'simulator_tap_element',
+  group: 'core',
+  readOnly: false,
+  parallel: false,
+  available: gate,
+  description: () => 'Find a UI element on a booted iOS Simulator by label/text or accessibility id (idb AX tree when idb is installed, otherwise Vision OCR lines) and tap its center using the active gesture bridge (idb when available, else the nimbus-sim helper). Exact matches win over substring matches; index selects among multiple matches.',
+  schema: {
+    type: 'object',
+    properties: {
+      udid: { type: 'string' },
+      label: { type: 'string', description: 'visible text/label to match (case-insensitive; exact match preferred)' },
+      id: { type: 'string', description: 'accessibility identifier to match (idb AX tree only)' },
+      role: { type: 'string', description: 'optional role/type filter, e.g. button, staticText, text' },
+      index: { type: 'number', description: '0-based index among matches (default 0)' }
+    },
+    required: ['udid']
+  },
+  async run(inst, input) {
+    const r = await resolveUdid(inst, input.udid)
+    if ('output' in r) return r
+    const label = String(input.label ?? '').trim()
+    const idq = String(input.id ?? '').trim()
+    if (!label && !idq) return { output: 'Provide label or id to find an element', isError: true }
+    try {
+      const desc = await simUiDescribe(r.udid, { maxElements: 1500 })
+      const role = String(input.role || '').trim().toLowerCase()
+      const pool = role ? desc.elements.filter((e) => e.role.toLowerCase().includes(role)) : desc.elements
+      const rank = (e: typeof pool[number]): number => {
+        const hayLabel = (e.label || '').toLowerCase()
+        const hayId = (e.identifier || '').toLowerCase()
+        const hayValue = (e.value || '').toLowerCase()
+        if (idq && hayId && hayId === idq.toLowerCase()) return 2
+        if (label && (hayLabel === label.toLowerCase() || hayValue === label.toLowerCase())) return 2
+        if (idq && hayId.includes(idq.toLowerCase())) return 1
+        if (label && (hayLabel.includes(label.toLowerCase()) || hayValue.includes(label.toLowerCase()))) return 1
+        return 0
+      }
+      const exact = pool.filter((e) => rank(e) === 2)
+      const partial = pool.filter((e) => rank(e) === 1)
+      const hits = exact.length ? exact : partial
+      if (!hits.length) {
+        return { output: 'No element matched ' + (label ? 'label "' + label + '" ' : '') + (idq ? 'id "' + idq + '" ' : '') + 'in ' + desc.elements.length + ' ' + desc.source + ' element(s) (bridge: ' + desc.bridge + ')', isError: true }
+      }
+      const idx = Math.max(0, Math.min(Math.floor(Number(input.index) || 0), hits.length - 1))
+      const el = hits[idx]
+      const b = el.bounds
+      if (!b || (b.w <= 0 && b.h <= 0)) {
+        return { output: 'Matched element has no usable bounds: ' + JSON.stringify({ role: el.role, label: el.label, id: el.identifier, frame: el.frame }), isError: true }
+      }
+      const cx = b.x + b.w / 2
+      const cy = b.y + b.h / 2
+      const msg = await simTap(r.udid, cx, cy, {})
+      return { output: 'Matched ' + hits.length + ' element(s) via ' + desc.source + ' (' + desc.bridge + '); tapped [' + idx + '] ' + el.role + ' "' + (el.label || el.identifier || el.value || '') + '" at center (' + cx.toFixed(3) + ',' + cy.toFixed(3) + '): ' + msg }
+    } catch (e) { return { output: 'simulator_tap_element failed: ' + out(e), isError: true } }
+  }
+}
+
+export const SimulatorBridgeStatus: Tool = {
+  name: 'simulator_bridge_status',
+  group: 'core',
+  readOnly: true,
+  parallel: true,
+  available: gate,
+  description: () => 'Report which iOS Simulator interaction bridge is active: Meta idb (idb + idb_companion on PATH, connected to the booted device) or the nimbus-sim CGEvent helper with Vision OCR fallback.',
+  schema: { type: 'object', properties: { udid: { type: 'string' } } },
+  async run(_inst, input) {
+    try {
+      const s = await simIdbStatus(input.udid ? String(input.udid) : undefined)
+      return { output: 'Bridge: ' + s.bridge + '\n' + s.detail + '\nidb: ' + (s.idbAvailable ? (s.idbPath + (s.idbVersion ? ' (' + s.idbVersion + ')' : '')) : 'not found') + '\nidb_companion: ' + (s.companionAvailable ? s.companionPath : 'not found') + (s.udid ? '\nconnected to ' + s.udid + ': ' + (s.connected ? 'yes' : 'no') : '') }
+    } catch (e) { return { output: 'simulator_bridge_status failed: ' + out(e), isError: true } }
+  }
+}
+
+// ---------------------------------------------------------------- device lifecycle (simctl)
+export const SimulatorListRuntimes: Tool = {
+  name: 'simulator_list_runtimes',
+  group: 'core',
+  readOnly: true,
+  parallel: true,
+  available: gate,
+  description: () => 'List installed iOS Simulator runtimes (identifier, name, version, available) for creating simulators with simulator_create.',
+  schema: { type: 'object', properties: {} },
+  async run() {
+    try {
+      const rts = await simListRuntimes()
+      if (!rts.length) return { output: '(no simulator runtimes installed)' }
+      return { output: rts.map((r) => r.name + (r.version && !r.name.includes(r.version) ? ' (' + r.version + ')' : '') + ' \u2014 ' + r.identifier + (r.available ? '' : ' \u00b7 unavailable')).join('\n') }
+    } catch (e) { return { output: 'simulator_list_runtimes failed: ' + out(e), isError: true } }
+  }
+}
+
+export const SimulatorListDeviceTypes: Tool = {
+  name: 'simulator_list_device_types',
+  group: 'core',
+  readOnly: true,
+  parallel: true,
+  available: gate,
+  description: () => 'List iOS Simulator device types (identifier, name, product family) for creating simulators with simulator_create.',
+  schema: { type: 'object', properties: { filter: { type: 'string', description: 'optional case-insensitive substring on name/identifier' } } },
+  async run(_inst, input) {
+    try {
+      let types = await simListDeviceTypes()
+      const q = String(input.filter || '').trim().toLowerCase()
+      if (q) types = types.filter((t) => t.name.toLowerCase().includes(q) || t.identifier.toLowerCase().includes(q))
+      if (!types.length) return { output: '(no device types match)' }
+      return { output: types.map((t) => t.name + ' \u2014 ' + t.identifier + (t.productFamily ? ' \u00b7 ' + t.productFamily : '')).join('\n') }
+    } catch (e) { return { output: 'simulator_list_device_types failed: ' + out(e), isError: true } }
+  }
+}
+
+export const SimulatorCreate: Tool = {
+  name: 'simulator_create',
+  group: 'core',
+  readOnly: false,
+  parallel: false,
+  available: gate,
+  description: () => 'Create a new iOS Simulator device with xcrun simctl create. Validates the name (1-64 letters/digits/space/._()+-), resolves the device type and runtime (identifier, name or version) against installed simctl runtimes, and refuses duplicate names.',
+  schema: {
+    type: 'object',
+    properties: {
+      name: { type: 'string', description: 'new simulator name (e.g. "Nimbus iPhone 17")' },
+      device_type: { type: 'string', description: 'device type name or identifier from simulator_list_device_types (e.g. "iPhone 17")' },
+      runtime: { type: 'string', description: 'runtime identifier, name or version from simulator_list_runtimes (e.g. "iOS 27.0" or com.apple.CoreSimulator.SimRuntime.iOS-27-0)' }
+    },
+    required: ['name', 'device_type', 'runtime']
+  },
+  async run(_inst, input) {
+    try {
+      const created = await simCreateDevice(String(input.name || ''), String(input.device_type || ''), String(input.runtime || ''))
+      return { output: 'Created simulator "' + created.name + '" \u2014 udid ' + created.udid + ' \u00b7 ' + created.deviceType + ' \u00b7 ' + created.runtime }
+    } catch (e) { return { output: 'simulator_create failed: ' + out(e), isError: true } }
+  }
+}
+
+export const SimulatorDelete: Tool = {
+  name: 'simulator_delete',
+  group: 'core',
+  readOnly: false,
+  parallel: false,
+  available: gate,
+  description: () => 'Delete an iOS Simulator device by udid (xcrun simctl delete). Refuses to delete a booted device: shut it down first. Destructive — asks for permission.',
+  schema: { type: 'object', properties: { udid: { type: 'string' } }, required: ['udid'] },
+  async run(inst, input) {
+    const r = await resolveUdid(inst, input.udid)
+    if ('output' in r) return r
+    try { return { output: await simDeleteDevice(r.udid) } } catch (e) { return { output: 'simulator_delete failed: ' + out(e), isError: true } }
+  }
+}
+
+export const SimulatorReset: Tool = {
+  name: 'simulator_reset',
+  group: 'core',
+  readOnly: false,
+  parallel: false,
+  available: gate,
+  description: () => 'Reset an iOS Simulator device to factory state: shuts it down if booted, then erases all content and settings (simctl shutdown + erase).',
+  schema: { type: 'object', properties: { udid: { type: 'string' } }, required: ['udid'] },
+  async run(inst, input) {
+    const r = await resolveUdid(inst, input.udid)
+    if ('output' in r) return r
+    try { return { output: await simResetDevice(r.udid) } } catch (e) { return { output: 'simulator_reset failed: ' + out(e), isError: true } }
   }
 }

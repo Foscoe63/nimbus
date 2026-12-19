@@ -10,6 +10,8 @@ import { applySideEffects } from '../services/appConfig'
 import { initMenu } from '../menu'
 import { registerIpc } from './ipc'
 import { registerArtifactLibScheme, registerArtifactLibProtocol } from './ipcArtifactLibs'
+import { artifactPreviewPermissionAllowedAny, isArtifactPreviewUrl } from './ipcArtifactRuntime'
+import { registerRendererScheme, handleRendererProtocol } from './rendererProtocol'
 import { deepLinksReady, findDeepLink, handleDeepLink, registerProtocol } from '../services/deeplink'
 import { enqueueOpenFile, flushOpenFiles, isImportableFile } from '../services/openImport'
 import { initPower } from '../services/power'
@@ -112,7 +114,14 @@ app.on('web-contents-created', (_e, contents) => {
 })
 
 // --- renderer permissions: first-party UI windows only, audio-only media, no device access by default.
-function allowRendererPermission(wc: Electron.WebContents | null, permission: string, details?: { mediaTypes?: string[] }): boolean {
+// Artifact previews may use device capabilities only after the per-artifact grant was recorded.
+type PermissionDetails = { mediaTypes?: string[]; mediaType?: string; requestingUrl?: string; securityOrigin?: string }
+function allowRendererPermission(wc: Electron.WebContents | null, permission: string, details?: PermissionDetails, requestUrl?: string): boolean {
+  const urls = [requestUrl, details?.requestingUrl, details?.securityOrigin, wc?.getURL()]
+  if (urls.some((u) => isArtifactPreviewUrl(u))) {
+    const mediaTypes = details?.mediaTypes || (details?.mediaType ? [details.mediaType] : undefined)
+    return artifactPreviewPermissionAllowedAny(urls, permission, mediaTypes ? { mediaTypes } : undefined)
+  }
   if (!wc || !isTrustedUiWebContents(wc.id)) return false
   if (permission === 'media') {
     const types = details?.mediaTypes || []
@@ -142,17 +151,19 @@ app.on('before-quit', () => {
 
 registerProtocol()
 registerArtifactLibScheme()
+registerRendererScheme()
 
 app.whenReady().then(async () => {
   // Voice dictation: grant microphone access to our own UI windows only (audio, never video); deny everything else.
   session.defaultSession.setPermissionRequestHandler((wc, permission, callback, details) => {
-    callback(allowRendererPermission(wc, permission, details as { mediaTypes?: string[] } | undefined))
+    callback(allowRendererPermission(wc, permission, details as PermissionDetails | undefined))
   })
-  session.defaultSession.setPermissionCheckHandler((wc, permission, _origin, details) => {
-    return allowRendererPermission(wc, permission, details as { mediaTypes?: string[] } | undefined)
+  session.defaultSession.setPermissionCheckHandler((wc, permission, origin, details) => {
+    return allowRendererPermission(wc, permission, details as PermissionDetails | undefined, origin)
   })
   registerIpc()
   registerArtifactLibProtocol()
+  handleRendererProtocol()
   const cfg = await loadConfig()
   // Rewind checkpoints of long-deleted sessions are not needed any more
   void loadConversations().then((cs) => { pruneOrphans(checkpointRoot(), cs.map((c) => c.id), 14 * 86400000); void rebuildConversationIndexAsync(cs) }).catch(() => undefined)

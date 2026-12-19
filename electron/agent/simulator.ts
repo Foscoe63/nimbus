@@ -358,6 +358,137 @@ export async function simContentSizeSet(udid: string, size: string): Promise<str
   return now || s
 }
 
+
+
+// ---------------------------------------------------------------- device lifecycle (simctl)
+export interface SimRuntimeInfo {
+  identifier: string
+  name: string
+  version: string
+  build?: string
+  platform?: string
+  available: boolean
+}
+
+export interface SimDeviceTypeInfo {
+  identifier: string
+  name: string
+  productFamily?: string
+}
+
+export interface SimCreatedDevice {
+  udid: string
+  name: string
+  deviceType: string
+  runtime: string
+}
+
+const DEVICE_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9 ._()+-]{0,63}$/
+
+export function validateSimDeviceName(raw: string): string {
+  const name = String(raw || '').trim()
+  if (!name) throw new Error('Simulator name is required')
+  if (!DEVICE_NAME_RE.test(name)) throw new Error('Invalid simulator name: use 1-64 letters, digits, spaces or . _ ( ) + - and start with a letter or digit')
+  return name
+}
+
+export async function simListRuntimes(): Promise<SimRuntimeInfo[]> {
+  const r = await simctl(['list', 'runtimes', '-j'], 30000)
+  if (r.code !== 0) throw new Error(errTail(r, NO_XCODE))
+  let parsed: any
+  try { parsed = JSON.parse(r.stdout) } catch { throw new Error('Could not parse simctl runtimes output') }
+  const out: SimRuntimeInfo[] = []
+  for (const rt of (parsed?.runtimes || []) as any[]) {
+    if (!rt || !rt.identifier) continue
+    out.push({
+      identifier: String(rt.identifier),
+      name: String(rt.name || rt.identifier),
+      version: String(rt.version || ''),
+      build: rt.buildversion ? String(rt.buildversion) : undefined,
+      platform: rt.platform ? String(rt.platform) : undefined,
+      available: rt.isAvailable !== false
+    })
+  }
+  return out.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
+}
+
+export async function simListDeviceTypes(): Promise<SimDeviceTypeInfo[]> {
+  const r = await simctl(['list', 'devicetypes', '-j'], 30000)
+  if (r.code !== 0) throw new Error(errTail(r, NO_XCODE))
+  let parsed: any
+  try { parsed = JSON.parse(r.stdout) } catch { throw new Error('Could not parse simctl devicetypes output') }
+  const out: SimDeviceTypeInfo[] = []
+  for (const dt of (parsed?.devicetypes || []) as any[]) {
+    if (!dt || !dt.identifier) continue
+    out.push({ identifier: String(dt.identifier), name: String(dt.name || dt.identifier), productFamily: dt.productFamily ? String(dt.productFamily) : undefined })
+  }
+  return out.sort((a, b) => a.name.localeCompare(b.name))
+}
+
+function resolveRuntime(list: SimRuntimeInfo[], raw: string): SimRuntimeInfo {
+  const q = String(raw || '').trim()
+  if (!q) throw new Error('runtime is required (runtime identifier, name or version from simListRuntimes)')
+  const lower = q.toLowerCase()
+  const hit = list.find((r) => r.identifier === q)
+    || list.find((r) => r.name.toLowerCase() === lower)
+    || list.find((r) => r.version && r.version === q)
+    || list.find((r) => r.identifier.toLowerCase().endsWith('.' + lower) || r.identifier.toLowerCase().endsWith('-' + lower))
+  if (!hit) {
+    const avail = list.filter((r) => r.available)
+    throw new Error('Unknown simulator runtime "' + q + '"' + (avail.length ? ' (available: ' + avail.map((r) => r.name).join(', ') + ')' : ' (no runtimes installed)'))
+  }
+  if (!hit.available) throw new Error('Simulator runtime "' + hit.name + '" is not available (download it in Xcode > Settings > Components)')
+  return hit
+}
+
+function resolveDeviceType(list: SimDeviceTypeInfo[], raw: string): SimDeviceTypeInfo {
+  const q = String(raw || '').trim()
+  if (!q) throw new Error('deviceType is required (device type identifier or name from simListDeviceTypes)')
+  const lower = q.toLowerCase()
+  const hit = list.find((d) => d.identifier === q) || list.find((d) => d.name.toLowerCase() === lower)
+  if (!hit) {
+    const sample = list.slice(0, 6).map((d) => d.name).join(', ')
+    throw new Error('Unknown simulator device type "' + q + '"' + (sample ? ' (examples: ' + sample + ')' : ''))
+  }
+  return hit
+}
+
+export async function simCreateDevice(name: string, deviceType: string, runtime: string): Promise<SimCreatedDevice> {
+  const cleanName = validateSimDeviceName(name)
+  const [runtimes, types] = await Promise.all([simListRuntimes(), simListDeviceTypes()])
+  const rt = resolveRuntime(runtimes, runtime)
+  const dt = resolveDeviceType(types, deviceType)
+  let existing: SimDevice[] = []
+  try { existing = await simList() } catch { existing = [] }
+  if (existing.some((d) => d.name === cleanName)) throw new Error('A simulator named "' + cleanName + '" already exists. Choose another name or delete it first.')
+  const r = await simctl(['create', cleanName, dt.identifier, rt.identifier], 60000)
+  if (r.code !== 0) throw new Error(errTail(r, 'simctl create failed'))
+  const udid = validateUdid(r.stdout.trim())
+  return { udid, name: cleanName, deviceType: dt.identifier, runtime: rt.identifier }
+}
+
+export async function simDeleteDevice(udid: string): Promise<string> {
+  const id = validateUdid(udid)
+  const devs = await simList()
+  const dev = devs.find((d) => d.udid === id)
+  if (!dev) throw new Error('Unknown simulator udid: ' + id)
+  if (dev.state === 'Booted') throw new Error('Simulator "' + dev.name + '" is booted. Shut it down before deleting.')
+  if (dev.state === 'Booting' || dev.state === 'Shutting Down') throw new Error('Simulator "' + dev.name + '" is ' + dev.state + '. Wait until it is shut down before deleting.')
+  const r = await simctl(['delete', id], 120000)
+  if (r.code !== 0) throw new Error(errTail(r, 'simctl delete failed'))
+  return 'Deleted simulator "' + dev.name + '" (' + id + ')'
+}
+
+export async function simResetDevice(udid: string): Promise<string> {
+  const id = validateUdid(udid)
+  const devs = await simList()
+  const dev = devs.find((d) => d.udid === id)
+  if (!dev) throw new Error('Unknown simulator udid: ' + id)
+  if (dev.state === 'Booted' || dev.state === 'Booting') await simShutdown(id)
+  await simErase(id)
+  return 'Reset simulator "' + dev.name + '" (' + id + ')'
+}
+
 export async function simBootedName(udid: string): Promise<string> {
   const id = validateUdid(udid)
   const devs = await simList()

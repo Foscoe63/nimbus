@@ -25,6 +25,8 @@ import { registerModsIpc } from '../services/modsGlue'
 import { registerLayoutIpc } from './ipcLayout'
 import { registerDevicesIpc } from './ipcDevices'
 import { registerWatchIpc } from './ipcWatch'
+import { registerArtifactRuntimeIpc } from './ipcArtifactRuntime'
+import { registerProjectFilesIpc } from './ipcProjectFiles'
 import { simScreenshotDataUrl } from '../services/simulator'
 import { createMainWindow, createSessionWindow, focusedMain, setUiState, showMainWindow } from '../services/windows'
 import { submitQuick, hideQuick, getFrontFile, captureQuickScreenshot } from '../services/quick'
@@ -67,6 +69,8 @@ export function registerIpc(): void {
   registerModsIpc(ipcMain)
   registerLayoutIpc(ipcMain)
   registerDevicesIpc(ipcMain)
+  registerArtifactRuntimeIpc(ipcMain)
+  registerProjectFilesIpc(ipcMain)
 
   // ---- config / data ----
   h('config:get', () => loadConfig())

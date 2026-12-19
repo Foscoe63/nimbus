@@ -66,21 +66,27 @@ export function sandboxWrap(command: string, cwd: string, mode: SandboxMode, dan
 }
 
 /** Restricted Seatbelt profile for the RunCode / browser_repl guest.
- *  Electron's Node mode needs some default services (deny-default SIGTRAPs), so we allow default and then deny
- *  network, filesystem writes, credential stores, shared temp dirs and the whole home directory except the
- *  Electron runtime bundle. An escaped vm guest therefore cannot reach user files or the network. */
-export function buildCodeModeProfile(node: string, script: string, roots: string[]): string {
-  void node; void script
+ *  The guest (system jsc, or legacy Electron-as-node) needs some default services (deny-default SIGTRAPs), so we
+ *  allow default and then deny network, filesystem writes, credential stores, shared temp dirs and the whole
+ *  home directory except the explicitly granted roots (the guest worker/temp dir) and runtime binary. An escaped
+ *  guest therefore cannot reach user files, temp files outside its own dir, or the network. */
+export function buildCodeModeProfile(runtime: string, script: string, roots: string[]): string {
   const exclusions = roots.map((_, i) => ' (require-not (subpath (param "ROOT' + i + '")))').join('')
-  return [
+  const lines = [
     '(version 1)',
     '(allow default)',
     '(deny network*)',
     '(deny file-write*)',
     '(allow file-write* (literal "/dev/null"))',
     '(deny file-read* (require-all (subpath "/Users")' + exclusions + '))',
-    '(deny file-read* (subpath "/private/tmp") (subpath "/tmp") (subpath "/Library/Keychains"))'
-  ].join('\n')
+    '(deny file-read* (require-all (subpath "/private/tmp")' + exclusions + '))',
+    '(deny file-read* (require-all (subpath "/tmp")' + exclusions + '))',
+    '(deny file-read* (require-all (subpath "/private/var/folders")' + exclusions + '))',
+    '(deny file-read* (subpath "/private/var/root") (subpath "/private/var/db") (subpath "/var/db") (subpath "/Library/Keychains"))'
+  ]
+  if (runtime) lines.push('(allow file-read* (literal "' + sbplEscape(runtime) + '"))')
+  if (script) lines.push('(allow file-read* (literal "' + sbplEscape(script) + '"))')
+  return lines.join('\n')
 }
 
 export function sandboxAvailable(): boolean {

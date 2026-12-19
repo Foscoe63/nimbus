@@ -3,54 +3,43 @@ import { KeyRound, X } from 'lucide-react'
 import { Button, ConfirmDialog, EmptyState, IconButton, Section } from '../../common'
 import { Gate, type PageCtx } from '../kit'
 import type { RememberedPermission } from '../../../lib/types'
+import { useT } from '../../../lib/i18n/useT'
+import type { TFunction } from '../../../lib/i18n'
 
-const KIND_LABEL: Record<string, string> = {
-  bash: 'Shell command',
-  write: 'Write files',
-  edit: 'Edit files',
-  'read-outside': 'Read outside the folder',
-  network: 'Network host',
-  mcp: 'MCP tool',
-  plan: 'Plan mode',
-  simulator: 'Simulator',
-  android: 'Android emulator',
-  computer: 'Computer control',
+function kindLabel(kind: string, t: TFunction): string {
+  return t({ bash: 'settings.alwaysAllow.kindBash', write: 'settings.alwaysAllow.kindWrite', edit: 'settings.alwaysAllow.kindEdit', 'read-outside': 'settings.alwaysAllow.kindReadOutside', network: 'settings.alwaysAllow.kindNetwork', mcp: 'settings.alwaysAllow.kindMcp', plan: 'settings.alwaysAllow.kindPlan', simulator: 'settings.alwaysAllow.kindSimulator', android: 'settings.alwaysAllow.kindAndroid', computer: 'settings.alwaysAllow.kindComputer' }[kind] ?? '') || kind
 }
-
-function describeRule(r: RememberedPermission): { name: string; sub: string } {
+function describeRule(r: RememberedPermission, t: TFunction): { name: string; sub: string } {
   const keys = (r.keys || []).filter(Boolean)
-  const name = keys.length ? keys.join('  ·  ') : '(no details saved)'
+  const name = keys.length ? keys.join('  ·  ') : t('settings.alwaysAllow.noDetailsSaved')
   return {
     name: name.length > 96 ? name.slice(0, 95) + '…' : name,
-    sub: (KIND_LABEL[r.kind] || r.kind) + (r.risky ? ' — never auto-applies' : ''),
+    sub: (kindLabel(r.kind, t) || r.kind) + (r.risky ? t('settings.alwaysAllow.neverAutoApplies') : ''),
   }
 }
 
 export function AlwaysAllowPage({ ctx }: { ctx: PageCtx }) {
+  const t = useT()
   const list = ctx.config.code.rememberedPermissions || []
   const [confirmClear, setConfirmClear] = useState(false)
   const remove = (idx: number) => ctx.patch('code.rememberedPermissions', list.filter((_, i) => i !== idx))
 
   return (
     <>
-      <Section title="Always allow">
-        <p className="st-mgr-intro">
-          Rules Nimbus saves when you choose <strong>Always allow</strong> on a permission prompt. Matching actions run
-          without asking, in every future session, until you remove the rule here. Removing a rule takes effect from your
-          next prompt. Rules are saved in <code>nimbus-config.json</code>; risky operations are never remembered.
-        </p>
+      <Section title={t('settings.alwaysAllow.alwaysAllow')}>
+        <p className="st-mgr-intro">{t('settings.alwaysAllow.rulesNimbusSavesWhenYou')}{' '}<strong>{t('settings.alwaysAllow.alwaysAllow')}</strong>{' '}{t('settings.alwaysAllow.onAPermissionPromptMatching')}{' '}<code>nimbus-config.json</code>{t('settings.alwaysAllow.riskyOperationsAreNeverRemembered')}{' '}</p>
         <Gate text={'always allow remembered permissions ' + list.map((r) => r.kind + ' ' + (r.keys || []).join(' ')).join(' ')}>
           {list.length === 0 ? (
             <EmptyState
               compact
               icon={<KeyRound size={22} />}
-              title="Nothing remembered yet"
-              description="When a permission prompt asks and you choose Always allow, the rule will be listed here."
+              title={t('settings.alwaysAllow.nothingRememberedYet')}
+              description={t('settings.alwaysAllow.whenAPermissionPromptAsks')}
             />
           ) : (
             <ul className="st-mgr-list">
               {list.map((r, i) => {
-                const d = describeRule(r)
+                const d = describeRule(r, t)
                 return (
                   <li key={i} className="st-mgr-item" data-testid="always-allow-row">
                     <KeyRound size={16} className="st-mgr-icon" />
@@ -58,7 +47,7 @@ export function AlwaysAllowPage({ ctx }: { ctx: PageCtx }) {
                       <div className="st-mgr-name" title={d.name}>{d.name}</div>
                       <div className="st-mgr-sub" title={d.sub}>{d.sub}</div>
                     </div>
-                    <IconButton label={'Remove rule: ' + d.name} icon={<X size={15} />} danger onClick={() => remove(i)} />
+                    <IconButton label={t('settings.alwaysAllow.removeRule', { name: d.name })} icon={<X size={15} />} danger onClick={() => remove(i)} />
                   </li>
                 )
               })}
@@ -67,17 +56,17 @@ export function AlwaysAllowPage({ ctx }: { ctx: PageCtx }) {
         </Gate>
         {list.length > 0 && (
           <div className="st-mgr-foot">
-            <span className="st-faint">{list.length} saved rule{list.length === 1 ? '' : 's'}</span>
+            <span className="st-faint">{list.length}{' '}{t('settings.alwaysAllow.savedRule')}{list.length === 1 ? '' : t('settings.alwaysAllow.pluralSuffix')}</span>
             <span style={{ flex: 1 }} />
-            <Button onClick={() => setConfirmClear(true)}>Clear all…</Button>
+            <Button onClick={() => setConfirmClear(true)}>{t('settings.alwaysAllow.clearAll')}</Button>
           </div>
         )}
       </Section>
       <ConfirmDialog
         open={confirmClear}
-        title="Clear all Always Allow rules?"
-        description="Every saved rule is removed. Nimbus will ask again before matching actions in future sessions."
-        confirmLabel="Clear all"
+        title={t('settings.alwaysAllow.clearAllAlwaysAllowRules')}
+        description={t('settings.alwaysAllow.everySavedRuleIsRemoved')}
+        confirmLabel={t('settings.alwaysAllow.clearAll2')}
         danger
         onConfirm={() => { ctx.patch('code.rememberedPermissions', []); setConfirmClear(false) }}
         onCancel={() => setConfirmClear(false)}

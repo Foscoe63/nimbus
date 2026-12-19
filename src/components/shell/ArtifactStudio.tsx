@@ -11,7 +11,7 @@ import {
   SLIDE_LAYOUTS, SLIDES_FONTS, SLIDES_PRESETS, alignElementToBoard, duplicateDesignElement, duplicateSlide, elRadius,
   findSlidesPreset, layerLabel, lineShape, moveLayer, slideLayoutLabel, studioId,
   type ArtifactComment, type BoxAlign, type CommentAnchor, type DesignAlign, type DesignBoard, type DesignDoc, type DesignEl,
-  type DesignElType, type LayerMove, type SlideItem, type SlidesDoc, type SlidesFontKey
+  type DesignElType, type DesignPrototypeLink, type LayerMove, type SlideItem, type SlidesDoc, type SlidesFontKey
 } from '../../../shared/artifactStudio'
 
 const LAYOUT_OPTIONS = SLIDE_LAYOUTS.map((l) => ({ value: l.value, label: l.label, description: l.hint }))
@@ -44,6 +44,25 @@ export function SlidesEditor({ doc, onChange, active, onActive }: {
   const setSlides = (slides: SlideItem[], next = i): void => {
     history.commit({ ...doc, slides })
     onActive(Math.max(0, Math.min(next, slides.length - 1)))
+  }
+  const sections = doc.sections || []
+  const addSection = (): void => {
+    const sec = { id: studioId('sec'), title: 'Section ' + (sections.length + 1), description: '', start: i }
+    history.commit({
+      ...doc,
+      sections: [...sections, sec],
+      slides: doc.slides.map((s, idx) => (idx === i ? { ...s, section: sec.id } : s))
+    })
+  }
+  const updateSection = (id: string, p: Partial<{ title: string; description: string; start: number }>, key?: string): void => {
+    history.commit({ ...doc, sections: sections.map((s) => (s.id === id ? { ...s, ...p } : s)) }, key)
+  }
+  const removeSection = (id: string): void => {
+    history.commit({
+      ...doc,
+      sections: sections.filter((s) => s.id !== id),
+      slides: doc.slides.map((s) => (s.section === id ? { ...s, section: undefined } : s))
+    })
   }
   const addSlide = (): void => {
     const s: SlideItem = { id: studioId('s'), layout: 'title', kicker: '', title: 'New slide', body: '', bullets: [], notes: '' }
@@ -100,21 +119,49 @@ export function SlidesEditor({ doc, onChange, active, onActive }: {
           <Button size="sm" icon={<Plus size={13} />} onClick={addSlide}>Add</Button>
         </div>
         <div className="stu-thumbs" role="listbox" aria-label="Slides">
-          {doc.slides.map((s, idx) => (
-            <button key={s.id} type="button" role="option" aria-selected={idx === i} className={'stu-thumb' + (idx === i ? ' is-on' : '')} onClick={() => onActive(idx)}>
-              <span className="stu-thumb-n">{idx + 1}</span>
-              <span className="stu-thumb-txt">
-                <span className="nb-truncate">{s.title || 'Untitled slide'}</span>
-                <span className="stu-thumb-sub">{slideLayoutLabel(s.layout)}{s.notes.trim() ? ' · notes' : ''}</span>
-              </span>
-            </button>
+          {doc.slides.map((s, idx) => {
+            const sec = s.section ? sections.find((x) => x.id === s.section) : null
+            return (
+              <button key={s.id} type="button" role="option" aria-selected={idx === i} className={'stu-thumb' + (idx === i ? ' is-on' : '')} onClick={() => onActive(idx)}>
+                <span className="stu-thumb-n">{idx + 1}</span>
+                <span className="stu-thumb-txt">
+                  <span className="nb-truncate">{s.title || 'Untitled slide'}</span>
+                  <span className="stu-thumb-sub">{slideLayoutLabel(s.layout)}{sec ? ' · ' + (sec.title || sec.description || 'Section') : ''}{s.notes.trim() ? ' · notes' : ''}</span>
+                </span>
+              </button>
+            )
+          })}
+        </div>
+        <div className="stu-panel">
+          <div className="stu-sec-title">Sections ({sections.length})</div>
+          {sections.map((sec) => (
+            <div key={sec.id} className="stu-field" style={{ paddingBottom: 6, borderBottom: '1px solid var(--c-border)' }}>
+              <div className="stu-inline">
+                <Button size="sm" variant={slide.section === sec.id ? 'primary' : 'ghost'} onClick={() => patch({ section: sec.id })}>Slide uses</Button>
+                <span className="stu-thumb-sub" style={{ flex: 1 }}>starts slide {Math.min(doc.slides.length, sec.start + 1)}</span>
+                <IconButton label="Go to section start" icon={<ArrowDown size={13} />} onClick={() => onActive(Math.max(0, Math.min(sec.start, doc.slides.length - 1)))} />
+                <IconButton label="Remove section" icon={<Trash2 size={13} />} onClick={() => removeSection(sec.id)} />
+              </div>
+              <TextField label="Section title" value={sec.title || ''} onValueChange={(v) => updateSection(sec.id, { title: v }, 'sec:' + sec.id + ':title')} />
+              <TextField label="Section description" value={sec.description} onValueChange={(v) => updateSection(sec.id, { description: v }, 'sec:' + sec.id + ':desc')} />
+              <TextField label="Start slide (1-based)" type="number" value={String(sec.start + 1)} onValueChange={(v) => {
+                const n = Number(v)
+                if (Number.isFinite(n)) updateSection(sec.id, { start: Math.max(0, Math.min(doc.slides.length - 1, Math.round(n) - 1)) }, 'sec:' + sec.id + ':start')
+              }} />
+            </div>
           ))}
+          <Button size="sm" icon={<Plus size={13} />} disabled={sections.length >= 40} onClick={addSection}>New section at slide {i + 1}</Button>
         </div>
       </div>
       <div className="stu-main">
         <div className="stu-bar">
           <Select size="sm" width={136} value={slide.layout} aria-label="Slide layout" onChange={(v) => patch({ layout: v as SlideItem['layout'] })}
             options={LAYOUT_OPTIONS} />
+          {sections.length > 0 && (
+            <Select size="sm" width={150} value={slide.section || ''} aria-label="Slide section"
+              onChange={(v) => patch({ section: v || undefined })}
+              options={[{ value: '', label: 'No section' }, ...sections.map((s) => ({ value: s.id, label: s.title || s.description || s.id }))]} />
+          )}
           <span className="nb-spacer" />
           <IconButton label="Undo" shortcut="⌘Z" icon={<Undo2 size={14} />} disabled={!history.canUndo} onClick={history.undo} />
           <IconButton label="Redo" shortcut="⇧⌘Z" icon={<Redo2 size={14} />} disabled={!history.canRedo} onClick={history.redo} />
@@ -284,6 +331,8 @@ export function DesignEditor({ doc, onChange, activeBoard, onActiveBoard, select
 }) {
   const bi = Math.min(Math.max(activeBoard, 0), doc.artboards.length - 1)
   const board = doc.artboards[bi]
+  const pages = doc.pages && doc.pages.length ? doc.pages : [{ id: 'page-1', name: 'Page 1' }]
+  const activePage = board.page || pages[0].id
   const scale = Math.min(1, 720 / Math.max(120, board.width))
   const stateRef = useRef({ doc, bi, scale })
   stateRef.current = { doc, bi, scale }
@@ -359,7 +408,7 @@ export function DesignEditor({ doc, onChange, activeBoard, onActiveBoard, select
     patchEl(target.id, { hidden: !target.hidden })
   }
   const addBoard = (): void => {
-    const b: DesignBoard = { id: studioId('b'), name: 'Artboard ' + (doc.artboards.length + 1), width: 560, height: 360, background: '#ffffff', elements: [] }
+    const b: DesignBoard = { id: studioId('b'), name: 'Artboard ' + (doc.artboards.length + 1), width: 560, height: 360, background: '#ffffff', elements: [], page: activePage }
     history.commit({ ...doc, artboards: [...doc.artboards, b] })
     onActiveBoard(doc.artboards.length)
     onSelectEl(null)
@@ -372,6 +421,51 @@ export function DesignEditor({ doc, onChange, activeBoard, onActiveBoard, select
     onActiveBoard(Math.max(0, Math.min(bi, next.length - 1)))
     onSelectEl(null)
     setEditingId(null)
+  }
+  const addPage = (): void => {
+    const id = studioId('p')
+    history.commit({ ...doc, pages: [...pages, { id, name: 'Page ' + (pages.length + 1) }] })
+  }
+  const renamePage = (id: string, name: string, key?: string): void => {
+    history.commit({ ...doc, pages: pages.map((p) => (p.id === id ? { ...p, name } : p)) }, key)
+  }
+  const deletePage = (id: string): void => {
+    if (pages.length <= 1) return
+    const rest = pages.filter((p) => p.id !== id)
+    const fallbackPage = rest[0].id
+    const nextBoards = doc.artboards.map((b) => (b.page === id ? { ...b, page: fallbackPage } : b))
+    history.commit({ ...doc, pages: rest, artboards: nextBoards })
+  }
+  const selectPage = (pid: string): void => {
+    const idx = doc.artboards.findIndex((b) => (b.page || pages[0].id) === pid)
+    if (idx >= 0) {
+      onActiveBoard(idx)
+      onSelectEl(null)
+      setEditingId(null)
+      return
+    }
+    const pageName = pages.find((p) => p.id === pid)?.name || 'Artboard'
+    const b: DesignBoard = { id: studioId('b'), name: pageName + ' — 1', width: 560, height: 360, background: '#ffffff', elements: [], page: pid }
+    history.commit({ ...doc, artboards: [...doc.artboards, b] })
+    onActiveBoard(doc.artboards.length)
+    onSelectEl(null)
+    setEditingId(null)
+  }
+  const links = board.links || []
+  const patchLinks = (next: DesignPrototypeLink[], key?: string): void => {
+    patchBoard({ links: next.length ? next : undefined }, key)
+  }
+  const addLink = (): void => {
+    const source = el?.id || board.elements[0]?.id || ''
+    const targetBoard = doc.artboards.find((b) => b.id !== board.id)?.id || board.id
+    if (!source) return
+    patchLinks([...links, { id: studioId('l'), source, targetBoard, action: 'navigate' }])
+  }
+  const updateLink = (id: string, p: Partial<DesignPrototypeLink>, key?: string): void => {
+    patchLinks(links.map((l) => (l.id === id ? { ...l, ...p } : l)), key)
+  }
+  const removeLink = (id: string): void => {
+    patchLinks(links.filter((l) => l.id !== id))
   }
 
   useStudioKeys({
@@ -425,18 +519,39 @@ export function DesignEditor({ doc, onChange, activeBoard, onActiveBoard, select
           {doc.artboards.map((b, idx) => (
             <button key={b.id} type="button" role="option" aria-selected={idx === bi} className={'stu-thumb' + (idx === bi ? ' is-on' : '')} onClick={() => { onActiveBoard(idx); onSelectEl(null); setEditingId(null) }}>
               <span className="stu-thumb-n">{idx + 1}</span>
-              <span className="stu-thumb-txt"><span className="nb-truncate">{b.name}</span><span className="stu-thumb-sub">{b.width} × {b.height}</span></span>
+              <span className="stu-thumb-txt"><span className="nb-truncate">{b.name}</span><span className="stu-thumb-sub">{b.width} × {b.height}{(b.links || []).length ? ' · ' + (b.links || []).length + ' link' + ((b.links || []).length === 1 ? '' : 's') : ''}</span></span>
             </button>
           ))}
         </div>
         <div className="stu-panel">
+          <div className="stu-sec-title">Pages ({pages.length})</div>
+          <div className="stu-inline" style={{ flexWrap: 'wrap' }}>
+            {pages.map((p) => (
+              <Button key={p.id} size="sm" variant={p.id === activePage ? 'primary' : 'ghost'} onClick={() => selectPage(p.id)}>{p.name}</Button>
+            ))}
+            <Button size="sm" icon={<Plus size={13} />} onClick={addPage}>Add page</Button>
+          </div>
+          <TextField label="Page name" value={(pages.find((p) => p.id === activePage) || pages[0]).name} onValueChange={(v) => renamePage(activePage, v, 'page:name:' + activePage)} />
+          {pages.length > 1 && <Button size="sm" variant="ghost" icon={<Trash2 size={13} />} onClick={() => deletePage(activePage)}>Delete page</Button>}
+        </div>
+        <div className="stu-panel">
           <div className="stu-sec-title">Artboard</div>
           <TextField label="Name" value={board.name} onValueChange={(v) => patchBoard({ name: v }, 'board:name')} />
+          <Select size="sm" aria-label="Board page" value={activePage} onChange={(v) => patchBoard({ page: v }, 'board:page')}
+            options={pages.map((p) => ({ value: p.id, label: p.name }))} />
           <div className="stu-grid2">
             <TextField label="Width" type="number" value={String(board.width)} onValueChange={(v) => patchBoard({ width: Math.max(120, num(v, board.width)) }, 'board:width')} />
             <TextField label="Height" type="number" value={String(board.height)} onValueChange={(v) => patchBoard({ height: Math.max(120, num(v, board.height)) }, 'board:height')} />
           </div>
           <label className="stu-color"><span>Background</span><input type="color" value={/^#[0-9a-f]{6}$/i.test(board.background) ? board.background : '#ffffff'} onChange={(e) => patchBoard({ background: e.target.value }, 'board:bg')} /></label>
+          <label className="stu-field">
+            <span>Board notes</span>
+            <textarea className="stu-ta" rows={2} aria-label="Board notes" value={board.notes || ''} onChange={(e) => patchBoard({ notes: e.target.value }, 'board:notes:' + board.id)} />
+          </label>
+          <label className="stu-inline" style={{ gap: 6 }}>
+            <input type="checkbox" checked={!!board.is_interactive} onChange={(e) => patchBoard({ is_interactive: e.target.checked })} />
+            <span>Interactive prototype board</span>
+          </label>
           <Button size="sm" variant="ghost" icon={<Trash2 size={13} />} disabled={doc.artboards.length <= 1} onClick={deleteBoard}>Delete artboard</Button>
         </div>
         <div className="stu-panel" style={{ flex: '1 1 auto', minHeight: 0 }}>
@@ -521,6 +636,16 @@ export function DesignEditor({ doc, onChange, activeBoard, onActiveBoard, select
                   ) : e.type === 'text' || e.type === 'button' ? (e.text || (e.type === 'button' ? 'Button' : 'Text')) : null}
                   {selectedEl === e.id && !e.locked && !editing && <span className="stu-handle" onPointerDown={(ev) => startDrag(ev, e, 'resize')} />}
                 </div>
+              )
+            })}
+            {(board.links || []).map((l) => {
+              const src = board.elements.find((e) => e.id === l.source)
+              if (!src) return null
+              const targetName = doc.artboards.find((b) => b.id === l.targetBoard)?.name || l.targetBoard
+              const label = l.label || (l.action === 'url' ? (l.url || 'Link') : 'Go to ' + targetName)
+              return (
+                <div key={l.id} aria-hidden="true" title={'Prototype link: ' + label}
+                  style={{ position: 'absolute', left: src.x * scale, top: src.y * scale, width: Math.max(8, src.w * scale), height: Math.max(8, src.h * scale), border: '2px dashed var(--c-accent)', borderRadius: 6, background: 'color-mix(in srgb, var(--c-accent) 12%, transparent)', pointerEvents: 'none', zIndex: 5 }} />
               )
             })}
           </div>
@@ -619,6 +744,31 @@ export function DesignEditor({ doc, onChange, activeBoard, onActiveBoard, select
           ) : (
             <div className="stu-hint">Click an element on the canvas or in Layers to edit it. Drag to move; drag the corner handle to resize. Double-click text to edit in place.</div>
           )}
+          <div className="stu-sec-title" style={{ marginTop: 8 }}>Prototype links ({links.length})</div>
+          {links.map((l) => {
+            const srcEl = board.elements.find((e) => e.id === l.source)
+            return (
+              <div key={l.id} className="stu-field" style={{ paddingBottom: 6, borderBottom: '1px solid var(--c-border)' }}>
+                <div className="stu-inline">
+                  <span className="stu-thumb-sub nb-truncate" style={{ flex: 1 }}>{srcEl ? layerLabel(srcEl) : 'Missing element'}</span>
+                  <IconButton label="Remove prototype link" icon={<Trash2 size={13} />} onClick={() => removeLink(l.id)} />
+                </div>
+                <Select size="sm" aria-label="Link source element" value={l.source} onChange={(v) => updateLink(l.id, { source: v })}
+                  options={board.elements.map((e) => ({ value: e.id, label: layerLabel(e) }))} />
+                <Select size="sm" aria-label="Link action" value={l.action || 'navigate'}
+                  onChange={(v) => updateLink(l.id, v === 'url' ? { action: 'url' } : { action: v as 'navigate' | 'back', url: undefined })}
+                  options={[{ value: 'navigate', label: 'Go to board' }, { value: 'back', label: 'Back' }, { value: 'url', label: 'Open URL' }]} />
+                {(l.action || 'navigate') === 'url' ? (
+                  <TextField label="URL" value={l.url || ''} onValueChange={(v) => updateLink(l.id, { url: v }, 'link:url:' + l.id)} />
+                ) : (
+                  <Select size="sm" aria-label="Target board" value={l.targetBoard} onChange={(v) => updateLink(l.id, { targetBoard: v })}
+                    options={doc.artboards.map((b) => ({ value: b.id, label: b.name }))} />
+                )}
+                <TextField label="Link label" value={l.label || ''} onValueChange={(v) => updateLink(l.id, { label: v }, 'link:label:' + l.id)} />
+              </div>
+            )
+          })}
+          <Button size="sm" icon={<Plus size={13} />} disabled={board.elements.length === 0} onClick={addLink}>Add prototype link{el ? ' from selected' : ''}</Button>
           <div className="stu-hint">Shortcuts: ⌘Z undo, ⇧⌘Z redo, ⌘D duplicate, Delete remove (when not typing).</div>
         </div>
       </div>

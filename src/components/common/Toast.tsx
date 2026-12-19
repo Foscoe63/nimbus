@@ -1,6 +1,7 @@
 import { useEffect, useSyncExternalStore, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { AlertTriangle, CheckCircle2, Info, X, XCircle } from 'lucide-react'
+import { useT } from '../../lib/i18n/useT'
 
 export type ToastKind = 'info' | 'success' | 'warning' | 'error'
 export interface ToastOptions {
@@ -41,24 +42,25 @@ const ICON: Record<ToastKind, ReactNode> = {
   error: <XCircle size={16} />
 }
 
-function ToastCard({ t, persist }: { t: ToastItem; persist: boolean }) {
+function ToastCard({ t: item, persist }: { t: ToastItem; persist: boolean }) {
+  const t = useT()
   useEffect(() => {
-    const ms = t.duration ?? 5000
+    const ms = item.duration ?? 5000
     if (persist || ms <= 0) return
-    const timer = setTimeout(() => dismissToast(t.id), ms)
+    const timer = setTimeout(() => dismissToast(item.id), ms)
     return () => clearTimeout(timer)
-  }, [t.id, t.duration, persist])
+  }, [item.id, item.duration, persist])
   return (
-    <div className={'nb-toast nb-toast-' + t.kind} role={t.kind === 'error' ? 'alert' : 'status'}>
-      <span className="nb-toast-icon">{ICON[t.kind]}</span>
+    <div className={'nb-toast nb-toast-' + item.kind} role={item.kind === 'error' ? 'alert' : 'status'}>
+      <span className="nb-toast-icon">{ICON[item.kind]}</span>
       <div className="nb-toast-text">
-        <div className="nb-toast-title">{t.title}</div>
-        {t.body != null && <div className="nb-toast-body">{t.body}</div>}
-        {t.action && (
-          <button type="button" className="nb-toast-action" onClick={() => { t.action?.onClick(); dismissToast(t.id) }}>{t.action.label}</button>
+        <div className="nb-toast-title">{item.title}</div>
+        {item.body != null && <div className="nb-toast-body">{item.body}</div>}
+        {item.action && (
+          <button type="button" className="nb-toast-action" onClick={() => { item.action?.onClick(); dismissToast(item.id) }}>{item.action.label}</button>
         )}
       </div>
-      <button type="button" className="nb-toast-close" aria-label="Dismiss" onClick={() => dismissToast(t.id)}><X size={14} /></button>
+      <button type="button" className="nb-toast-close" aria-label={t('common.dismiss')} onClick={() => dismissToast(item.id)}><X size={14} /></button>
     </div>
   )
 }

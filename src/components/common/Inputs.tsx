@@ -1,5 +1,6 @@
 import { forwardRef, type InputHTMLAttributes, type ReactNode, type Ref, type TextareaHTMLAttributes } from 'react'
 import { Search, X } from 'lucide-react'
+import { useT } from '../../lib/i18n/useT'
 
 export interface SearchInputProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 'onChange' | 'value' | 'size'> {
   value: string
@@ -15,7 +16,8 @@ export interface SearchInputProps extends Omit<InputHTMLAttributes<HTMLInputElem
 }
 
 /** Magnifier + input + clear button. onChange gives the string. Esc clears when non-empty. */
-export function SearchInput({ value, onChange, hint, trailing, size = 'md', inputRef, variant = 'filled', className, placeholder = 'Search', onKeyDown, ...rest }: SearchInputProps) {
+export function SearchInput({ value, onChange, hint, trailing, size = 'md', inputRef, variant = 'filled', className, placeholder, onKeyDown, ...rest }: SearchInputProps) {
+  const t = useT()
   return (
     <div className={'nb-search nb-search-' + size + ' nb-search-' + variant + ' ' + (className || '')}>
       <Search size={size === 'sm' ? 14 : 16} className="nb-search-icon" aria-hidden />
@@ -24,7 +26,7 @@ export function SearchInput({ value, onChange, hint, trailing, size = 'md', inpu
         ref={inputRef}
         type="text"
         value={value}
-        placeholder={placeholder}
+        placeholder={placeholder ?? t('common.searchPlaceholder')}
         aria-label={rest['aria-label'] ?? placeholder}
         spellCheck={false}
         autoComplete="off"
@@ -35,7 +37,7 @@ export function SearchInput({ value, onChange, hint, trailing, size = 'md', inpu
         }}
       />
       {value ? (
-        <button type="button" className="nb-search-clear" aria-label="Clear search" onMouseDown={(e) => e.preventDefault()} onClick={() => onChange('')}>
+        <button type="button" className="nb-search-clear" aria-label={t('common.clearSearch')} onMouseDown={(e) => e.preventDefault()} onClick={() => onChange('')}>
           <X size={14} />
         </button>
       ) : hint ? (

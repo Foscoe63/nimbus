@@ -6,6 +6,7 @@ import type { AppConfig } from '../../shared/types'
 import type { MenuAction } from '../../shared/shortcuts'
 import { getConfigSync } from '../store'
 import { log } from './log'
+import { RENDERER_HOST, RENDERER_SCHEME, rendererUrl } from '../main/rendererProtocol'
 
 export interface UiState {
   sidebarOpen: boolean
@@ -35,7 +36,8 @@ export function rendererTarget(query?: Record<string, string>): { url?: string; 
     for (const [k, v] of Object.entries(query || {})) u.searchParams.set(k, v)
     return { url: u.toString() }
   }
-  return { file: path.join(__dirname, '../renderer/index.html'), query }
+  // Packaged renderer is served over the privileged nimbus-ui:// scheme (no file:// privileges needed).
+  return { url: rendererUrl(query) }
 }
 
 export function loadRenderer(win: BrowserWindow, query?: Record<string, string>): Promise<void> {
@@ -108,6 +110,11 @@ export function isAllowedAppNavigation(win: BrowserWindow, rawUrl: string): bool
     if (isDev && process.env.ELECTRON_RENDERER_URL) {
       const dev = new URL(process.env.ELECTRON_RENDERER_URL)
       if (u.origin === dev.origin) return true
+    }
+    if (u.protocol === RENDERER_SCHEME + ':') {
+      if (u.hostname !== RENDERER_HOST) return false
+      // Same bundled renderer document on the custom scheme (query/hash changes are fine).
+      return cur.protocol === RENDERER_SCHEME + ':' && u.origin === cur.origin && u.pathname === cur.pathname
     }
     if (u.protocol !== 'file:') return false
     // Same local renderer document (query/hash changes are fine); a guest webview is handled separately.

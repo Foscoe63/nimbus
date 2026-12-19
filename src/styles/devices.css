@@ -52,3 +52,14 @@
 /* iOS pane opts into vertical scrolling when the extra device sections are shown. */
 .cd-sim.cd-sim-ios { overflow-y: auto; }
 .cd-sim.cd-sim-ios .cd-sim-screen-wrap { flex: 1 0 240px; }
+
+/* Android SDK setup / verified bootstrap */
+.cd-and-setup { background: rgba(245, 176, 65, .06); }
+.cd-and-license { font-size: 12px; line-height: 1.45; color: var(--c-muted); }
+.cd-and-license .nb-check-label { white-space: normal; }
+.cd-and-progress { height: 6px; border-radius: 999px; background: rgba(127, 127, 127, .18); overflow: hidden; }
+.cd-and-progress-bar { height: 100%; background: var(--c-accent, #6ea8fe); border-radius: 999px; transition: width .2s ease; }
+.cd-and-missing { color: var(--c-danger); }
+.cd-and-hash { font-size: 10.5px; word-break: break-all; }
+.cd-and-setup .cd-dev-kv { align-items: flex-start; flex-wrap: wrap; }
+.cd-and-setup .cd-dev-kv code { word-break: break-all; }

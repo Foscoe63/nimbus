@@ -5,6 +5,8 @@ import { layoutBridge } from './layout'
 import { devicesApi } from './devices'
 import { watchApi } from './watch'
 import { artifactLibsApi } from './artifactLibs'
+import { artifactsRuntimeApi } from './artifactsRuntime'
+import { projectFilesApi } from './projectFiles'
 
 const uid = (): string => Date.now().toString(36) + Math.random().toString(36).slice(2, 8)
 const invoke = <T = unknown>(channel: string, ...args: unknown[]): Promise<T> => ipcRenderer.invoke(channel, ...args) as Promise<T>
@@ -33,6 +35,8 @@ ipcRenderer.on('extension:install-request', (_e, req) => {
 
 const api: NimbusApi = {
   ...artifactLibsApi,
+  ...artifactsRuntimeApi,
+  ...projectFilesApi,
   // ---- config / data ----
   getConfig: () => invoke('config:get'),
   saveConfig: (cfg) => invoke('config:set', cfg),

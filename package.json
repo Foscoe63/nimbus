@@ -43,6 +43,7 @@
     "sucrase": "^3.35.1"
   },
   "devDependencies": {
+    "@electron/fuses": "^1.8.0",
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",

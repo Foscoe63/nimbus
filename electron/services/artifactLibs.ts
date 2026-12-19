@@ -172,6 +172,8 @@ export interface ArtifactPreviewDoc {
   html: string
   baseDir?: string
   title?: string
+  /** Artifact id (folder id) this preview belongs to; enables scoped blob assets and device permissions. */
+  artifactId?: string
   createdAt: number
 }
 
@@ -179,7 +181,7 @@ const previews = new Map<string, ArtifactPreviewDoc>()
 const PREVIEW_MAX = 96
 const PREVIEW_ASSET_MAX = 12 * 1024 * 1024
 
-export function registerArtifactPreview(input: { html?: string; baseDir?: string; title?: string }): string {
+export function registerArtifactPreview(input: { html?: string; baseDir?: string; title?: string; artifactId?: string }): string {
   const html = String(input?.html ?? '')
   if (!html) throw new Error('Preview HTML is required')
   const token = crypto.randomBytes(16).toString('hex')
@@ -190,7 +192,12 @@ export function registerArtifactPreview(input: { html?: string; baseDir?: string
       if (fs.statSync(dir).isDirectory()) baseDir = dir
     } catch { baseDir = undefined }
   }
-  previews.set(token, { token, html, baseDir, title: input?.title ? String(input.title).slice(0, 200) : undefined, createdAt: Date.now() })
+  let artifactId: string | undefined
+  if (input?.artifactId) {
+    const raw = String(input.artifactId).trim()
+    if (/^[A-Za-z0-9_-]{1,100}$/.test(raw)) artifactId = raw
+  }
+  previews.set(token, { token, html, baseDir, title: input?.title ? String(input.title).slice(0, 200) : undefined, artifactId, createdAt: Date.now() })
   while (previews.size > PREVIEW_MAX) {
     const oldest = previews.keys().next().value as string | undefined
     if (!oldest) break

@@ -13,7 +13,7 @@ import { convMenuItems } from './convMenu'
 import { LINKS } from './links'
 import { ARTIFACT_KIND_META, artifactCreateMenuItem } from './artifactMeta'
 import { ArtifactRenameModal } from './DesignPage'
-import { makeT, resolveLocale } from '../../lib/i18n'
+import { getT, makeT, resolveLocale } from '../../lib/i18n'
 
 export type PageId = 'library' | 'explore' | 'design' | null
 
@@ -133,6 +133,7 @@ function ConvRow(p: {
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(c.title)
   const input = useRef<HTMLInputElement>(null)
+  const tr = getT()
   useEffect(() => {
     if (editing) { input.current?.focus(); input.current?.select() }
   }, [editing])
@@ -175,7 +176,7 @@ function ConvRow(p: {
           ref={input}
           className="sb-rename"
           value={draft}
-          aria-label="Rename conversation"
+          aria-label={tr('sidebar.renameConversation')}
           onChange={(e) => setDraft(e.target.value)}
           onClick={(e) => e.stopPropagation()}
           onBlur={commit}
@@ -302,9 +303,9 @@ export function Sidebar(p: SidebarProps) {
     p.onSidebarWidthCommit(SIDEBAR_DEFAULT_W)
   }
   const code = p.mode === 'code'
-  const name = p.config.profile.name.trim() || 'You'
-  const shortcuts = p.config.desktop.shortcuts
   const tr = makeT(resolveLocale(p.config.desktop.locale ?? ''))
+  const name = p.config.profile.name.trim() || tr('sidebar.you')
+  const shortcuts = p.config.desktop.shortcuts
   const list = code ? p.codeSessions : p.chats
   const pinned = list.filter((c) => c.pinned).sort((a, b) => b.updatedAt - a.updatedAt)
   const pinnedArtifacts = code ? [] : p.artifacts.filter((a) => a.pinned).sort((x, y) => y.updatedAt - x.updatedAt)
@@ -316,13 +317,13 @@ export function Sidebar(p: SidebarProps) {
     artifactCreateMenuItem('app', p.templates, createArtifact),
     artifactCreateMenuItem('website', p.templates, createArtifact),
     artifactCreateMenuItem('tool', p.templates, createArtifact),
-    { id: 'routine', label: 'Routine', icon: <Clock size={16} />, onSelect: p.onOpenScheduled },
-    { id: 'design', label: 'Design', icon: <Palette size={16} />, onSelect: p.onOpenDesign },
-    { id: 'project', label: 'Project', icon: <FolderGit2 size={16} />, onSelect: p.onNewProject },
+    { id: 'routine', label: tr('sidebar.routine'), icon: <Clock size={16} />, onSelect: p.onOpenScheduled },
+    { id: 'design', label: tr('sidebar.design'), icon: <Palette size={16} />, onSelect: p.onOpenDesign },
+    { id: 'project', label: tr('sidebar.project'), icon: <FolderGit2 size={16} />, onSelect: p.onNewProject },
     { id: 'sep-more', type: 'separator' },
     {
       id: 'more',
-      label: 'More',
+      label: tr('sidebar.more'),
       icon: <Ellipsis size={16} />,
       submenu: [
         artifactCreateMenuItem('doc', p.templates, createArtifact),
@@ -331,7 +332,7 @@ export function Sidebar(p: SidebarProps) {
         artifactCreateMenuItem('data', p.templates, createArtifact),
         artifactCreateMenuItem('whiteboard', p.templates, createArtifact),
         { id: 'sep-tpl', type: 'separator' },
-        { id: 'manage-templates', label: 'Manage templates', icon: <Settings2 size={16} />, onSelect: p.onManageTemplates }
+        { id: 'manage-templates', label: tr('sidebar.manageTemplates'), icon: <Settings2 size={16} />, onSelect: p.onManageTemplates }
       ]
     }
   ]
@@ -361,7 +362,7 @@ export function Sidebar(p: SidebarProps) {
       providers: Object.fromEntries(Object.entries(c.providers).map(([id, pc]) => [id, { ...pc, apiKey: '' }]))
     }))
     setLogoutOpen(false)
-    toast({ title: 'Logged out', body: 'Your profile name and provider API keys were cleared from this Mac.', kind: 'success' })
+    toast({ title: tr('sidebar.loggedOut'), body: tr('sidebar.loggedOutBody'), kind: 'success' })
   }
   const sendFeedback = (): void => {
     const text = feedbackText.trim()
@@ -371,45 +372,45 @@ export function Sidebar(p: SidebarProps) {
       'Nimbus feedback (v' + appVersion + ')\n\n' + text + '\n'
     ).then((where) => {
       if (where) {
-        toast({ title: 'Feedback saved', body: where, kind: 'success' })
+        toast({ title: tr('sidebar.feedbackSaved'), body: where, kind: 'success' })
         setFeedbackText('')
         setFeedbackOpen(false)
       }
-    }).catch(() => toast({ title: 'Could not save feedback', kind: 'error' }))
+    }).catch(() => toast({ title: tr('sidebar.couldNotSaveFeedback'), kind: 'error' }))
   }
 
   const account: MenuItem[] = [
     { id: 'settings', label: tr('sidebar.settings'), icon: <Settings size={16} />, shortcut: accelFor('settings', shortcuts), onSelect: () => p.onOpenSettings() },
     {
-      id: 'usage', label: 'Usage', icon: <BarChart3 size={16} />,
-      badge: <span className="nb-muted">{formatTokens(usage7d)} tokens · 7d</span>,
+      id: 'usage', label: tr('sidebar.usage'), icon: <BarChart3 size={16} />,
+      badge: <span className="nb-muted">{tr('sidebar.usageTokens', { tokens: formatTokens(usage7d) })}</span>,
       onSelect: () => p.onOpenSettings('usage')
     },
     {
       id: 'help',
-      label: 'Help',
+      label: tr('sidebar.help'),
       icon: <HelpCircle size={16} />,
       submenu: [
-        { id: 'kbd', label: 'Keyboard Shortcuts', icon: <Keyboard size={15} />, shortcut: accelFor('keyboard-shortcuts', shortcuts), onSelect: () => p.onOpenSettings('desktop/shortcuts') },
-        { id: 'changelog', label: 'View Changelog', icon: <FileClock size={15} />, onSelect: () => setChangelogOpen(true) },
-        { id: 'logs', label: 'Show Logs in Finder', icon: <FolderOpen size={15} />, onSelect: showLogs },
-        { id: 'support', label: 'Get Support', icon: <LifeBuoy size={15} />, badge: <ExternalLink size={13} className="nb-muted" />, onSelect: () => void api.openExternal(LINKS.support) }
+        { id: 'kbd', label: tr('sidebar.keyboardShortcuts'), icon: <Keyboard size={15} />, shortcut: accelFor('keyboard-shortcuts', shortcuts), onSelect: () => p.onOpenSettings('desktop/shortcuts') },
+        { id: 'changelog', label: tr('sidebar.viewChangelog'), icon: <FileClock size={15} />, onSelect: () => setChangelogOpen(true) },
+        { id: 'logs', label: tr('sidebar.showLogs'), icon: <FolderOpen size={15} />, onSelect: showLogs },
+        { id: 'support', label: tr('sidebar.getSupport'), icon: <LifeBuoy size={15} />, badge: <ExternalLink size={13} className="nb-muted" />, onSelect: () => void api.openExternal(LINKS.support) }
       ]
     },
-    { id: 'feedback', label: 'Send feedback', icon: <MessageSquare size={16} />, onSelect: () => setFeedbackOpen(true) },
+    { id: 'feedback', label: tr('sidebar.sendFeedback'), icon: <MessageSquare size={16} />, onSelect: () => setFeedbackOpen(true) },
     {
-      id: 'newlook', label: 'New look', icon: <Sparkles size={16} />,
-      badge: <span className="nb-muted">Beta</span>,
+      id: 'newlook', label: tr('sidebar.newLook'), icon: <Sparkles size={16} />,
+      badge: <span className="nb-muted">{tr('sidebar.beta')}</span>,
       checked: newLook, keepOpen: true,
       onSelect: () => setNewLook(!newLook)
     },
-    { id: 'oldlook', label: 'Back to the old look', icon: <Clock size={16} />, disabled: !newLook, onSelect: () => setNewLook(false) },
+    { id: 'oldlook', label: tr('sidebar.backToOldLook'), icon: <Clock size={16} />, disabled: !newLook, onSelect: () => setNewLook(false) },
     { id: 'sep1', type: 'separator' },
-    { id: 'upgrade', label: 'Upgrade plan', icon: <Sparkles size={16} />, onSelect: () => p.onOpenSettings('providers') },
-    { id: 'apps', label: 'Get apps and extensions', icon: <LayoutGrid size={16} />, onSelect: () => p.onOpenSettings('plugins') },
-    { id: 'keys', label: 'Get API keys', icon: <KeyRound size={16} />, badge: <ExternalLink size={13} className="nb-muted" />, onSelect: () => p.onOpenSettings('providers') },
+    { id: 'upgrade', label: tr('sidebar.upgradePlan'), icon: <Sparkles size={16} />, onSelect: () => p.onOpenSettings('providers') },
+    { id: 'apps', label: tr('sidebar.getAppsAndExtensions'), icon: <LayoutGrid size={16} />, onSelect: () => p.onOpenSettings('plugins') },
+    { id: 'keys', label: tr('sidebar.getApiKeys'), icon: <KeyRound size={16} />, badge: <ExternalLink size={13} className="nb-muted" />, onSelect: () => p.onOpenSettings('providers') },
     { id: 'sep2', type: 'separator' },
-    { id: 'logout', label: 'Log out', icon: <LogOut size={16} />, danger: true, onSelect: () => setLogoutOpen(true) }
+    { id: 'logout', label: tr('sidebar.logOut'), icon: <LogOut size={16} />, danger: true, onSelect: () => setLogoutOpen(true) }
   ]
 
   const rowProps = {
@@ -422,7 +423,7 @@ export function Sidebar(p: SidebarProps) {
   }
 
   return (
-    <aside className="sb" aria-label="Sidebar">
+    <aside className="sb" aria-label={tr('sidebar.sidebar')}>
       <div className="sb-inner">
         <div className="sb-top">
           <Row icon={<SquarePen size={17} />} label={tr(code ? 'sidebar.newSession' : 'sidebar.newChat')} active={!p.page && p.activeId === null} onClick={p.onNew} />
@@ -440,7 +441,7 @@ export function Sidebar(p: SidebarProps) {
           />
         </div>
 
-        <nav className="sb-scroll" aria-label={code ? 'Sessions' : 'Conversations'}>
+        <nav className="sb-scroll" aria-label={code ? tr('sidebar.sessions') : tr('sidebar.conversations')}>
           {!code ? (
             <section>
               <div className="sb-heading-row">
@@ -507,7 +508,7 @@ export function Sidebar(p: SidebarProps) {
                   <h3 className="sb-heading">{tr('sidebar.recents')}</h3>
                   <IconButton label={tr('sidebar.newChat')} icon={<Plus size={14} />} tooltip={false} onClick={p.onNew} />
                 </div>
-                {recents.length === 0 && <div className="sb-empty">No chats yet</div>}
+                {recents.length === 0 && <div className="sb-empty">{tr('sidebar.noChatsYet')}</div>}
                 {recents.slice(0, RECENTS_LIMIT).map((c) => (
                   <ConvRow key={c.id} conv={c} active={c.id === p.activeId && !p.page} streaming={p.streamingIds.has(c.id)} {...rowProps} />
                 ))}
@@ -535,7 +536,7 @@ export function Sidebar(p: SidebarProps) {
                 <span className="sb-avatar" aria-hidden="true" data-sensitive>{name[0].toUpperCase()}</span>
                 <span className="sb-label nb-truncate">
                   <span data-sensitive>{name}</span>
-                  <span className="sb-sub"> · Local</span>
+                  <span className="sb-sub"> · {tr('sidebar.local')}</span>
                 </span>
                 <ChevronDown size={13} className="sb-sub" />
               </button>
@@ -548,7 +549,7 @@ export function Sidebar(p: SidebarProps) {
           className={'sb-resize' + (resizing ? ' is-active' : '')}
           role="separator"
           aria-orientation="vertical"
-          aria-label="Resize sidebar"
+          aria-label={tr('sidebar.resize')}
           aria-valuemin={SIDEBAR_MIN_W}
           aria-valuemax={SIDEBAR_MAX_W}
           aria-valuenow={clampSidebarWidth(p.sidebarWidth)}
@@ -561,42 +562,42 @@ export function Sidebar(p: SidebarProps) {
           onKeyDown={onResizeKey}
         />
       )}
-      <Modal open={feedbackOpen} onClose={() => setFeedbackOpen(false)} title="Send feedback" width={520}>
+      <Modal open={feedbackOpen} onClose={() => setFeedbackOpen(false)} title={tr('sidebar.sendFeedback')} width={520}>
         <div className="np">
-          <label className="np-folder-label" htmlFor="nimbus-feedback-text">What should we know? This saves a feedback file you can send to support.</label>
+          <label className="np-folder-label" htmlFor="nimbus-feedback-text">{tr('sidebar.feedbackLabel')}</label>
           <textarea
             id="nimbus-feedback-text"
             className="nb-input"
             style={{ minHeight: 140, width: '100%', resize: 'vertical' }}
-            placeholder="Tell us what worked, what didn't, or what you'd like changed…"
+            placeholder={tr('sidebar.feedbackPlaceholder')}
             value={feedbackText}
             onChange={(e) => setFeedbackText(e.target.value)}
             data-autofocus
           />
           <div className="np-actions">
-            <button type="button" className="nb-btn nb-btn-md nb-btn-default" onClick={() => setFeedbackOpen(false)}>Cancel</button>
-            <button type="button" className="nb-btn nb-btn-md nb-btn-primary" disabled={!feedbackText.trim()} onClick={sendFeedback}>Save feedback</button>
+            <button type="button" className="nb-btn nb-btn-md nb-btn-default" onClick={() => setFeedbackOpen(false)}>{tr('sidebar.cancel')}</button>
+            <button type="button" className="nb-btn nb-btn-md nb-btn-primary" disabled={!feedbackText.trim()} onClick={sendFeedback}>{tr('sidebar.saveFeedback')}</button>
           </div>
         </div>
       </Modal>
-      <Modal open={changelogOpen} onClose={() => setChangelogOpen(false)} title={"What's new in Nimbus " + appVersion} width={560}>
+      <Modal open={changelogOpen} onClose={() => setChangelogOpen(false)} title={tr('sidebar.whatsNewTitle', { version: appVersion })} width={560}>
         <div style={{ maxHeight: 460, overflowY: 'auto', lineHeight: 1.55, fontSize: 'var(--fs-base)' }}>
           <p style={{ marginTop: 0 }}><strong>{appVersion}</strong></p>
           <ul style={{ margin: '0 0 12px', paddingLeft: 20 }}>
-            <li>Model picker provider sections are now collapsible in Chat and Code — click a heading to fold it away; your choice is remembered.</li>
-            <li>Account menu rebuilt: Settings, live 7-day Usage, Help (shortcuts, changelog, logs, support), feedback, the New look (Beta) toggle, and log out.</li>
-            <li>Google connectors: sign in with Google (Gmail, Calendar, Sheets, Docs and Drive) from Settings → Plugins → Google connectors.</li>
-            <li>Providers: LM Studio, Ollama, oMLX, OpenCode, OpenRouter, Custom, and Anthropic — with prompt caching where supported.</li>
-            <li>Plugins page: colored tiles and icons for Local plugins, Connectors, Skills, and Agents.</li>
+            <li>{tr('sidebar.changelog1')}</li>
+            <li>{tr('sidebar.changelog2')}</li>
+            <li>{tr('sidebar.changelog3')}</li>
+            <li>{tr('sidebar.changelog4')}</li>
+            <li>{tr('sidebar.changelog5')}</li>
           </ul>
-          <p className="nb-muted" style={{ marginBottom: 0 }}>Earlier builds added Chat + Code modes, agents/subagents, MCP servers, routines, themes including the coffee set, resizable sidebars, and the iOS Simulator pane.</p>
+          <p className="nb-muted" style={{ marginBottom: 0 }}>{tr('sidebar.earlierBuilds')}</p>
         </div>
       </Modal>
       <ConfirmDialog
         open={logoutOpen}
-        title="Log out of Nimbus?"
-        description="This clears your profile name and every provider API key stored on this Mac. Conversations, settings, and model choices stay put — you'll just need to paste keys back in Settings → Providers to use cloud models again."
-        confirmLabel="Log out"
+        title={tr('sidebar.logoutTitle')}
+        description={tr('sidebar.logoutDescription')}
+        confirmLabel={tr('sidebar.logOut')}
         danger
         onConfirm={doLogout}
         onCancel={() => setLogoutOpen(false)}

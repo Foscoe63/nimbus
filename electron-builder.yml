@@ -7,6 +7,7 @@ directories:
 files:
   - out/**/*
   - package.json
+  - '!**/*.map'
   - '!node_modules/chart.js/**'
   - '!node_modules/gridjs/**'
   - '!node_modules/mermaid/**'
@@ -28,6 +29,17 @@ extraResources:
     to: workers
     filter:
       - '**/*.cjs'
+afterPack: scripts/after-pack.cjs
+# Fuses are flipped by electron-builder right after afterPack and before code signing.
+# Keep in sync with REQUIRED_FUSES in scripts/verify-release.cjs.
+electronFuses:
+  runAsNode: false
+  enableCookieEncryption: true
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  enableEmbeddedAsarIntegrityValidation: true
+  onlyLoadAppFromAsar: true
+  grantFileProtocolExtraPrivileges: false
 afterSign: scripts/notarize.cjs
 fileAssociations:
   - ext: skill

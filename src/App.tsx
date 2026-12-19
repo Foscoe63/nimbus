@@ -4,7 +4,7 @@ import { accelFor, type MenuAction } from '../shared/shortcuts'
 import type { AppConfig, AppMode, ArtifactInfo, ArtifactKind, ArtifactTemplateInfo, Attachment, Conversation, Effort, PermissionMode, Project, RoutineInfo } from './lib/types'
 import { PROVIDERS_INFO } from './lib/providers'
 import { applyAppearance, watchSystemAppearance } from './lib/appearance'
-import { setActiveLocale } from './lib/i18n'
+import { applyDocumentLocale, setActiveLocale } from './lib/i18n'
 import { ConfirmDialog, ToastHost, toast } from './components/common'
 import { SettingsModal } from './components/settings'
 import { ErrorBoundary } from './components/common/ErrorBoundary'
@@ -17,10 +17,12 @@ import { parseChatSlash, resolveChatSkill, runChatSlashCommand, type ChatSlashHa
 import { useSkills } from './components/code/hooks'
 import { ARTIFACT_KIND_META, DesignPage, ExplorePage, FindBar, LibraryPage, ManageTemplatesModal, NewProjectModal, QuickEntry, RoutineDialog, Sidebar, TitleBar, clampSidebarWidth, convMenuItems, notifyUser, SearchModal, type RoutineCreateInput, type RoutineTemplate } from './components/shell'
 import { ExtensionInstallModal } from './components/shell/ExtensionInstallModal'
+import { WatchHud } from './components/shell/WatchHud'
 import type { FindSignal, PageId, ProjectDraft } from './components/shell'
 
 
 const isQuick = new URLSearchParams(window.location.search).get('view') === 'quick'
+const isWatchHud = new URLSearchParams(window.location.search).get('view') === 'watch-hud'
 
 interface Loc {
   mode: AppMode
@@ -48,7 +50,7 @@ function orderForCycling(list: Conversation[]): Conversation[] {
 }
 
 export default function App() {
-  return isQuick ? <QuickEntry /> : <MainWindow />
+  return isWatchHud ? <WatchHud /> : isQuick ? <QuickEntry /> : <MainWindow />
 }
 
 function MainWindow() {
@@ -370,9 +372,9 @@ function MainWindow() {
   }, [conversations, go])
 
   // ---------------------------------------------------------------- appearance
-  useEffect(() => { setActiveLocale(config?.desktop.locale ?? '') }, [config?.desktop.locale])
+  useEffect(() => { setActiveLocale(config?.desktop.locale ?? ''); applyDocumentLocale(config?.desktop.locale ?? '') }, [config?.desktop.locale])
   useEffect(() => {
-    const onLang = (): void => setActiveLocale(configRef.current?.desktop.locale ?? '')
+    const onLang = (): void => { setActiveLocale(configRef.current?.desktop.locale ?? ''); applyDocumentLocale(configRef.current?.desktop.locale ?? '') }
     window.addEventListener('languagechange', onLang)
     return () => window.removeEventListener('languagechange', onLang)
   }, [])

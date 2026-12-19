@@ -3,6 +3,7 @@ import { ArrowLeft, ChevronDown, ChevronRight, Eraser, Keyboard, Pencil, RotateC
 import { Button, IconButton, Kbd, Row, SearchInput, Toggle, formatAccelerator, parseAcceleratorFromEvent, useEscape } from '../../common'
 import { SHORTCUTS, SHORTCUT_BY_ID, accelFor, type ShortcutDef } from '../../../../shared/shortcuts'
 import { Notice, type PageCtx } from '../kit'
+import { useT } from '../../../lib/i18n/useT'
 
 const GROUPS: ShortcutDef['group'][] = ['General', 'Navigation', 'Panes', 'Sessions', 'Editing', 'Window', 'Help']
 const MODS = new Set(['commandorcontrol', 'cmdorctrl', 'command', 'cmd', 'control', 'ctrl', 'alt', 'option', 'shift', 'super', 'meta'])
@@ -26,6 +27,7 @@ const hasModifier = (a: string) => /(commandorcontrol|control|alt|shift|super)\+
 const isFnKey = (a: string) => /(^|\+)F([1-9]|1\d|2[0-4])$/i.test(a)
 
 export function ShortcutsPage({ ctx }: { ctx: PageCtx }) {
+  const t = useT()
   const overrides = ctx.config.desktop.shortcuts
   const [q, setQ] = useState('')
   const [changedOnly, setChangedOnly] = useState(false)
@@ -62,7 +64,7 @@ export function ShortcutsPage({ ctx }: { ctx: PageCtx }) {
       const accel = parseAcceleratorFromEvent(e)
       if (!accel) return // only modifiers so far
       if (!hasModifier(accel) && !isFnKey(accel) && recId !== 'stop-response') {
-        setWarn({ id: recId, msg: 'Include at least one modifier key (⌘, ⌃, ⌥ or ⇧), or use a function key.' })
+        setWarn({ id: recId, msg: t('settings.shortcuts.includeModifier') })
         return
       }
       const others = SHORTCUTS.filter((d) => d.id !== recId && canon(accelFor(d.id, ovr.current)) === canon(accel))
@@ -93,15 +95,15 @@ export function ShortcutsPage({ ctx }: { ctx: PageCtx }) {
           control={
             <div className="st-sc-ctl">
               {rec ? (
-                <span className="st-sc-rec" aria-live="polite">Press new shortcut… <span className="st-faint">Esc cancel · ⌫ clear</span></span>
+                <span className="st-sc-rec" aria-live="polite">{t('settings.shortcuts.pressNewShortcut')}{' '}<span className="st-faint">{t('settings.shortcuts.escCancelClear')}</span></span>
               ) : accel ? (
                 <Kbd accelerator={accel} />
               ) : (
-                <span className="st-faint">Not set</span>
+                <span className="st-faint">{t('settings.shortcuts.notSet')}</span>
               )}
-              {changed && !rec && <IconButton label="Reset to default" icon={<RotateCcw size={14} />} onClick={() => store({ [d.id]: d.accelerator })} />}
-              {accel && !rec && <IconButton className="st-sc-aux" label="Clear shortcut" icon={<Eraser size={14} />} onClick={() => store({ [d.id]: '' })} />}
-              <IconButton label={rec ? 'Stop recording' : 'Record a new shortcut'} icon={<Pencil size={14} />} active={rec} onClick={() => { setConflict(null); setWarn(null); setRecId(rec ? null : d.id) }} />
+              {changed && !rec && <IconButton label={t('settings.shortcuts.resetToDefault')} icon={<RotateCcw size={14} />} onClick={() => store({ [d.id]: d.accelerator })} />}
+              {accel && !rec && <IconButton className="st-sc-aux" label={t('settings.shortcuts.clearShortcut')} icon={<Eraser size={14} />} onClick={() => store({ [d.id]: '' })} />}
+              <IconButton label={rec ? t('settings.shortcuts.stopRecording') : t('settings.shortcuts.recordNewShortcut')} icon={<Pencil size={14} />} active={rec} onClick={() => { setConflict(null); setWarn(null); setRecId(rec ? null : d.id) }} />
             </div>
           }
         />
@@ -117,13 +119,12 @@ export function ShortcutsPage({ ctx }: { ctx: PageCtx }) {
                   for (const o of conflict.others) ch[o.id] = ''
                   store(ch)
                   setConflict(null)
-                }}>Replace</Button>
-                <Button size="sm" onClick={() => setConflict(null)}>Cancel</Button>
+                }}>{t('settings.shortcuts.replace')}</Button>
+                <Button size="sm" onClick={() => setConflict(null)}>{t('settings.shortcuts.cancel')}</Button>
               </>
             }
           >
-            <Kbd accelerator={conflict.accel} /> is already used by {conflict.others.map((o) => '“' + o.label + '”').join(', ')}. Replacing it will clear that shortcut.
-          </Notice>
+            <Kbd accelerator={conflict.accel} />{' '}{t('settings.shortcuts.isAlreadyUsedBy')}{' '}{conflict.others.map((o) => '“' + o.label + '”').join(', ')}{t('settings.shortcuts.replacingItWillClearThat')}{' '}</Notice>
         )}
       </div>
     )
@@ -139,29 +140,28 @@ export function ShortcutsPage({ ctx }: { ctx: PageCtx }) {
   return (
     <>
       <div className="st-crumb">
-        <IconButton label="Back to Desktop app" icon={<ArrowLeft size={16} />} onClick={() => ctx.goto('desktop')} />
-        <button type="button" className="st-crumb-link" onClick={() => ctx.goto('desktop')}>Desktop app</button>
+        <IconButton label={t('settings.shortcuts.backToDesktopApp')} icon={<ArrowLeft size={16} />} onClick={() => ctx.goto('desktop')} />
+        <button type="button" className="st-crumb-link" onClick={() => ctx.goto('desktop')}>{t('settings.shortcuts.desktopApp')}</button>
         <span className="st-crumb-sep">/</span>
-        <span className="st-crumb-cur">Keyboard shortcuts</span>
+        <span className="st-crumb-cur">{t('settings.shortcuts.keyboardShortcuts')}</span>
       </div>
 
       <div className="st-sc-bar">
-        <SearchInput variant="outlined" value={q} onChange={setQ} placeholder="Search shortcuts" data-autofocus />
+        <SearchInput variant="outlined" value={q} onChange={setQ} placeholder={t('settings.shortcuts.searchShortcuts')} data-autofocus />
         <button type="button" className={'st-chip' + (changedOnly ? ' is-on' : '')} aria-pressed={changedOnly} onClick={() => setChangedOnly((v) => !v)}>
-          <Keyboard size={15} /> Changed
-        </button>
-        {anyChanged && <Button size="sm" variant="ghost" icon={<RotateCcw size={13} />} onClick={() => { ctx.patch('desktop.shortcuts', {}); stop() }}>Reset all</Button>}
+          <Keyboard size={15} />{' '}{t('settings.shortcuts.changed')}{' '}</button>
+        {anyChanged && <Button size="sm" variant="ghost" icon={<RotateCcw size={13} />} onClick={() => { ctx.patch('desktop.shortcuts', {}); stop() }}>{t('settings.shortcuts.resetAll')}</Button>}
       </div>
 
       {(recRows.length > 0 || (showEnter && !changedOnly)) && (
         <section className="nb-section">
-          <div className="nb-section-head"><h3 className="nb-section-title">Recommended</h3></div>
+          <div className="nb-section-head"><h3 className="nb-section-title">{t('settings.shortcuts.recommended')}</h3></div>
           <div className="nb-section-rows">
             {showEnter && !changedOnly && (
               <Row
-                title="Enter starts a new line"
-                description={<>Send with <Kbd accelerator="CommandOrControl+Enter" /> instead.</>}
-                control={<Toggle checked={!ctx.config.desktop.enterSendsMessage} label="Enter starts a new line" onChange={(v) => ctx.patch('desktop.enterSendsMessage', !v)} />}
+                title={t('settings.shortcuts.enterStartsANewLine')}
+                description={<>{t('settings.shortcuts.sendWith')}{' '}<Kbd accelerator="CommandOrControl+Enter" /> {t('settings.shortcuts.instead')}</>}
+                control={<Toggle checked={!ctx.config.desktop.enterSendsMessage} label={t('settings.shortcuts.enterStartsANewLine')} onChange={(v) => ctx.patch('desktop.enterSendsMessage', !v)} />}
               />
             )}
             {recRows.map(rowFor)}
@@ -172,8 +172,7 @@ export function ShortcutsPage({ ctx }: { ctx: PageCtx }) {
       {groups.length > 0 && (
         <section className="nb-section">
           <button type="button" className="st-fold" aria-expanded={allOpen} onClick={() => setAllOpen((v) => !v)}>
-            {allOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />} All shortcuts
-          </button>
+            {allOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />}{' '}{t('settings.shortcuts.allShortcuts')}{' '}</button>
           {allOpen && groups.map(({ g, items }) => (
             <div key={g} className="st-sc-group">
               <h3 className="nb-section-title">{g}</h3>
@@ -183,7 +182,7 @@ export function ShortcutsPage({ ctx }: { ctx: PageCtx }) {
         </section>
       )}
 
-      {nothing && <div className="st-hint st-center">{changedOnly ? 'You haven’t changed any shortcuts.' : 'No shortcuts match “' + q + '”.'}</div>}
+      {nothing && <div className="st-hint st-center">{changedOnly ? t('settings.shortcuts.noChanged') : t('settings.shortcuts.noMatch', { query: q })}</div>}
     </>
   )
 }

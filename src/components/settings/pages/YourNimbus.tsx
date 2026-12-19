@@ -4,6 +4,7 @@ import { Badge, Button, EmptyState, IconButton, Modal, Section, TextArea, TextFi
 import { api, uid } from '../../../lib/api'
 import type { MemoryItem } from '../../../lib/types'
 import { DArea, Gate, SRow, errMsg, type PageCtx } from '../kit'
+import { useT } from '../../../lib/i18n/useT'
 
 /** Turn pasted text/markdown into one memory entry per bullet or line. */
 export function parseMemoryText(text: string): string[] {
@@ -20,6 +21,7 @@ export function parseMemoryText(text: string): string[] {
 }
 
 function ImportModal({ open, onClose, ctx }: { open: boolean; onClose(): void; ctx: PageCtx }) {
+  const t = useT()
   const [text, setText] = useState('')
   const existing = ctx.config.yourNimbus.memory.items
   const parsed = useMemo(() => {
@@ -36,20 +38,20 @@ function ImportModal({ open, onClose, ctx }: { open: boolean; onClose(): void; c
     const now = Date.now()
     const items: MemoryItem[] = parsed.map((t, i) => ({ id: uid() + i, text: t, createdAt: now }))
     ctx.patch('yourNimbus.memory.items', [...existing, ...items])
-    toast({ title: items.length + (items.length === 1 ? ' memory imported' : ' memories imported'), kind: 'success' })
+    toast({ title: t(items.length === 1 ? 'settings.yourNimbus.memoryImportedOne' : 'settings.yourNimbus.memoryImportedMany', { count: items.length }), kind: 'success' })
     setText('')
     onClose()
   }
   return (
-    <Modal open={open} onClose={onClose} title="Import memory" width={600} bodyScroll>
+    <Modal open={open} onClose={onClose} title={t('settings.yourNimbus.importMemory')} width={600} bodyScroll>
       <div className="st-mgr">
-        <p className="st-mgr-intro">Paste notes from another app or a Markdown list. Each bullet or line becomes one memory. Duplicates are skipped.</p>
-        <TextArea data-autofocus rows={9} value={text} onValueChange={setText} placeholder={'- Prefers TypeScript over JavaScript\n- Works on a Mac mini, uses pnpm\n- Likes short answers'} />
+        <p className="st-mgr-intro">{t('settings.yourNimbus.pasteNotesFromAnotherApp')}</p>
+        <TextArea data-autofocus rows={9} value={text} onValueChange={setText} placeholder={t('settings.yourNimbus.importPlaceholder')} />
         <div className="st-mgr-foot">
-          <span className="st-faint">{parsed.length ? parsed.length + ' new ' + (parsed.length === 1 ? 'memory' : 'memories') + ' found' : 'Nothing to import yet'}</span>
+          <span className="st-faint">{parsed.length ? t(parsed.length === 1 ? 'settings.yourNimbus.newMemoryFound' : 'settings.yourNimbus.newMemoriesFound', { count: parsed.length }) : t('settings.yourNimbus.nothingToImportYet')}</span>
           <span className="st-spacer" />
-          <Button onClick={onClose}>Cancel</Button>
-          <Button variant="primary" disabled={!parsed.length} onClick={doImport}>Import {parsed.length || ''}</Button>
+          <Button onClick={onClose}>{t('settings.yourNimbus.cancel')}</Button>
+          <Button variant="primary" disabled={!parsed.length} onClick={doImport}>{t('settings.yourNimbus.import')}{parsed.length ? ' ' + parsed.length : ''}</Button>
         </div>
       </div>
     </Modal>
@@ -57,6 +59,7 @@ function ImportModal({ open, onClose, ctx }: { open: boolean; onClose(): void; c
 }
 
 function MemoryList({ ctx }: { ctx: PageCtx }) {
+  const t = useT()
   const items = ctx.config.yourNimbus.memory.items
   const [draft, setDraft] = useState('')
   const [editing, setEditing] = useState<string | null>(null)
@@ -85,15 +88,15 @@ function MemoryList({ ctx }: { ctx: PageCtx }) {
       <div className="st-mgr-add">
         <TextField
           value={draft}
-          placeholder="Add something for Nimbus to remember…"
-          aria-label="New memory"
+          placeholder={t('settings.yourNimbus.addSomethingForNimbusTo')}
+          aria-label={t('settings.yourNimbus.newMemory')}
           onValueChange={setDraft}
           onKeyDown={(e) => { if (e.key === 'Enter') addItem() }}
         />
-        <Button variant="primary" icon={<Plus size={14} />} disabled={!draft.trim()} onClick={addItem}>Add</Button>
+        <Button variant="primary" icon={<Plus size={14} />} disabled={!draft.trim()} onClick={addItem}>{t('settings.yourNimbus.add')}</Button>
       </div>
       {items.length === 0 ? (
-        <EmptyState compact icon={<Brain size={22} />} title="Nothing remembered yet" description="Add notes here, or let Nimbus add them while you chat." />
+        <EmptyState compact icon={<Brain size={22} />} title={t('settings.yourNimbus.nothingRememberedYet')} description={t('settings.yourNimbus.addNotesHereOrLet')} />
       ) : (
         <ul className="st-mgr-list">
           {items.map((i) => (
@@ -110,14 +113,14 @@ function MemoryList({ ctx }: { ctx: PageCtx }) {
                       if (e.key === 'Escape') { e.stopPropagation(); setEditing(null) }
                     }}
                   />
-                  <IconButton label="Save" icon={<Check size={15} />} onClick={saveEdit} />
-                  <IconButton label="Cancel" icon={<X size={15} />} onClick={() => setEditing(null)} />
+                  <IconButton label={t('settings.yourNimbus.save')} icon={<Check size={15} />} onClick={saveEdit} />
+                  <IconButton label={t('settings.yourNimbus.cancel')} icon={<X size={15} />} onClick={() => setEditing(null)} />
                 </>
               ) : (
                 <>
                   <div className="st-mgr-text"><div className="st-mem-text">{i.text}</div></div>
-                  <IconButton label="Edit" icon={<Pencil size={14} />} onClick={() => { setEditing(i.id); setEditText(i.text) }} />
-                  <IconButton label="Delete" icon={<Trash2 size={14} />} danger onClick={() => remove(i.id)} />
+                  <IconButton label={t('settings.yourNimbus.edit')} icon={<Pencil size={14} />} onClick={() => { setEditing(i.id); setEditText(i.text) }} />
+                  <IconButton label={t('settings.yourNimbus.delete')} icon={<Trash2 size={14} />} danger onClick={() => remove(i.id)} />
                 </>
               )}
             </li>
@@ -129,53 +132,54 @@ function MemoryList({ ctx }: { ctx: PageCtx }) {
 }
 
 export function YourNimbusPage({ ctx }: { ctx: PageCtx }) {
+  const t = useT()
   const { config } = ctx
   const m = config.yourNimbus.memory
   const [importing, setImporting] = useState(false)
   const exportMemory = async () => {
     try {
       const where = await api.exportData('memory')
-      if (where) toast({ title: 'Memory exported', body: where, kind: 'success' })
+      if (where) toast({ title: t('settings.yourNimbus.memoryExported'), body: where, kind: 'success' })
     } catch (e) {
-      toast({ title: 'Export failed', body: errMsg(e), kind: 'error' })
+      toast({ title: t('settings.yourNimbus.exportFailed'), body: errMsg(e), kind: 'error' })
     }
   }
   const tg = (key: 'useMemory' | 'searchChats' | 'generateFromChats' | 'includeSensitive') => (v: boolean) => ctx.patch('yourNimbus.memory.' + key, v)
   return (
     <>
       <Gate text="instructions system prompt">
-        <Section title="Instructions" description="Nimbus keeps these in mind in every chat and Code session. They're added to the system prompt.">
+        <Section title={t('settings.yourNimbus.instructions')} description={t('settings.yourNimbus.nimbusKeepsTheseInMind')}>
           <DArea
             rows={6}
             value={config.yourNimbus.instructions}
-            placeholder="e.g. Keep replies short. I use TypeScript and prefer functional style."
-            aria-label="Instructions"
+            placeholder={t('settings.yourNimbus.eGKeepRepliesShort')}
+            aria-label={t('settings.yourNimbus.instructions')}
             onCommit={(v) => ctx.patch('yourNimbus.instructions', v)}
           />
         </Section>
       </Gate>
 
-      <Section title="Memory">
-        <SRow title="Use memory" description="Include your saved memories when Nimbus answers." control={<Toggle checked={m.useMemory} label="Use memory" onChange={tg('useMemory')} />} />
-        <SRow title="Search and reference chats" description="Let Nimbus look through your past chats for relevant details." control={<Toggle checked={m.searchChats} label="Search and reference chats" onChange={tg('searchChats')} />} />
-        <SRow title="Generate memory from chats" description="Let Nimbus save lasting details from your conversations to memory." control={<Toggle checked={m.generateFromChats} label="Generate memory from chats" onChange={tg('generateFromChats')} />} />
-        <SRow title="Include sensitive topics in memory" description="Allow details about things like health or beliefs to be saved." control={<Toggle checked={m.includeSensitive} label="Include sensitive topics in memory" onChange={tg('includeSensitive')} />} />
+      <Section title={t('settings.yourNimbus.memory')}>
+        <SRow title={t('settings.yourNimbus.useMemory')} description={t('settings.yourNimbus.includeYourSavedMemoriesWhen')} control={<Toggle checked={m.useMemory} label={t('settings.yourNimbus.useMemory')} onChange={tg('useMemory')} />} />
+        <SRow title={t('settings.yourNimbus.searchAndReferenceChats')} description={t('settings.yourNimbus.letNimbusLookThroughYour')} control={<Toggle checked={m.searchChats} label={t('settings.yourNimbus.searchAndReferenceChats')} onChange={tg('searchChats')} />} />
+        <SRow title={t('settings.yourNimbus.generateMemoryFromChats')} description={t('settings.yourNimbus.letNimbusSaveLastingDetails')} control={<Toggle checked={m.generateFromChats} label={t('settings.yourNimbus.generateMemoryFromChats')} onChange={tg('generateFromChats')} />} />
+        <SRow title={t('settings.yourNimbus.includeSensitiveTopicsInMemory')} description={t('settings.yourNimbus.allowDetailsAboutThingsLike')} control={<Toggle checked={m.includeSensitive} label={t('settings.yourNimbus.includeSensitiveTopicsInMemory')} onChange={tg('includeSensitive')} />} />
       </Section>
 
       <Section
-        title="Nimbus's memory"
-        description={m.items.length + (m.items.length === 1 ? ' item' : ' items') + ' · stored only on this Mac'}
+        title={t('settings.yourNimbus.nimbussMemory')}
+        description={t(m.items.length === 1 ? 'settings.yourNimbus.memoryCountOne' : 'settings.yourNimbus.memoryCountMany', { count: m.items.length })}
         action={
           <span className="st-inline-gap">
-            <Button size="sm" icon={<Upload size={13} />} onClick={() => setImporting(true)}>Import</Button>
-            <Button size="sm" icon={<Download size={13} />} onClick={exportMemory} disabled={!m.items.length}>Export</Button>
+            <Button size="sm" icon={<Upload size={13} />} onClick={() => setImporting(true)}>{t('settings.yourNimbus.import')}</Button>
+            <Button size="sm" icon={<Download size={13} />} onClick={exportMemory} disabled={!m.items.length}>{t('settings.yourNimbus.export')}</Button>
           </span>
         }
       >
         <Gate text="memory items add edit delete import export notes">
           <MemoryList ctx={ctx} />
         </Gate>
-        {!m.useMemory && m.items.length > 0 && <Badge variant="warning">Memory is off, so these aren't being used</Badge>}
+        {!m.useMemory && m.items.length > 0 && <Badge variant="warning">{t('settings.yourNimbus.memoryIsOffSoThese')}</Badge>}
       </Section>
       <ImportModal open={importing} onClose={() => setImporting(false)} ctx={ctx} />
     </>

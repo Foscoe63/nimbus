@@ -3,30 +3,29 @@ import { Folder, FolderOpen, Globe, Plus, X } from 'lucide-react'
 import { Button, EmptyState, IconButton, Modal, TextField, toast } from '../common'
 import { api } from '../../lib/api'
 import { basename, type PageCtx } from './kit'
+import { useT } from '../../lib/i18n/useT'
 
 /* Two small list managers opened from Code, Capabilities and Desktop app. */
 
 export function TrustedFoldersModal({ open, onClose, ctx }: { open: boolean; onClose(): void; ctx: PageCtx }) {
+  const t = useT()
   const list = ctx.config.code.trustedFolders
   const add = async () => {
     try {
       const p = await api.pickFolder()
       if (!p) return
-      if (list.includes(p)) { toast({ title: 'Already trusted', body: p }); return }
+      if (list.includes(p)) { toast({ title: t('settings.managers.alreadyTrusted'), body: p }); return }
       ctx.patch('code.trustedFolders', [...list, p])
     } catch (e) {
-      toast({ title: 'Could not open the folder picker', kind: 'error' })
+      toast({ title: t('settings.managers.couldNotOpenFolderPicker'), kind: 'error' })
     }
   }
   return (
-    <Modal open={open} onClose={onClose} title="Trusted folders" width={560} bodyScroll>
+    <Modal open={open} onClose={onClose} title={t('settings.managers.trustedFolders')} width={560} bodyScroll>
       <div className="st-mgr">
-        <p className="st-mgr-intro">
-          Nimbus can read and change files inside a trusted folder (and the folders inside it) without asking each time
-          when a Code session runs in Auto mode. Folders outside this list still ask first.
-        </p>
+        <p className="st-mgr-intro">{t('settings.managers.nimbusCanReadAndChange')}{' '}</p>
         {list.length === 0 ? (
-          <EmptyState compact icon={<Folder size={22} />} title="No trusted folders yet" description="Add a project folder you work in often." />
+          <EmptyState compact icon={<Folder size={22} />} title={t('settings.managers.noTrustedFoldersYet')} description={t('settings.managers.addAProjectFolderYou')} />
         ) : (
           <ul className="st-mgr-list">
             {list.map((p) => (
@@ -36,15 +35,15 @@ export function TrustedFoldersModal({ open, onClose, ctx }: { open: boolean; onC
                   <div className="st-mgr-name">{basename(p)}</div>
                   <div className="st-mgr-sub" title={p}>{p}</div>
                 </div>
-                <IconButton label="Show in Finder" icon={<FolderOpen size={15} />} onClick={() => void api.revealPath(p).catch(() => toast({ title: 'Folder not found', body: p, kind: 'warning' }))} />
-                <IconButton label="Remove" icon={<X size={15} />} danger onClick={() => ctx.patch('code.trustedFolders', list.filter((x) => x !== p))} />
+                <IconButton label={t('settings.managers.showInFinder')} icon={<FolderOpen size={15} />} onClick={() => void api.revealPath(p).catch(() => toast({ title: t('settings.managers.folderNotFound'), body: p, kind: 'warning' }))} />
+                <IconButton label={t('settings.managers.remove')} icon={<X size={15} />} danger onClick={() => ctx.patch('code.trustedFolders', list.filter((x) => x !== p))} />
               </li>
             ))}
           </ul>
         )}
         <div className="st-mgr-foot">
-          <Button variant="primary" icon={<Plus size={14} />} onClick={add}>Add folder…</Button>
-          <Button onClick={onClose}>Done</Button>
+          <Button variant="primary" icon={<Plus size={14} />} onClick={add}>{t('settings.managers.addFolder')}</Button>
+          <Button onClick={onClose}>{t('settings.managers.done')}</Button>
         </div>
       </div>
     </Modal>
@@ -61,56 +60,55 @@ export function normalizeSite(input: string): string | null {
 }
 
 export function AllowedSitesModal({ open, onClose, ctx }: { open: boolean; onClose(): void; ctx: PageCtx }) {
+  const t = useT()
   const list = ctx.config.capabilities.allowedSites
   const [draft, setDraft] = useState('')
   const [err, setErr] = useState('')
   const add = () => {
     const host = normalizeSite(draft)
-    if (!host) { setErr('Enter a site like example.com or *.example.com'); return }
-    if (list.includes(host)) { setErr('That site is already on the list'); return }
+    if (!host) { setErr(t('settings.managers.enterSiteLike')); return }
+    if (list.includes(host)) { setErr(t('settings.managers.siteAlreadyListed')); return }
     ctx.patch('capabilities.allowedSites', [...list, host])
     setDraft('')
     setErr('')
   }
   return (
-    <Modal open={open} onClose={onClose} title="Allowed websites" width={520} bodyScroll>
+    <Modal open={open} onClose={onClose} title={t('settings.managers.allowedWebsites')} width={520} bodyScroll>
       <div className="st-mgr">
-        <p className="st-mgr-intro">
-          When this list has sites on it, Nimbus's web tools only fetch from those sites. An empty list means any website is allowed.
-        </p>
+        <p className="st-mgr-intro">{t('settings.managers.whenThisListHasSites')}{' '}</p>
         <div className="st-mgr-add">
           <TextField
             data-autofocus
             value={draft}
-            placeholder="example.com"
+            placeholder={t('settings.managers.sitePlaceholder')}
             leading={<Globe size={15} />}
             error={err || undefined}
             onValueChange={(v) => { setDraft(v); setErr('') }}
             onKeyDown={(e) => { if (e.key === 'Enter') add() }}
           />
-          <Button variant="primary" onClick={add} disabled={!draft.trim()}>Add</Button>
+          <Button variant="primary" onClick={add} disabled={!draft.trim()}>{t('settings.managers.add')}</Button>
         </div>
         {list.length === 0 ? (
-          <EmptyState compact icon={<Globe size={22} />} title="Any website" description="No restrictions are set." />
+          <EmptyState compact icon={<Globe size={22} />} title={t('settings.managers.anyWebsite')} description={t('settings.managers.noRestrictionsAreSet')} />
         ) : (
           <ul className="st-mgr-list">
             {list.map((s) => (
               <li key={s} className="st-mgr-item">
                 <Globe size={16} className="st-mgr-icon" />
                 <div className="st-mgr-text"><div className="st-mgr-name">{s}</div></div>
-                <IconButton label={'Remove ' + s} icon={<X size={15} />} danger onClick={() => ctx.patch('capabilities.allowedSites', list.filter((x) => x !== s))} />
+                <IconButton label={t('settings.managers.removeSite', { site: s })} icon={<X size={15} />} danger onClick={() => ctx.patch('capabilities.allowedSites', list.filter((x) => x !== s))} />
               </li>
             ))}
           </ul>
         )}
-        <div className="st-mgr-foot"><Button onClick={onClose}>Done</Button></div>
+        <div className="st-mgr-foot"><Button onClick={onClose}>{t('settings.managers.done')}</Button></div>
       </div>
     </Modal>
   )
 }
 
-export function siteSummary(list: string[]): string {
-  if (!list.length) return 'Any website'
+export function siteSummary(list: string[], t: (key: string, params?: Record<string, string | number>) => string): string {
+  if (!list.length) return t('settings.managers.anyWebsite')
   if (list.length <= 2) return list.join(', ')
-  return list.slice(0, 2).join(', ') + ' +' + (list.length - 2) + ' more'
+  return list.slice(0, 2).join(', ') + t('settings.managers.moreSuffix', { count: list.length - 2 })
 }

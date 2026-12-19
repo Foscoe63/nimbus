@@ -141,7 +141,8 @@ function buildServerConfigs(drafts: McpDraft[], installDir: string, values: Reco
       const type = d.serverType || 'node'
       if (type === 'python') { command = 'python3'; if (d.entryPoint) args = [...args, inside(installDir, d.entryPoint)] }
       else if (type === 'binary') { command = d.entryPoint ? inside(installDir, d.entryPoint) : '' }
-      else { command = process.execPath; env.ELECTRON_RUN_AS_NODE = '1'; if (d.entryPoint) args = [...args, inside(installDir, d.entryPoint)] }
+      // Node servers run through utilityProcess (electron/services/nodeRunner.ts); command === process.execPath is the marker.
+      else { command = process.execPath; if (d.entryPoint) args = [...args, inside(installDir, d.entryPoint)] }
     }
     if (!isHttp && !command) throw new Error('The extension manifest does not define a command or URL for "' + d.name + '".')
     if (isHttp && !/^https?:\/\//i.test(subst(d.url!, installDir, values))) throw new Error('The extension manifest has an invalid server URL for "' + d.name + '".')

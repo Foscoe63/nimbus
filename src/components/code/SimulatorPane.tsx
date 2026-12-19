@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Play, Power, RefreshCw, Rocket, Smartphone, Trash2 } from 'lucide-react'
+import { Play, Plus, Power, RefreshCw, Rocket, Smartphone, Trash2 } from 'lucide-react'
 import { Badge, Button, ConfirmDialog, EmptyState, IconButton, Select, Spinner, Toggle, toast } from '../common'
 import { api } from '../../lib/api'
 import { deviceApi } from '../../lib/deviceApi'
+import type { SimDeviceTypeInfo, SimIdbStatus, SimRuntimeInfo, SimUiInfo } from '../../lib/deviceApi'
 import type { SimDevice } from '../../lib/types'
-import type { SimUiResult } from '../../../shared/deviceUi'
 import { clamp01 } from '../../../shared/deviceUi'
 import { AndroidPane } from './AndroidPane'
 import '../../styles/devices.css'
@@ -29,6 +29,12 @@ const SIM_KEYS: Array<{ key: string; labelKey: string }> = [
   { key: 'toggle-keyboard', labelKey: 'code.sim.keyKeyboard' }
 ]
 
+// Extra hardware buttons not present in the shared i18n catalog yet (plain labels).
+const SIM_EXTRA_KEYS: Array<{ key: string; label: string }> = [
+  { key: 'rotate-right', label: 'Rotate \u27f3' },
+  { key: 'screenshot', label: 'Screenshot' }
+]
+
 export function SimulatorPane({ active, enabled, onOpenSettings, androidEnabled = true }: { active: boolean; enabled: boolean; onOpenSettings(page?: string): void; androidEnabled?: boolean }) {
   const t = useT()
   const [tab, setTab] = useState<'ios' | 'android'>('ios')
@@ -45,7 +51,14 @@ export function SimulatorPane({ active, enabled, onOpenSettings, androidEnabled 
   const [confirmErase, setConfirmErase] = useState(false)
   const [gestureText, setGestureText] = useState('')
   const [gesturing, setGesturing] = useState(false)
-  const [uiInfo, setUiInfo] = useState<SimUiResult | null>(null)
+  const [uiInfo, setUiInfo] = useState<SimUiInfo | null>(null)
+  const [runtimes, setRuntimes] = useState<SimRuntimeInfo[]>([])
+  const [deviceTypes, setDeviceTypes] = useState<SimDeviceTypeInfo[]>([])
+  const [newName, setNewName] = useState('')
+  const [newType, setNewType] = useState('')
+  const [newRuntime, setNewRuntime] = useState('')
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  const [idbStatus, setIdbStatus] = useState<SimIdbStatus | null>(null)
   const [buildDir, setBuildDir] = useState('')
   const [scheme, setScheme] = useState('')
   const [projPath, setProjPath] = useState('')
@@ -73,6 +86,32 @@ export function SimulatorPane({ active, enabled, onOpenSettings, androidEnabled 
 
   useEffect(() => { if (enabled) void load() }, [enabled, load])
   useEffect(() => { setShot(null); setUiInfo(null) }, [udid])
+
+  // device types + runtimes for the new-simulator form (best effort; requires Xcode)
+  useEffect(() => {
+    if (!enabled) return
+    let dead = false
+    void (async () => {
+      try {
+        const [rts, types] = await Promise.all([deviceApi.simRuntimes(), deviceApi.simDeviceTypes()])
+        if (dead) return
+        const avail = rts.filter((r) => r.available)
+        setRuntimes(avail)
+        setDeviceTypes(types)
+        setNewType((cur) => (cur && types.some((t) => t.identifier === cur) ? cur : (types.find((t) => t.name === 'iPhone 17') || types.find((t) => /iPhone/.test(t.name)) || types[0])?.identifier || ''))
+        setNewRuntime((cur) => (cur && avail.some((r) => r.identifier === cur) ? cur : (avail[avail.length - 1] || avail[0])?.identifier || ''))
+      } catch { /* lifecycle list is best-effort */ }
+    })()
+    return () => { dead = true }
+  }, [enabled])
+
+  // active interaction bridge (idb vs nimbus-sim helper)
+  useEffect(() => {
+    if (!enabled) return
+    let dead = false
+    void deviceApi.simIdbStatus(udid || undefined).then((s) => { if (!dead) setIdbStatus(s) }).catch(() => { if (!dead) setIdbStatus(null) })
+    return () => { dead = true }
+  }, [enabled, udid, device?.state])
 
   // live screenshot polling while this tab is the visible one and the device is booted
   useEffect(() => {
@@ -192,6 +231,27 @@ export function SimulatorPane({ active, enabled, onOpenSettings, androidEnabled 
   }
   const pickBuildDir = (): void => { void api.pickFolder().then((f) => { if (f) setBuildDir(f) }) }
 
+  const createSim = (): void => {
+    const name = newName.trim()
+    if (!name || !newType || !newRuntime) return
+    void (async () => {
+      setBusy('create')
+      try {
+        const created = await deviceApi.simCreate({ name, deviceType: newType, runtime: newRuntime })
+        toast({ title: 'Simulator created', body: created.name + ' \u00b7 ' + created.udid, kind: 'success', duration: 2500 })
+        setNewName('')
+        await load()
+        setUdid(created.udid)
+      } catch (e) {
+        toast({ title: 'Could not create simulator', body: errText(e), kind: 'error' })
+      } finally { setBusy(null) }
+    })()
+  }
+  const deleteSim = (): void => {
+    if (!device) return
+    void act('delete', async () => { await deviceApi.simDelete(device.udid) }, 'Simulator deleted')
+  }
+
   const tabs = (
     <div className="cd-device-tabs" role="tablist" aria-label={t('code.sim.platformAria')}>
       <button type="button" role="tab" aria-selected={tab === 'ios'} className={'cd-device-tab' + (tab === 'ios' ? ' is-active' : '')} onClick={() => setTab('ios')}>
@@ -273,6 +333,7 @@ export function SimulatorPane({ active, enabled, onOpenSettings, androidEnabled 
           <Button size="sm" icon={<Play size={12} />} loading={busy === 'boot'} disabled={!device || booted || device.state === 'Booting' || busy !== null} onClick={() => device && void act('boot', () => api.simBoot(device.udid))}>{t('code.sim.boot')}</Button>
           <Button size="sm" icon={<Power size={12} />} loading={busy === 'shutdown'} disabled={!device || !booted || busy !== null} onClick={() => device && void act('shutdown', () => api.simShutdown(device.udid))}>{t('code.sim.shutdown')}</Button>
           <Button size="sm" variant="ghost" icon={<Trash2 size={12} />} disabled={!device || booted || busy !== null} onClick={() => setConfirmErase(true)} title={booted ? t('code.sim.eraseNeedsShutdown') : t('code.sim.eraseTitle')}>{t('code.sim.erase')}</Button>
+          <Button size="sm" variant="ghost" icon={<Trash2 size={12} />} disabled={!device || booted || busy !== null} onClick={() => setConfirmDelete(true)} title={booted ? 'Shut down the simulator before deleting it' : 'Delete this simulator device'}>{'Delete'}</Button>
           {device && <Badge variant={badgeVariant} size="sm">{device.state}</Badge>}
           <span className="cd-sim-live">
             <Toggle checked={live} onChange={setLive} disabled={!booted} label={t('code.sim.live')} aria-label={t('code.sim.livePreviewAria')} />
@@ -344,6 +405,9 @@ export function SimulatorPane({ active, enabled, onOpenSettings, androidEnabled 
             {SIM_KEYS.map((k) => (
               <Button key={k.key} size="sm" variant="ghost" loading={busy === 'key'} disabled={!device || !booted || busy !== null} onClick={() => sendSimKey(k.key)}>{t(k.labelKey)}</Button>
             ))}
+            {SIM_EXTRA_KEYS.map((k) => (
+              <Button key={k.key} size="sm" variant="ghost" loading={busy === 'key'} disabled={!device || !booted || busy !== null} onClick={() => sendSimKey(k.key)}>{k.label}</Button>
+            ))}
             <Button size="sm" variant="ghost" loading={busy === 'gesture'} disabled={!device || !booted || busy !== null} onClick={() => device && void gestureCall('gesture', () => deviceApi.simScroll(device.udid, 0.5, 0.5, 240))}>{t('code.sim.scrollDown')}</Button>
             <Button size="sm" variant="ghost" loading={busy === 'gesture'} disabled={!device || !booted || busy !== null} onClick={() => device && void gestureCall('gesture', () => deviceApi.simScroll(device.udid, 0.5, 0.5, -240))}>{t('code.sim.scrollUp')}</Button>
             <Button size="sm" variant="ghost" loading={busy === 'gesture'} disabled={!device || !booted || busy !== null} onClick={() => device && void gestureCall('gesture', () => deviceApi.simPinch(device.udid, 0.5, 0.5, 1.6))}>{t('code.sim.pinchOut')}</Button>
@@ -353,6 +417,11 @@ export function SimulatorPane({ active, enabled, onOpenSettings, androidEnabled 
 
         <div className="cd-dev-section">
           <div className="cd-dev-section-title">{t('code.sim.inspectUiSection')}</div>
+          <div className="cd-dev-kv">
+            <span>Bridge:</span>
+            <code>{idbStatus ? (idbStatus.bridge === 'idb' ? 'idb' + (idbStatus.idbVersion ? ' (' + idbStatus.idbVersion + ')' : '') : 'nimbus-sim helper') : 'nimbus-sim helper'}</code>
+            {idbStatus && <span className="cd-dev-hint">{idbStatus.detail}</span>}
+          </div>
           <div className="cd-dev-row">
             <Button size="sm" loading={busy === 'ui'} disabled={!device || !booted || busy !== null} onClick={inspectUi}>{t('code.sim.inspectUi')}</Button>
             <Button size="sm" variant="ghost" loading={busy === 'appearance'} disabled={!device || !booted || busy !== null} onClick={() => device && void gestureCall('appearance', () => deviceApi.simAppearance(device.udid, 'light'), t('code.sim.appearanceLight'))}>{t('code.sim.light')}</Button>
@@ -360,8 +429,9 @@ export function SimulatorPane({ active, enabled, onOpenSettings, androidEnabled 
           </div>
           {uiInfo && (
             <details className="cd-dev-panel">
-              <summary>{t('code.sim.ocrSummary', { lines: uiInfo.lines.length, width: uiInfo.width, height: uiInfo.height, engine: uiInfo.ocrEngine })}{uiInfo.currentApp ? ' · ' + uiInfo.currentApp : ''}</summary>
+              <summary>{t('code.sim.ocrSummary', { lines: uiInfo.lines.length, width: uiInfo.width, height: uiInfo.height, engine: uiInfo.ocrEngine })}{uiInfo.currentApp ? ' · ' + uiInfo.currentApp : ''}{uiInfo.bridge ? ' · bridge: ' + uiInfo.bridge : ''}</summary>
               <div className="cd-dev-kv">{t('code.sim.appearanceLabel')} <code>{uiInfo.appearance || t('code.sim.unknown')}</code>{uiInfo.contentSize ? <> · {t('code.sim.contentSize')} <code>{uiInfo.contentSize}</code></> : null}</div>
+              <div className="cd-dev-kv">Bridge: <code>{uiInfo.bridge === 'idb' ? 'idb' : 'nimbus-sim helper'}</code></div>
               {uiInfo.lines.length > 0 ? (
                 <div className="cd-dev-ocr-list">
                   {uiInfo.lines.map((l, i) => (
@@ -405,6 +475,49 @@ export function SimulatorPane({ active, enabled, onOpenSettings, androidEnabled 
             </details>
           )}
         </div>
+
+        <div className="cd-dev-section">
+          <div className="cd-dev-section-title">Simulators</div>
+          <p className="cd-dev-hint">Create a new simulator device (simctl create) or delete the selected shutdown device. Names may use letters, digits, spaces and . _ ( ) + - (max 64 chars).</p>
+          <div className="cd-dev-row">
+            <input className="cd-dev-input" value={newName} placeholder="New simulator name (e.g. Nimbus iPhone 17)" aria-label="New simulator name" spellCheck={false} onChange={(e) => setNewName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && newName.trim() && newType && newRuntime && busy === null) createSim() }} />
+          </div>
+          <div className="cd-dev-row">
+            <Select
+              variant="field"
+              size="sm"
+              aria-label="New simulator device type"
+              placeholder={deviceTypes.length ? 'Device type' : 'No device types found'}
+              value={newType || null}
+              options={deviceTypes.map((d) => ({ value: d.identifier, label: d.name, description: d.productFamily }))}
+              onChange={(v) => setNewType(v)}
+              searchable
+              disabled={!deviceTypes.length || busy !== null}
+            />
+            <Select
+              variant="field"
+              size="sm"
+              aria-label="New simulator runtime"
+              placeholder={runtimes.length ? 'Runtime' : 'No runtimes found'}
+              value={newRuntime || null}
+              options={runtimes.map((r) => ({ value: r.identifier, label: r.name, description: r.version ? 'iOS ' + r.version : r.identifier }))}
+              onChange={(v) => setNewRuntime(v)}
+              disabled={!runtimes.length || busy !== null}
+            />
+            <Button size="sm" icon={<Plus size={12} />} loading={busy === 'create'} disabled={!newName.trim() || !newType || !newRuntime || busy !== null} onClick={createSim}>{'Create'}</Button>
+          </div>
+          {runtimes.length === 0 && <p className="cd-dev-hint">No available simulator runtimes found. Install an iOS Simulator runtime in Xcode \u203a Settings \u203a Components.</p>}
+        </div>
+
+        <ConfirmDialog
+          open={confirmDelete}
+          title={'Delete simulator "' + (device?.name || '') + '"?'}
+          description="This permanently removes the simulator device and all of its apps and data. It cannot be undone."
+          confirmLabel="Delete simulator"
+          danger
+          onCancel={() => setConfirmDelete(false)}
+          onConfirm={() => { setConfirmDelete(false); deleteSim() }}
+        />
 
         <ConfirmDialog
           open={confirmErase}

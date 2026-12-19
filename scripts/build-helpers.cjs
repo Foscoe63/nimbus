@@ -52,6 +52,7 @@ try {
   add("nimbus-speech", extractRaw("electron/services/voice.ts", "SPEECH_SWIFT"), { plist: extractRaw("electron/services/voice.ts", "SPEECH_PLIST") });
   add("nimbus-watch", read("electron/helpers/nimbus-watch.swift"));
   add("nimbus-sim", read("electron/helpers/nimbus-sim.swift"));
+  add("nimbus-chrome-host", read("electron/helpers/nimbus-chrome-host.swift"));
 } catch (e) {
   console.warn("[build-helpers] could not extract Swift sources: " + e.message + " — skipping bundled helpers");
   process.exit(0);

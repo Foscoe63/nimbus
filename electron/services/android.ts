@@ -11,29 +11,23 @@ import {
   parseInstalledImages, parseResolvedActivity, parseUiXml, parseWmSize, tailText, validateAndroidActivity, validateAndroidPackage,
   validateAvdName, validateSerial, validateUrl
 } from '../../shared/deviceUi'
+import { androidEnv, findAndroidTool, sdkRootCandidates } from './androidSetup'
 
 export type AndroidDevice = AndroidDeviceInfo
 
-function sdkRoots(): string[] {
-  const out: string[] = []
-  if (process.env.ANDROID_HOME) out.push(process.env.ANDROID_HOME)
-  if (process.env.ANDROID_SDK_ROOT) out.push(process.env.ANDROID_SDK_ROOT)
-  out.push(path.join(os.homedir(), 'Library', 'Android', 'sdk'))
-  out.push(path.join(os.homedir(), 'Android', 'Sdk'))
-  return out.filter((p, i, a) => !!p && a.indexOf(p) === i)
+const sdkRoots = sdkRootCandidates
+const findTool = findAndroidTool
+
+/** Only Android emulators (adb serials like emulator-5554) are supported; physical devices are rejected. */
+export function isEmulatorSerial(serial: string): boolean {
+  return /^emulator-\d+$/.test(String(serial || '').trim())
 }
 
-function findTool(name: string): string | null {
-  const candidates: string[] = []
-  for (const root of sdkRoots()) {
-    candidates.push(path.join(root, 'platform-tools', name), path.join(root, 'emulator', name), path.join(root, 'cmdline-tools', 'latest', 'bin', name), path.join(root, 'tools', 'bin', name), path.join(root, 'cmdline-tools', 'bin', name))
-    try {
-      for (const d of fs.readdirSync(path.join(root, 'cmdline-tools'))) candidates.push(path.join(root, 'cmdline-tools', d, 'bin', name))
-    } catch { /* no cmdline-tools */ }
+function rejectPhysical(serial: string): string {
+  if (!isEmulatorSerial(serial)) {
+    throw new Error('Physical Android devices are not supported \u2014 only emulator-* serials are allowed (got "' + serial + '"). Create/start an Android emulator AVD instead.')
   }
-  for (const d of (process.env.PATH || '').split(':').concat(['/opt/homebrew/bin', '/usr/local/bin'])) if (d) candidates.push(path.join(d, name))
-  for (const p of candidates) { try { if (fs.existsSync(p) && fs.statSync(p).isFile()) return p } catch { /* skip */ } }
-  return null
+  return serial
 }
 
 interface RunResult { stdout: string; stderr: string; code: number; timedOut?: boolean }
@@ -75,16 +69,6 @@ function runWithInput(cmd: string, args: string[], input: string, timeout = 1200
   })
 }
 
-function androidEnv(): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...process.env }
-  if (!env.ANDROID_HOME) {
-    const root = sdkRoots().find((r) => { try { return fs.existsSync(r) } catch { return false } })
-    if (root) env.ANDROID_HOME = root
-  }
-  if (!env.ANDROID_SDK_ROOT && env.ANDROID_HOME) env.ANDROID_SDK_ROOT = env.ANDROID_HOME
-  return env
-}
-
 function toolOrThrow(name: string): string {
   const p = findTool(name)
   if (!p) throw new Error(name + ' not found. Install Android Studio or the Android SDK command-line tools (and set ANDROID_HOME).')
@@ -96,26 +80,28 @@ function errOf(r: RunResult, fallback: string): string {
 }
 
 // ---------------------------------------------------------------- devices / AVDs
-export async function androidListAvds(): Promise<AndroidAvdList & { devices: AndroidDevice[] }> {
+export async function androidListAvds(): Promise<AndroidAvdList & { devices: AndroidDevice[]; rejectedDevices?: number }> {
   const emu = findTool('emulator'); const adb = findTool('adb')
   if (!emu || !adb) return { avds: [], devices: [], tools: false }
   const a = await run(emu, ['-list-avds'], 10000)
   const avds = a.stdout.split(/\r?\n/).map((x) => x.trim()).filter(Boolean)
   const d = await run(adb, ['devices'], 10000)
-  const devices = parseAdbDevices(d.stdout)
-  return { avds, devices, tools: true }
+  const parsed = parseAdbDevices(d.stdout)
+  const devices = parsed.filter((x) => isEmulatorSerial(x.serial))
+  const rejected = parsed.length - devices.length
+  return { avds, devices, tools: true, ...(rejected > 0 ? { rejectedDevices: rejected } : {}) }
 }
 
 async function adbDevicesChecked(): Promise<AndroidDeviceInfo[]> {
   const adb = toolOrThrow('adb')
   const r = await run(adb, ['devices'], 10000)
   if (r.code !== 0) throw new Error(errOf(r, 'adb devices failed'))
-  return parseAdbDevices(r.stdout)
+  return parseAdbDevices(r.stdout).filter((x) => isEmulatorSerial(x.serial))
 }
 
-/** Validate a serial against the live adb devices list; rejects options/unknown devices. */
+/** Validate a serial against the live adb devices list; rejects physical devices, options/unknown devices. */
 async function assertSerial(raw: string, opts: { allowNonDevice?: boolean } = {}): Promise<string> {
-  const serial = validateSerial(raw)
+  const serial = rejectPhysical(validateSerial(raw))
   const devices = await adbDevicesChecked()
   const dev = devices.find((d) => d.serial === serial)
   if (!dev) throw new Error('Android device "' + serial + '" is not connected. Connected: ' + (devices.map((d) => d.serial + ' (' + d.state + ')').join(', ') || '(none)'))
@@ -200,6 +186,26 @@ export async function androidDeleteAvd(name: string): Promise<string> {
   return 'Deleted AVD "' + clean + '"'
 }
 
+export async function androidResetAvd(name: string): Promise<string> {
+  const clean = validateAvdName(name)
+  const list = await androidListAvds()
+  if (!list.tools) throw new Error('Android SDK tools not found. Install Android Studio or the Android SDK command-line tools.')
+  if (!list.avds.includes(clean)) throw new Error('No AVD named "' + clean + '" (known AVDs: ' + (list.avds.join(', ') || 'none') + ')')
+  const emu = toolOrThrow('emulator')
+  const adbPath = findTool('adb')
+  if (adbPath) {
+    const d = await run(adbPath, ['devices'], 10000)
+    for (const dev of parseAdbDevices(d.stdout).filter((x) => isEmulatorSerial(x.serial))) {
+      const n = await run(adbPath, ['-s', dev.serial, 'emu', 'avd', 'name'], 8000)
+      const running = n.stdout.split(/\r?\n/).map((s) => s.trim()).filter(Boolean)[0] || ''
+      if (running === clean) await run(adbPath, ['-s', dev.serial, 'emu', 'kill'], 10000)
+    }
+  }
+  const child = spawn(emu, ['-avd', clean, '-wipe-data', '-no-snapshot-load'], { detached: true, stdio: 'ignore', env: androidEnv() })
+  child.unref()
+  return 'Resetting AVD "' + clean + '" with -wipe-data (emulator pid ' + child.pid + '). Wait for it to boot, then use android_list.'
+}
+
 export async function androidStartAvd(name: string): Promise<string> {
   const emu = toolOrThrow('emulator')
   const clean = validateAvdName(name)
@@ -214,7 +220,7 @@ export async function androidStop(serial?: string): Promise<string> {
   const adb = toolOrThrow('adb')
   const devices = await adbDevicesChecked()
   if (serial) {
-    const s = validateSerial(serial)
+    const s = rejectPhysical(validateSerial(serial))
     if (!devices.some((d) => d.serial === s)) throw new Error('Android device "' + s + '" is not connected.')
     const r = await run(adb, ['-s', s, 'emu', 'kill'], 10000)
     if (r.code !== 0) throw new Error(errOf(r, 'adb emu kill failed'))

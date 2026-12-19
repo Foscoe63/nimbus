@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Play, Plus, RefreshCw, Rocket, Smartphone, Trash2 } from 'lucide-react'
-import { Badge, Button, ConfirmDialog, EmptyState, IconButton, Select, Spinner, Toggle, toast } from '../common'
+import { Download, Play, Plus, RefreshCw, Rocket, RotateCcw, Smartphone, Trash2 } from 'lucide-react'
+import { Badge, Button, Checkbox, ConfirmDialog, EmptyState, IconButton, Select, Spinner, Toggle, toast } from '../common'
 import { api } from '../../lib/api'
 import { deviceApi } from '../../lib/deviceApi'
+import type { AndroidImageListing, AndroidSdkStatus } from '../../lib/deviceApi'
 import type { AndroidAvdList, AndroidFocusInfo, AndroidImageInfo, AndroidPackageInfo, AndroidUiResult } from '../../../shared/deviceUi'
 import { clamp01 } from '../../../shared/deviceUi'
 import '../../styles/devices.css'
@@ -48,6 +49,15 @@ export function AndroidPane({ active, enabled, onOpenSettings }: { active: boole
   const [pkg, setPkg] = useState('')
   const [activity, setActivity] = useState('')
   const [url, setUrl] = useState('')
+  const [sdkStatus, setSdkStatus] = useState<AndroidSdkStatus | null>(null)
+  const [remoteImages, setRemoteImages] = useState<AndroidImageListing['remote']>([])
+  const [manifestError, setManifestError] = useState<string | null>(null)
+  const [licenseOk, setLicenseOk] = useState(false)
+  const [installPct, setInstallPct] = useState(0)
+  const [installStage, setInstallStage] = useState('')
+  const [installError, setInstallError] = useState<string | null>(null)
+  const [installImage, setInstallImage] = useState('')
+  const [confirmResetAvd, setConfirmResetAvd] = useState('')
   const shotTimer = useRef<ReturnType<typeof setInterval> | null>(null)
   const drag = useRef<{ nx: number; ny: number; t: number } | null>(null)
 
@@ -55,13 +65,30 @@ export function AndroidPane({ active, enabled, onOpenSettings }: { active: boole
   const avds = useMemo(() => data?.avds || [], [data])
   const device = devices.find((d) => d.serial === serial) || null
   const ready = device?.state === 'device'
+  const installedIds = useMemo(() => new Set(images.map((i) => i.id)), [images])
+  const remoteNotInstalled = useMemo(() => remoteImages.filter((i) => !images.some((x) => x.id === i.id)), [remoteImages, images])
+  const imageOptions = useMemo(() => [
+    ...images.map((i) => ({ value: i.id, label: i.id, description: [i.api, i.tag, i.abi, 'installed'].filter(Boolean).join(' \u00b7 ') })),
+    ...remoteNotInstalled.map((i) => ({ value: i.id, label: i.id, description: [i.api, i.tag, i.abi, 'not installed'].filter(Boolean).join(' \u00b7 ') }))
+  ], [images, remoteNotInstalled])
+
+  const loadSdk = useCallback(async () => {
+    try { setSdkStatus(await deviceApi.androidSdkStatus()) } catch { /* status is best-effort */ }
+  }, [])
 
   const loadImages = useCallback(async () => {
     try {
-      const imgs = await deviceApi.androidAvdImages()
-      setImages(imgs)
-      setAvdImage((cur) => (cur && imgs.some((i) => i.id === cur) ? cur : imgs[0]?.id || ''))
-    } catch { setImages([]) }
+      const r = await deviceApi.androidImages({ includeRemote: true })
+      setImages(r.installed)
+      setRemoteImages(r.remote)
+      setManifestError(r.manifestError || null)
+      const all = [...r.installed.map((i) => i.id), ...r.remote.map((i) => i.id)]
+      setAvdImage((cur) => (cur && all.includes(cur) ? cur : r.installed[0]?.id || ''))
+    } catch {
+      setImages([])
+      setRemoteImages([])
+      setManifestError(null)
+    }
   }, [])
 
   const load = useCallback(async () => {
@@ -83,7 +110,15 @@ export function AndroidPane({ active, enabled, onOpenSettings }: { active: boole
     }
   }, [])
 
-  useEffect(() => { if (enabled) { void load(); void loadImages() } }, [enabled, load, loadImages])
+  useEffect(() => { if (enabled) { void load(); void loadImages(); void loadSdk() } }, [enabled, load, loadImages, loadSdk])
+  useEffect(() => {
+    if (!enabled) return
+    const off = deviceApi.onAndroidSdkProgress((p) => {
+      if (typeof p.percent === 'number' && Number.isFinite(p.percent)) setInstallPct(Math.max(0, Math.min(100, Math.round(p.percent))))
+      if (p.message || p.stage) setInstallStage(p.message || p.stage)
+    })
+    return off
+  }, [enabled])
   useEffect(() => { setShot(null); setUi(null); setFocusInfo(null); setApps([]) }, [serial])
 
   useEffect(() => {
@@ -139,6 +174,35 @@ export function AndroidPane({ active, enabled, onOpenSettings }: { active: boole
       toast({ title: msg, kind: 'success', duration: 2500 })
       await load()
     })
+  }
+  const resetAvd = (name: string): void => {
+    void run('reset-avd', async () => {
+      const msg = await deviceApi.androidAvdReset(name)
+      toast({ title: 'Resetting AVD', body: msg, kind: 'success', duration: 3500 })
+      await load()
+    })
+  }
+  const runSdkInstall = (imageOverride?: string): void => {
+    if (!licenseOk || busy !== null) return
+    const raw = (imageOverride ?? (installImage || (avdImage && !installedIds.has(avdImage) ? avdImage : ''))).trim()
+    const image = raw || undefined
+    setBusy('sdk-install')
+    setInstallError(null)
+    setInstallPct(0)
+    setInstallStage('Starting\u2026')
+    void (async () => {
+      try {
+        const res = await deviceApi.androidSdkInstall({ licenseAccepted: true, ...(image ? { systemImage: image } : {}) })
+        toast({ title: 'Android SDK installed', body: res.sdkRoot, kind: 'success', duration: 3500 })
+        await loadSdk()
+        await loadImages()
+        await load()
+      } catch (e) {
+        setInstallError(errText(e))
+      } finally {
+        setBusy(null)
+      }
+    })()
   }
 
   const devTap = async (isSwipe: boolean, fn: () => Promise<string>): Promise<void> => {
@@ -275,8 +339,58 @@ export function AndroidPane({ active, enabled, onOpenSettings }: { active: boole
     )
   }
 
+  const sdkReady = Boolean(sdkStatus?.ready)
+  const showSetup = Boolean(sdkStatus && !sdkStatus.ready)
+  const selectedImageInstalled = Boolean(avdImage && installedIds.has(avdImage))
+
   return (
     <div className="cd-pane-body cd-and">
+      {showSetup && sdkStatus && (
+        <div className="cd-dev-section cd-and-setup">
+          <div className="cd-dev-section-title">
+            <Download size={13} aria-hidden /> Android SDK setup
+            <Badge variant="warning" size="sm">Not ready</Badge>
+          </div>
+          <p className="cd-dev-hint">Android tooling is missing or incomplete. Install the verified Android SDK: cmdline-tools are downloaded from Google&apos;s repository manifest, checksum-verified, extracted safely, licenses accepted, then platform-tools + emulator + a system image are installed with sdkmanager.</p>
+          <details className="cd-dev-panel" open>
+            <summary>Detected SDK paths &amp; tool status</summary>
+            <div className="cd-dev-kv">SDK root: <code>{sdkStatus.sdkRoot || '(not found)'}</code> <span className="cd-dev-hint">({sdkStatus.sdkRootSource}{sdkStatus.sdkRootExists ? '' : ', missing'})</span></div>
+            {sdkStatus.sdkRoots.length > 0 && <div className="cd-dev-kv">Candidates: <code>{sdkStatus.sdkRoots.join(', ')}</code></div>}
+            {(['adb', 'emulator', 'avdmanager', 'sdkmanager'] as const).map((k) => (
+              <div className="cd-dev-kv" key={k}>{k}: {sdkStatus.tools[k] ? <code>{sdkStatus.tools[k]}</code> : <span className="cd-and-missing">not found</span>}</div>
+            ))}
+            <div className="cd-dev-kv">adb SHA-256: {sdkStatus.adb.sha256 ? <><code className="cd-and-hash">{sdkStatus.adb.sha256}</code> <Badge variant={sdkStatus.adb.verified ? 'success' : 'warning'} size="sm">{sdkStatus.adb.verified ? 'verified' : 'unverified'}</Badge></> : <span className="cd-and-missing">no adb binary</span>}</div>
+            {sdkStatus.adb.note && <div className="cd-dev-hint">{sdkStatus.adb.note}</div>}
+            <div className="cd-dev-kv">Setup record: <code>{sdkStatus.setupFile}</code>{sdkStatus.setupFileExists ? '' : ' (not written yet)'}</div>
+          </details>
+          <div className="cd-and-license">
+            <Checkbox checked={licenseOk} onChange={setLicenseOk} disabled={busy !== null} label="I accept the Android SDK license agreement (android-sdk-license, android-sdk-preview-license, etc.) and consent to downloading and installing the Android SDK." />
+          </div>
+          <div className="cd-dev-row">
+            <Select
+              variant="field"
+              size="sm"
+              aria-label="System image to install"
+              placeholder="Default: latest google_apis image for this Mac"
+              value={installImage || null}
+              options={remoteImages.map((i) => ({ value: i.id, label: i.id, description: [i.api, i.tag, i.abi].filter(Boolean).join(' \u00b7 ') }))}
+              onChange={(v) => setInstallImage(v)}
+              searchable
+              disabled={busy !== null}
+            />
+            <Button size="sm" variant="primary" icon={<Download size={12} />} loading={busy === 'sdk-install'} disabled={!licenseOk || busy !== null} onClick={() => runSdkInstall()}>Install Android SDK</Button>
+          </div>
+          {(busy === 'sdk-install' || installPct > 0) && (
+            <div className="cd-and-progress" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={installPct} aria-label="Android SDK install progress">
+              <div className="cd-and-progress-bar" style={{ width: Math.max(0, Math.min(100, installPct)) + '%' }} />
+            </div>
+          )}
+          {installStage && <div className="cd-dev-hint">{installPct > 0 ? installPct + '% \u00b7 ' : ''}{installStage}</div>}
+          {installError && <div className="cd-sim-err" role="alert">{installError}</div>}
+          {manifestError && <div className="cd-dev-hint">Could not fetch remote system images: {manifestError}</div>}
+          {!licenseOk && <p className="cd-dev-hint">Check the license consent box to enable the install button.</p>}
+        </div>
+      )}
       <div className="cd-and-toolbar">
         <Select
           variant="field"
@@ -358,6 +472,7 @@ export function AndroidPane({ active, enabled, onOpenSettings }: { active: boole
             disabled={!avds.length || busy !== null}
           />
           <Button size="sm" icon={<Play size={12} />} loading={busy === 'start'} disabled={!selectedAvd || busy !== null} onClick={startAvd}>{t('code.android.start')}</Button>
+          <Button size="sm" variant="ghost" icon={<RotateCcw size={12} />} disabled={!selectedAvd || busy !== null} onClick={() => setConfirmResetAvd(selectedAvd)}>{'Reset'}</Button>
           <Button size="sm" variant="ghost" icon={<Trash2 size={12} />} disabled={!selectedAvd || busy !== null} onClick={() => setConfirmAvd(selectedAvd)}>{t('code.android.delete')}</Button>
         </div>
         <div className="cd-dev-row">
@@ -366,15 +481,29 @@ export function AndroidPane({ active, enabled, onOpenSettings }: { active: boole
             variant="field"
             size="sm"
             aria-label={t('code.android.systemImageAria')}
-            placeholder={images.length ? t('code.android.systemImage') : (loading ? t('code.android.loadingImages') : t('code.android.noInstalledImages'))}
+            placeholder={imageOptions.length ? t('code.android.systemImage') : (loading ? t('code.android.loadingImages') : t('code.android.noInstalledImages'))}
             value={avdImage || null}
-            options={images.map((i) => ({ value: i.id, label: i.id, description: [i.api, i.tag, i.abi].filter(Boolean).join(' · ') }))}
+            options={imageOptions}
             onChange={(v) => setAvdImage(v)}
             searchable
-            disabled={!images.length || busy !== null}
+            disabled={!imageOptions.length || busy !== null}
           />
-          <Button size="sm" icon={<Plus size={12} />} loading={busy === 'create'} disabled={!avdName.trim() || !avdImage || busy !== null} onClick={createAvd}>{t('code.android.create')}</Button>
+          <Button size="sm" icon={<Plus size={12} />} loading={busy === 'create'} disabled={!avdName.trim() || !avdImage || !selectedImageInstalled || busy !== null} onClick={createAvd}>{t('code.android.create')}</Button>
         </div>
+        {avdImage && !selectedImageInstalled && (
+          <div className="cd-dev-row">
+            <span className="cd-dev-hint">This image is not installed yet ({avdImage}). Install it first:</span>
+            <Button size="sm" icon={<Download size={12} />} loading={busy === 'sdk-install'} disabled={!licenseOk || busy !== null} onClick={() => runSdkInstall(avdImage)}>Install selected image</Button>
+            {!licenseOk && <span className="cd-dev-hint">Accept the license in the SDK setup section first.</span>}
+          </div>
+        )}
+        {sdkStatus && (
+          <div className="cd-dev-kv">
+            SDK: <Badge variant={sdkReady ? 'success' : 'warning'} size="sm">{sdkReady ? 'ready' : 'not ready'}</Badge>
+            {sdkStatus.adb.path && <> \u00b7 adb <code>{sdkStatus.adb.path}</code> <Badge variant={sdkStatus.adb.verified ? 'success' : 'neutral'} size="sm">{sdkStatus.adb.verified ? 'hash verified' : 'hash unverified'}</Badge></>}
+          </div>
+        )}
+        {!showSetup && manifestError && <div className="cd-dev-hint">Remote image list unavailable: {manifestError}</div>}
         <div className="cd-dev-row">
           <input className="cd-dev-input cd-dev-num" value={avdDevice} placeholder="pixel_6" aria-label={t('code.android.deviceProfileAria')} spellCheck={false} onChange={(e) => setAvdDevice(e.target.value)} />
           <Button size="sm" loading={busy === 'stop'} disabled={busy !== null || (!serial && !devices.some((d) => d.serial.startsWith('emulator-')))} onClick={stop}>{t('code.android.stopEmulator')}</Button>
@@ -457,6 +586,15 @@ export function AndroidPane({ active, enabled, onOpenSettings }: { active: boole
         danger
         onCancel={() => setConfirmAvd('')}
         onConfirm={() => { const n = confirmAvd; setConfirmAvd(''); if (n) deleteAvd(n) }}
+      />
+      <ConfirmDialog
+        open={!!confirmResetAvd}
+        title={'Reset AVD "' + (confirmResetAvd || '') + '"?'}
+        description="This wipes the AVD's user data by stopping any running emulator for it and restarting it with emulator -wipe-data. Installed apps and settings in the emulator are erased."
+        confirmLabel="Reset AVD"
+        danger
+        onCancel={() => setConfirmResetAvd('')}
+        onConfirm={() => { const n = confirmResetAvd; setConfirmResetAvd(''); if (n) resetAvd(n) }}
       />
     </div>
   )

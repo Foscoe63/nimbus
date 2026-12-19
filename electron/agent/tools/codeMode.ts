@@ -3,10 +3,13 @@ import crypto from 'crypto'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { buildCodeModeProfile, sandboxExecPath } from '../sandbox'
+import { buildCodeModeProfile } from '../sandbox'
+import { buildJscWorker, codeModeRuntime } from '../jscGuest'
+import { runAsNodeFuseEnabled } from '../../services/nodeRunner'
 import type { Tool } from '../instance'
 
-const WORKER_SOURCE = String.raw`'use strict';
+// Legacy guest used only when the system JSC shell is unavailable and the RunAsNode fuse is still enabled.
+const NODE_WORKER_SOURCE = String.raw`'use strict';
 const vm = require('vm');
 const readline = require('readline');
 const pending = new Map();
@@ -84,12 +87,41 @@ function runProgram(code) {
 }
 `
 
-function ensureWorkerScript(): string {
+/** Mode setup injected into the JSC worker: exposes tools.call over synchronous JSON-line RPC. */
+const JSC_MODE_SETUP = String.raw`
+  var tools = {
+    call: function (name, args) {
+      if (typeof name !== 'string' || !name) return Promise.reject(new Error('tools.call(name, args) needs a tool name'));
+      var clean;
+      try { clean = JSON.parse(JSON.stringify(args || {})); } catch (e) { return Promise.reject(new Error('tools.call args must be JSON-serializable')); }
+      return __rpc(name, clean);
+    }
+  };
+  global.tools = tools;
+`
+
+let jscWorkerFile: string | null = null
+
+function ensureJscWorker(): { dir: string; worker: string } {
   const dir = path.join(os.tmpdir(), 'nimbus-code-mode')
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
-  const hash = crypto.createHash('sha256').update(WORKER_SOURCE).digest('hex').slice(0, 16)
+  const realDir = fs.realpathSync(dir)
+  const source = buildJscWorker(JSC_MODE_SETUP, { errorPrefix: 'RunCode failed: ' })
+  const hash = crypto.createHash('sha256').update(source).digest('hex').slice(0, 16)
+  const worker = path.join(realDir, 'worker-' + hash + '.js')
+  if (jscWorkerFile !== worker || !fs.existsSync(worker)) {
+    fs.writeFileSync(worker, source, { mode: 0o600 })
+    jscWorkerFile = worker
+  }
+  return { dir: realDir, worker }
+}
+
+function ensureNodeWorker(): string {
+  const dir = path.join(os.tmpdir(), 'nimbus-code-mode')
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+  const hash = crypto.createHash('sha256').update(NODE_WORKER_SOURCE).digest('hex').slice(0, 16)
   const file = path.join(dir, 'worker-' + hash + '.cjs')
-  if (!fs.existsSync(file)) fs.writeFileSync(file, WORKER_SOURCE, { mode: 0o700 })
+  if (!fs.existsSync(file)) fs.writeFileSync(file, NODE_WORKER_SOURCE, { mode: 0o700 })
   return file
 }
 
@@ -102,6 +134,55 @@ function appRuntimeRoots(): string[] {
   const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath
   if (resourcesPath) roots.add(resourcesPath)
   return [...roots].filter(Boolean)
+}
+
+interface GuestLaunch {
+  cmd: string
+  args: string[]
+  env: NodeJS.ProcessEnv
+  startMessage: Record<string, unknown>
+  cleanup?: () => void
+}
+
+function launchJsc(code: string): GuestLaunch | null {
+  const runtime = codeModeRuntime(runAsNodeFuseEnabled)
+  if (!runtime || runtime.kind !== 'jsc') return null
+  if (!runtime.sandbox) return null
+  const { dir, worker } = ensureJscWorker()
+  const scriptFile = path.join(dir, 'run-' + crypto.randomBytes(8).toString('hex') + '.js')
+  fs.writeFileSync(scriptFile, '__run(async function() {\n' + code + '\n})\n', { mode: 0o600 })
+  const profile = buildCodeModeProfile(runtime.jsc, worker, [dir])
+  const args = ['-p', profile, '-D', 'ROOT0=' + dir, runtime.jsc, worker]
+  return {
+    cmd: runtime.sandbox,
+    args,
+    env: { HOME: '/nonexistent', PATH: '/usr/bin:/bin' },
+    startMessage: { type: 'run', path: scriptFile },
+    cleanup: () => { try { fs.rmSync(scriptFile, { force: true }) } catch { /* ignore */ } }
+  }
+}
+
+function launchNode(code: string): GuestLaunch | null {
+  const runtime = codeModeRuntime(runAsNodeFuseEnabled)
+  if (!runtime || runtime.kind !== 'node') return null
+  const scriptPath = ensureNodeWorker()
+  const sandbox = runtime.sandbox
+  const roots = appRuntimeRoots()
+  let cmd = runtime.node
+  let args: string[] = [scriptPath]
+  if (sandbox) {
+    const profile = buildCodeModeProfile(runtime.node, scriptPath, roots)
+    const defs = ['-D', 'NODE=' + runtime.node, '-D', 'SCRIPT=' + scriptPath]
+    roots.forEach((r, i) => defs.push('-D', 'ROOT' + i + '=' + r))
+    cmd = sandbox
+    args = ['-p', profile, ...defs, runtime.node, scriptPath]
+  }
+  return {
+    cmd,
+    args,
+    env: { ELECTRON_RUN_AS_NODE: '1', HOME: '/nonexistent', PATH: '/usr/bin:/bin' },
+    startMessage: { type: 'start', code }
+  }
 }
 
 export const RunCode: Tool = {
@@ -117,33 +198,23 @@ export const RunCode: Tool = {
     if (!code.trim()) return { output: 'code is required', isError: true }
     if (!inst.nestedExec) return { output: 'Code Mode runtime is unavailable in this session.', isError: true }
 
-    const scriptPath = ensureWorkerScript()
-    const node = process.execPath
-    const roots = appRuntimeRoots()
-    const sandbox = sandboxExecPath()
-    let cmd = node
-    let args: string[] = [scriptPath]
-    if (sandbox) {
-      const profile = buildCodeModeProfile(node, scriptPath, roots)
-      const defs = ['-D', 'NODE=' + node, '-D', 'SCRIPT=' + scriptPath]
-      roots.forEach((r, i) => defs.push('-D', 'ROOT' + i + '=' + r))
-      cmd = sandbox
-      args = ['-p', profile, ...defs, node, scriptPath]
-    }
+    const launch = launchJsc(code) || launchNode(code)
+    if (!launch) return { output: 'RunCode failed: no sandboxed JavaScript runtime is available on this system.', isError: true }
 
     return await new Promise((resolve) => {
       let finished = false
       let stderr = ''
       let buffer = ''
-      const child = spawn(cmd, args, {
+      const child = spawn(launch.cmd, launch.args, {
         cwd: '/',
-        env: { ELECTRON_RUN_AS_NODE: '1', HOME: '/nonexistent', PATH: '/usr/bin:/bin' },
+        env: launch.env,
         stdio: ['pipe', 'pipe', 'pipe']
       })
       const finish = (output: string, isError = false): void => {
         if (finished) return
         finished = true
         clearTimeout(timer)
+        launch.cleanup?.()
         try { child.kill('SIGKILL') } catch { /* already gone */ }
         resolve({ output, ...(isError ? { isError: true } : {}) })
       }
@@ -155,7 +226,7 @@ export const RunCode: Tool = {
         try { msg = JSON.parse(line) } catch { return }
         if (msg.type === 'call') {
           try {
-            const r = await inst.nestedExec!(String(msg.name || ''), (msg.args && typeof msg.args === 'object') ? msg.args : {})
+            const r = await inst.nestedExec!(String(msg.name || msg.op || ''), (msg.args && typeof msg.args === 'object') ? msg.args : {})
             send({ type: 'result', id: msg.id, ok: true, content: r.isError ? { isError: true, output: r.content } : r.content })
           } catch (e) {
             send({ type: 'result', id: msg.id, ok: false, error: e instanceof Error ? e.message : String(e) })
@@ -191,7 +262,7 @@ export const RunCode: Tool = {
         if (sig.aborted) { onAbort(); return }
         sig.addEventListener('abort', onAbort, { once: true })
       }
-      send({ type: 'start', code })
+      send(launch.startMessage)
     })
   }
 }

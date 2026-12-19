@@ -1,6 +1,7 @@
 // Chrome extension bridge: local HTTP queue <-> Chrome native-messaging host <-> extension.
 // Opt-in: nothing in Chrome's NativeMessagingHosts directory is created until the user enables it.
 import { app, shell } from 'electron'
+import { spawnSync } from 'child_process'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -15,6 +16,7 @@ let starting: Promise<void> | null = null
 let port = 0
 let token = ''
 let queue: Cmd[] = []
+let compiledHelper: string | null = null
 const pending = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }>()
 
 function extDir(): string { return path.join(app.getPath('userData'), 'chrome-extension') }
@@ -73,35 +75,52 @@ function connect() {
 connect()
 `
   fs.writeFileSync(path.join(dir, 'background.js'), bg, 'utf8')
-  const hostJs = path.join(dir, 'chrome-native-host.cjs')
-  fs.writeFileSync(hostJs, `#!/usr/bin/env node
-const fs = require('fs'), os = require('os'), path = require('path'), http = require('http')
-const cfgPath = path.join(os.homedir(), '.nimbus', 'chrome-bridge.json')
-function cfg() { try { return JSON.parse(fs.readFileSync(cfgPath, 'utf8')) } catch { return null } }
-function post(route, body) {
-  const c = cfg(); if (!c || !c.port || !c.token) return
-  const data = Buffer.from(JSON.stringify(body || {}))
-  const req = http.request({ host: '127.0.0.1', port: c.port, path: route, method: 'POST', headers: { 'content-type': 'application/json', 'content-length': data.length, 'x-nimbus-token': c.token } }, () => {})
-  req.on('error', () => {}); req.end(data)
+  // The compiled helper path is resolved lazily at host registration time so merely opening
+  // the extension folder never triggers an on-demand Swift build.
+  return { dir, id, hostWrapper: '' }
 }
-function send(obj) { const b = Buffer.from(JSON.stringify(obj)); const h = Buffer.alloc(4); h.writeUInt32LE(b.length, 0); process.stdout.write(Buffer.concat([h, b])) }
-let buf = Buffer.alloc(0), polling = false
-process.stdin.on('data', (d) => { buf = Buffer.concat([buf, d]); while (buf.length >= 4) { const len = buf.readUInt32LE(0); if (buf.length < 4 + len) break; const msg = JSON.parse(buf.subarray(4, 4 + len).toString('utf8')); buf = buf.subarray(4 + len); post('/result', msg) } })
-setInterval(() => {
-  if (polling) return; polling = true
-  const c = cfg(); if (!c || !c.port || !c.token) { polling = false; return }
-  const req = http.request({ host: '127.0.0.1', port: c.port, path: '/poll', method: 'POST', headers: { 'content-length': 0, 'x-nimbus-token': c.token } }, (res) => { let out = ''; res.on('data', (d) => { out += d }); res.on('end', () => { polling = false; try { const j = JSON.parse(out); if (j && j.id) send(j) } catch {} }) })
-  req.on('error', () => { polling = false }); req.end()
-}, 250)
-`, { mode: 0o755 })
-  const wrapper = path.join(dir, 'chrome-native-host')
-  fs.writeFileSync(wrapper, '#!/bin/sh\nexport ELECTRON_RUN_AS_NODE=1\nexec ' + JSON.stringify(process.execPath) + ' ' + JSON.stringify(hostJs) + ' "$@"\n', { mode: 0o755 })
-  return { dir, id, hostWrapper: wrapper }
+
+function isExecutable(p: string): boolean {
+  try { fs.accessSync(p, fs.constants.X_OK); return fs.statSync(p).isFile() } catch { return false }
+}
+
+/** Compiled Swift native-messaging host. Prefers bundled Resources/helpers, then build/helpers, then compiles on demand. */
+function resolveChromeHostHelper(): string {
+  if (compiledHelper && isExecutable(compiledHelper)) return compiledHelper
+  const res = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath
+  let appPath = ''
+  try { appPath = app.getAppPath() } catch { /* not ready */ }
+  const candidates: string[] = []
+  if (res) candidates.push(path.join(res, 'helpers', 'nimbus-chrome-host'))
+  if (appPath) candidates.push(path.join(appPath, 'build', 'helpers', 'nimbus-chrome-host'))
+  candidates.push(path.join(process.cwd(), 'build', 'helpers', 'nimbus-chrome-host'))
+  candidates.push(path.join(__dirname, '..', '..', 'build', 'helpers', 'nimbus-chrome-host'))
+  for (const c of candidates) if (isExecutable(c)) { compiledHelper = c; return c }
+  // On-demand compile fallback (dev without npm run build:helpers): compile once into the extension dir.
+  const bin = path.join(extDir(), 'nimbus-chrome-host')
+  if (isExecutable(bin)) { compiledHelper = bin; return bin }
+  const sources: string[] = []
+  if (appPath) sources.push(path.join(appPath, 'electron', 'helpers', 'nimbus-chrome-host.swift'))
+  sources.push(path.join(process.cwd(), 'electron', 'helpers', 'nimbus-chrome-host.swift'))
+  sources.push(path.join(__dirname, '..', '..', 'electron', 'helpers', 'nimbus-chrome-host.swift'))
+  const source = sources.find((s) => fs.existsSync(s))
+  if (!source) throw new Error('Chrome bridge helper (nimbus-chrome-host) is missing from Resources/helpers and the Swift source was not found.')
+  fs.mkdirSync(path.dirname(bin), { recursive: true })
+  const compiled = spawnSync('swiftc', ['-O', '-o', bin, source], { encoding: 'utf8', timeout: 240000 })
+  if (compiled.status !== 0) {
+    const detail = String(compiled.stderr || compiled.stdout || (compiled.error && compiled.error.message) || '').trim().slice(0, 500)
+    throw new Error('Failed to compile the Chrome bridge helper (install Xcode Command Line Tools or run npm run build:helpers): ' + detail)
+  }
+  fs.chmodSync(bin, 0o755)
+  try { spawnSync('codesign', ['--force', '--sign', '-', bin], { stdio: 'ignore' }) } catch { /* ad-hoc */ }
+  compiledHelper = bin
+  return bin
 }
 
 function registerHost(files: { id: string; hostWrapper: string }): void {
+  const helperPath = files.hostWrapper || resolveChromeHostHelper()
   const hostManifest = {
-    name: 'app.nimbus.chrome', description: 'Nimbus browser bridge host', path: files.hostWrapper, type: 'stdio',
+    name: 'app.nimbus.chrome', description: 'Nimbus browser bridge host', path: helperPath, type: 'stdio',
     allowed_origins: ['chrome-extension://' + files.id + '/']
   }
   const nmFile = chromeHostManifestPath()

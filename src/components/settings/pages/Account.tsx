@@ -3,54 +3,57 @@ import { Avatar, Badge, Button, Section, toast } from '../../common'
 import { api } from '../../../lib/api'
 import { PROVIDERS_INFO } from '../../../lib/providers'
 import { DText, Dot, Link, SRow, errMsg, type PageCtx } from '../kit'
+import { useT } from '../../../lib/i18n/useT'
+import type { TFunction } from '../../../lib/i18n'
 
-export function providerReady(id: string, ctx: PageCtx): { ok: boolean; note: string } {
+export function providerReady(id: string, ctx: PageCtx, t: TFunction): { ok: boolean; note: string } {
   const p = ctx.config.providers[id]
   const info = PROVIDERS_INFO.find((x) => x.id === id)
-  if (!p || !info) return { ok: false, note: 'Not set up' }
-  if (info.requiresKey && !p.apiKey) return { ok: false, note: 'Needs an API key' }
-  if (info.type === 'openai' && !p.baseURL) return { ok: false, note: 'Needs a base URL' }
-  return { ok: true, note: p.model ? 'Model: ' + p.model : 'No model picked yet' }
+  if (!p || !info) return { ok: false, note: t('settings.account.notSetUp') }
+  if (info.requiresKey && !p.apiKey) return { ok: false, note: t('settings.account.needsApiKey') }
+  if (info.type === 'openai' && !p.baseURL) return { ok: false, note: t('settings.account.needsBaseUrl') }
+  return { ok: true, note: p.model ? t('settings.account.modelValue', { model: p.model }) : t('settings.account.noModelPickedYet') }
 }
 
 export function AccountPage({ ctx }: { ctx: PageCtx }) {
+  const t = useT()
   const { config } = ctx
   const broadcast = config.desktop.broadcastMode
   const exportChats = async () => {
     try {
       const where = await api.exportData('conversations')
-      if (where) toast({ title: 'Conversations exported', body: where, kind: 'success' })
+      if (where) toast({ title: t('settings.account.conversationsExported'), body: where, kind: 'success' })
     } catch (e) {
-      toast({ title: 'Export failed', body: errMsg(e), kind: 'error' })
+      toast({ title: t('settings.account.exportFailed'), body: errMsg(e), kind: 'error' })
     }
   }
   return (
     <>
-      <Section title="Profile">
+      <Section title={t('settings.account.profile')}>
         <SRow
-          title="Name"
-          description="Used in your greeting and shared with the model so it knows what to call you."
+          title={t('settings.account.name')}
+          description={t('settings.account.usedInYourGreetingAnd')}
           control={
             <DText
               className={'st-w-260' + (broadcast ? ' st-masked' : '')}
               value={config.profile.name}
-              placeholder="Your name"
-              aria-label="Name"
+              placeholder={t('settings.account.yourName')}
+              aria-label={t('settings.account.name')}
               onCommit={(v) => ctx.patch('profile.name', v.trim())}
             />
           }
         />
         <SRow
-          title="Sign-in"
+          title={t('settings.account.signIn')}
           kw="account login"
-          description="Nimbus runs on this Mac. There is no Nimbus account, and nothing is synced to a server."
-          control={<Badge>Local</Badge>}
+          description={t('settings.account.nimbusRunsOnThisMac')}
+          control={<Badge>{t('settings.account.local')}</Badge>}
         />
       </Section>
 
-      <Section title="Where you're connected" description="Model providers Nimbus can talk to. Keys stay on this Mac.">
+      <Section title={t('settings.account.whereYoureConnected')} description={t('settings.account.modelProvidersNimbusCanTalk')}>
         {PROVIDERS_INFO.map((p) => {
-          const st = providerReady(p.id, ctx)
+          const st = providerReady(p.id, ctx, t)
           const isDefault = config.defaults.providerId === p.id
           return (
             <SRow
@@ -58,32 +61,32 @@ export function AccountPage({ ctx }: { ctx: PageCtx }) {
               title={p.name}
               kw="provider connected connection"
               icon={<Avatar name={p.name} size={30} />}
-              badge={isDefault ? <Badge variant="accent">Default</Badge> : undefined}
+              badge={isDefault ? <Badge variant="accent">{t('settings.account.default')}</Badge> : undefined}
               description={
                 <span className="st-inline">
                   <Dot tone={st.ok ? 'ok' : 'warn'} />
-                  {st.ok ? 'Configured' : st.note}
+                  {st.ok ? t('settings.account.configured') : st.note}
                   {st.ok && <span className="st-faint"> · {broadcast ? '••••••' : st.note}</span>}
                 </span>
               }
-              control={<Button size="sm" onClick={() => ctx.goto('providers')}>{st.ok ? 'Manage' : 'Set up'}</Button>}
+              control={<Button size="sm" onClick={() => ctx.goto('providers')}>{st.ok ? t('settings.account.manage') : t('settings.account.setUp')}</Button>}
             />
           )
         })}
       </Section>
 
-      <Section title="Your data">
+      <Section title={t('settings.account.yourData')}>
         <SRow
-          title="Export conversations"
+          title={t('settings.account.exportConversations')}
           kw="download backup json"
-          description="Save every conversation as a file you can keep."
-          control={<Button icon={<Download size={14} />} onClick={exportChats}>Export</Button>}
+          description={t('settings.account.saveEveryConversationAsA')}
+          control={<Button icon={<Download size={14} />} onClick={exportChats}>{t('settings.account.export')}</Button>}
         />
         <SRow
-          title="Delete conversations, delete memory, or reset Nimbus"
+          title={t('settings.account.deleteConversationsDeleteMemoryOr')}
           kw="erase clear reset wipe"
-          description={<>These live in <Link onClick={() => ctx.goto('privacy')}>Privacy</Link>, where each one asks you to confirm first.</>}
-          control={<Button onClick={() => ctx.goto('privacy')}>Open Privacy</Button>}
+          description={<>{t('settings.account.theseLiveIn')}{' '}<Link onClick={() => ctx.goto('privacy')}>{t('settings.account.privacy')}</Link>{t('settings.account.whereEachOneAsksYou')}</>}
+          control={<Button onClick={() => ctx.goto('privacy')}>{t('settings.account.openPrivacy')}</Button>}
         />
       </Section>
     </>

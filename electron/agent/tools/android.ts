@@ -1,9 +1,10 @@
 import type { Tool } from '../instance'
 import {
   androidAppPackages, androidBuild, androidBuildRun, androidCreateAvd, androidCurrentFocus, androidDeleteAvd, androidInstall,
-  androidInstalledImages, androidKeyEvent, androidLaunch, androidListAvds, androidOpenUrl, androidScreenshot, androidStartAvd,
-  androidStop, androidSwipe, androidTap, androidText, androidUiHierarchy
+  androidInstalledImages, androidKeyEvent, androidLaunch, androidListAvds, androidOpenUrl, androidResetAvd, androidScreenshot,
+  androidStartAvd, androidStop, androidSwipe, androidTap, androidText, androidUiHierarchy
 } from '../../services/android'
+import { androidRemoteImages, androidSdkInstall, androidSdkStatus, type AndroidRemoteImage } from '../../services/androidSetup'
 
 const gate = (inst: import('../instance').AgentInstance): boolean => inst.ctx.deps.config().androidEmulator !== false
 const err = (e: unknown): string => (e instanceof Error ? e.message : String(e))
@@ -176,5 +177,119 @@ export const AndroidAvdDelete: Tool = {
   schema: { type: 'object', properties: { name: { type: 'string' } }, required: ['name'] },
   async run(_i, input) {
     try { return { output: await androidDeleteAvd(String(input.name || '')) } } catch (e) { return { output: 'android_avd_delete failed: ' + err(e), isError: true } }
+  }
+}
+
+// ---------------------------------------------------------------- SDK bootstrap / verified setup
+function formatSdkStatus(st: ReturnType<typeof androidSdkStatus>, remote: AndroidRemoteImage[], manifestError?: string): string {
+  const lines: string[] = []
+  lines.push('Android SDK ready: ' + (st.ready ? 'yes' : 'no'))
+  lines.push('SDK root: ' + (st.sdkRoot || '(not found)') + ' (' + st.sdkRootSource + (st.sdkRootExists ? ', exists' : ', missing') + ')')
+  lines.push('Candidates: ' + st.sdkRoots.join(', '))
+  lines.push('Tools: ' + ['adb', 'emulator', 'avdmanager', 'sdkmanager'].map((t) => t + '=' + ((st.tools as Record<string, string | undefined>)[t] || 'missing')).join(', '))
+  if (st.missing.length) lines.push('Missing: ' + st.missing.join(', '))
+  if (st.adb.path) {
+    lines.push('adb: ' + st.adb.path)
+    if (st.adb.sha256) lines.push('adb SHA-256: ' + st.adb.sha256 + (st.adb.verified ? ' (verified' + (st.adb.recorded ? ', recorded' : '') + ')' : ' (not verified)'))
+    if (st.adb.expectedSha256) lines.push('adb expected SHA-256: ' + st.adb.expectedSha256)
+    if (st.adb.note) lines.push('adb note: ' + st.adb.note)
+  } else {
+    lines.push('adb: not found')
+  }
+  lines.push('Setup record: ' + st.setupFile + (st.setupFileExists ? '' : ' (not written yet)'))
+  lines.push('Installed system images (' + st.installed.systemImages.length + '): ' + (st.installed.systemImages.map((i) => i.id).join(', ') || '(none)'))
+  if (remote.length) lines.push('Remote system images (' + remote.length + '): ' + remote.slice(0, 40).map((i) => i.id).join(', ') + (remote.length > 40 ? ', \u2026' : ''))
+  if (manifestError) lines.push('Manifest warning: ' + manifestError)
+  return lines.join('\n')
+}
+
+export const AndroidSdkStatusTool: Tool = {
+  name: 'android_sdk_status', group: 'core', readOnly: true, parallel: true, available: gate,
+  description: () => 'Show Android SDK setup state: detected SDK roots and tool paths (adb, emulator, avdmanager, sdkmanager), adb SHA-256 verification/record state from android-setup.json, installed system images, and remote system images from the Google repository manifest.',
+  schema: { type: 'object', properties: { include_remote_images: { type: 'boolean', description: 'fetch remote system images from the Google manifest (default true)' } } },
+  async run(_i, input) {
+    try {
+      const st = androidSdkStatus()
+      let remote: AndroidRemoteImage[] = []
+      let manifestError: string | undefined
+      if (input.include_remote_images !== false) {
+        const r = await androidRemoteImages({ timeoutMs: 8000 })
+        remote = r.remote
+        manifestError = r.error
+      }
+      return { output: formatSdkStatus(st, remote, manifestError) }
+    } catch (e) { return { output: 'android_sdk_status failed: ' + err(e), isError: true } }
+  }
+}
+
+export const AndroidSetup: Tool = {
+  name: 'android_setup', group: 'core', readOnly: true, parallel: true, available: gate,
+  description: () => 'Summarize Android setup and what is needed next: SDK/tool detection, adb verification, AVDs, connected emulators and next-step guidance (including one-click android_sdk_install once the user accepts the SDK license).',
+  schema: { type: 'object', properties: {} },
+  async run() {
+    try {
+      const st = androidSdkStatus()
+      const list: { avds: string[]; devices: Array<{ serial: string; state: string }>; rejectedDevices?: number } = await androidListAvds().catch(() => ({ avds: [] as string[], devices: [] as Array<{ serial: string; state: string }>, tools: false }))
+      const lines = [formatSdkStatus(st, [], undefined), 'AVDs: ' + (list.avds.join(', ') || '(none)'), 'Emulators: ' + (list.devices.map((d) => d.serial + ' ' + d.state).join(', ') || '(none)')]
+      if (list.rejectedDevices) lines.push('Note: ' + list.rejectedDevices + ' physical Android device(s) ignored \u2014 only emulator-* serials are supported.')
+      if (!st.ready) {
+        lines.push('Next: accept the Android SDK license agreement, then install with android_sdk_install { license_accepted: true } (downloads cmdline-tools, verifies checksum, installs platform-tools, emulator and a system image via sdkmanager), or install Android Studio manually and set ANDROID_HOME.')
+      } else if (!list.avds.length && st.installed.systemImages.length) {
+        lines.push('Next: create an AVD with android_avd_create using an installed system image (see android_avd_images), then android_start.')
+      } else if (!list.avds.length) {
+        lines.push('Next: install a system image via android_sdk_install { license_accepted: true, system_image: "system-images;android-35;google_apis;arm64-v8a" } (use x86_64 on Intel Macs).')
+      } else if (!list.devices.length) {
+        lines.push('Next: start an AVD with android_start { avd: "' + list.avds[0] + '" }.')
+      }
+      return { output: lines.join('\n') }
+    } catch (e) { return { output: 'android_setup failed: ' + err(e), isError: true } }
+  }
+}
+
+export const AndroidSdkInstallTool: Tool = {
+  name: 'android_sdk_install', group: 'core', readOnly: false, parallel: false, available: gate,
+  description: () => 'One-click verified Android SDK install: requires license_accepted=true (always ask the user for license consent; this tool always requests permission and is not read-only). Downloads Android cmdline-tools from the Google repository manifest over HTTPS, verifies the SHA-1/SHA-256 checksum, extracts safely, writes SDK license acceptance files, installs platform-tools + emulator + a system image via sdkmanager, then verifies/records the adb binary SHA-256 in android-setup.json.',
+  schema: {
+    type: 'object',
+    properties: {
+      license_accepted: { type: 'boolean', description: 'must be true: confirms the user accepted the Android SDK license agreement' },
+      system_image: { type: 'string', description: 'system image id to install (default latest google_apis arm64-v8a on Apple Silicon, x86_64 on Intel)' },
+      packages: { type: 'array', items: { type: 'string' }, description: 'additional sdkmanager package ids to install' },
+      sdk_root: { type: 'string', description: 'absolute SDK directory (default ANDROID_HOME / ANDROID_SDK_ROOT / ~/Library/Android/sdk)' },
+      expected_adb_sha256: { type: 'string', description: 'optional pinned SHA-256 for the adb binary (test/fixture or policy override)' }
+    },
+    required: ['license_accepted']
+  },
+  async run(_i, input) {
+    if (input.license_accepted !== true) {
+      return { output: 'android_sdk_install requires license_accepted: true. Ask the user to accept the Android SDK license agreement first, then call again.', isError: true }
+    }
+    try {
+      const stages: string[] = []
+      const res = await androidSdkInstall({
+        licenseAccepted: true,
+        sdkRoot: input.sdk_root ? String(input.sdk_root) : undefined,
+        systemImage: input.system_image ? String(input.system_image) : undefined,
+        packages: Array.isArray(input.packages) ? input.packages.map((p) => String(p)) : undefined,
+        expectedAdbSha256: input.expected_adb_sha256 ? String(input.expected_adb_sha256) : undefined
+      }, (p) => {
+        const line = p.stage + ': ' + p.message + (p.percent !== undefined ? ' (' + p.percent + '%)' : '')
+        if (stages[stages.length - 1] !== line) stages.push(line)
+      })
+      return {
+        output: 'Android SDK installed at ' + res.sdkRoot + '\nPackages: ' + res.installed.join(', ') + '\nLicenses: ' + res.licenses.join(', ') +
+          (res.adb ? '\nadb: ' + res.adb.path + '\nadb SHA-256: ' + res.adb.sha256 + (res.adb.verified ? ' (verified)' : ' (recorded; no pinned hash)') : '\nadb: not found after install') +
+          '\n\nProgress:\n' + stages.slice(-12).join('\n') + (res.log ? '\n\nLog tail:\n' + res.log : '')
+      }
+    } catch (e) { return { output: 'android_sdk_install failed: ' + err(e), isError: true } }
+  }
+}
+
+export const AndroidAvdReset: Tool = {
+  name: 'android_avd_reset', group: 'core', readOnly: false, parallel: false, available: gate,
+  description: () => 'Reset/wipe an Android AVD: stops a running emulator for that AVD (adb emu kill) and relaunches it with emulator -avd <name> -wipe-data -no-snapshot-load to erase user data. Validates the AVD exists. Asks for permission every time (risky).',
+  schema: { type: 'object', properties: { name: { type: 'string' } }, required: ['name'] },
+  async run(_i, input) {
+    try { return { output: await androidResetAvd(String(input.name || '')) } } catch (e) { return { output: 'android_avd_reset failed: ' + err(e), isError: true } }
   }
 }

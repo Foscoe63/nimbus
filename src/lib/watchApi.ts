@@ -59,6 +59,11 @@ export interface WatchPermissionsInfo {
   watchHelper: { bundled: boolean; swiftc: boolean }
 }
 
+export interface WatchHudStateInfo {
+  visible: boolean
+  position: 'top-right' | 'bottom-center'
+}
+
 export interface VoiceStatusLite {
   engine: string
   enginePath: string | null
@@ -80,7 +85,7 @@ function call<T>(name: string, ...args: unknown[]): Promise<T> {
 
 export const watchApi = {
   start: (opts?: WatchStartOptions): Promise<WatchStateInfo> => call<WatchStateInfo>('watchStart', opts),
-  stop: (): Promise<WatchStopInfo> => call<WatchStopInfo>('watchStop'),
+  stop: (opts?: { keepHud?: boolean }): Promise<WatchStopInfo> => call<WatchStopInfo>('watchStop', opts),
   status: (): Promise<WatchStateInfo> => call<WatchStateInfo>('watchStatus'),
   captureFrame: (): Promise<boolean> => call<boolean>('watchCaptureFrame'),
   listRecordings: (): Promise<WatchRecordingSummary[]> => call<WatchRecordingSummary[]>('watchListRecordings'),
@@ -93,5 +98,9 @@ export const watchApi = {
   narrationStop: (): Promise<{ ok: boolean; status: NarrationStatusInfo }> => call('watchNarrationStop'),
   permissions: (): Promise<WatchPermissionsInfo> => call<WatchPermissionsInfo>('watchPermissions'),
   openPermissionSettings: (kind: 'screen' | 'accessibility' | 'microphone' | 'speech'): Promise<boolean> => call<boolean>('watchOpenPermissionSettings', kind),
+  hudShow: (opts?: { position?: 'top-right' | 'bottom-center' }): Promise<boolean> => call<boolean>('watchHudShow', opts),
+  hudHide: (): Promise<boolean> => call<boolean>('watchHudHide'),
+  hudReview: (id?: string): Promise<boolean> => call<boolean>('watchHudReview', id),
+  hudState: (): Promise<WatchHudStateInfo> => call<WatchHudStateInfo>('watchHudState'),
   voiceStatus: (): Promise<VoiceStatusLite> => call<VoiceStatusLite>('voiceStatus')
 }

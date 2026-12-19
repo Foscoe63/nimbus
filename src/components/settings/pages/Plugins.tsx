@@ -168,7 +168,7 @@ function McpModal({ open, initial, existing, onClose, onSave }: {
             ))}
           </div>
         )}
-        <TextField data-autofocus label={tr('plugins.mcp.name')} value={name} onValueChange={setName} placeholder="e.g. Filesystem" error={showErr('name')} onBlur={blur('name')} />
+        <TextField data-autofocus label={tr('plugins.mcp.name')} value={name} onValueChange={setName} placeholder={tr('plugins.mcp.namePlaceholder')} error={showErr('name')} onBlur={blur('name')} />
         <div>
           <div className="nb-field-label" style={{ marginBottom: 6 }}>{tr('plugins.mcp.transport')}</div>
           <Segmented<Transport> aria-label={tr('plugins.mcp.transportAria')} value={transport} onChange={(v) => { setTransport(v); setTried(false) }}
@@ -365,7 +365,7 @@ function SkillCreateModal({ open, busy, onClose, onCreate }: {
   return (
     <Modal open={open} onClose={onClose} title={tr('plugins.skill.createTitle')} width={620} bodyScroll>
       <div className="st-form">
-        <TextField data-autofocus label={tr('plugins.skill.name')} value={name} onValueChange={setName} placeholder="e.g. pdf-forms" error={errors.name} hint={tr('plugins.skill.nameHint')} />
+        <TextField data-autofocus label={tr('plugins.skill.name')} value={name} onValueChange={setName} placeholder={tr('plugins.skill.namePlaceholder')} error={errors.name} hint={tr('plugins.skill.nameHint')} />
         <TextField label={tr('plugins.skill.description')} value={description} onValueChange={setDescription} placeholder={tr('plugins.skill.descriptionPlaceholder')} />
         <TextArea label={tr('plugins.skill.instructions')} rows={9} value={body} onValueChange={(v) => { setBody(v); setErrors((x) => ({ ...x, body: '' })) }} error={errors.body}
           placeholder={'# pdf-forms\n\nWhen the user asks to fill a form:\n1. Read the form fields first\n2. …'} />

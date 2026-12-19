@@ -5,6 +5,8 @@ import { api } from '../../../lib/api'
 import { providerInfo } from '../../../lib/providers'
 import type { Conversation } from '../../../lib/types'
 import { Gate, Notice, errMsg, type PageCtx } from '../kit'
+import { useT } from '../../../lib/i18n/useT'
+import { getT } from '../../../lib/i18n'
 
 interface Tok { input: number; output: number }
 const add = (a: Tok, b: Tok): Tok => ({ input: a.input + b.input, output: a.output + b.output })
@@ -70,12 +72,12 @@ export function computeUsage(convs: Conversation[], now = Date.now()): UsageStat
     }
     if (tot(t) === 0) continue
     const key = c.providerId + '|' + c.model
-    const cur = models.get(key) ?? { key, provider: c.providerId, model: c.model || '(none)', convs: 0, tokens: ZERO, last: 0 }
+    const cur = models.get(key) ?? { key, provider: c.providerId, model: c.model || getT()('settings.usage.noModel'), convs: 0, tokens: ZERO, last: 0 }
     cur.convs += 1
     cur.tokens = add(cur.tokens, t)
     cur.last = Math.max(cur.last, c.updatedAt)
     models.set(key, cur)
-    largest.push({ id: c.id, title: c.title || 'Untitled', provider: c.providerId, model: c.model, tokens: tot(t), updatedAt: c.updatedAt, mode: c.mode ?? 'chat', reported })
+    largest.push({ id: c.id, title: c.title || getT()('settings.usage.untitled'), provider: c.providerId, model: c.model, tokens: tot(t), updatedAt: c.updatedAt, mode: c.mode ?? 'chat', reported })
   }
   return {
     today, week, month, all, days, estimated,
@@ -84,17 +86,19 @@ export function computeUsage(convs: Conversation[], now = Date.now()): UsageStat
   }
 }
 
-function Stat({ label, t }: { label: string; t: Tok }) {
+function Stat({ label, tok }: { label: string; tok: Tok }) {
+  const t = useT()
   return (
     <Card padding={14} className="st-stat">
       <div className="st-stat-label">{label}</div>
-      <div className="st-stat-value">{formatCompactNumber(tot(t))}</div>
-      <div className="st-stat-sub">{formatCompactNumber(t.input)} in · {formatCompactNumber(t.output)} out</div>
+      <div className="st-stat-value">{formatCompactNumber(tot(tok))}</div>
+      <div className="st-stat-sub">{formatCompactNumber(tok.input)}{' '}{t('settings.usage.in')}{' '}{formatCompactNumber(tok.output)} {t('settings.usage.out')}</div>
     </Card>
   )
 }
 
 export function UsagePage({ ctx }: { ctx: PageCtx }) {
+  const t = useT()
   const [convs, setConvs] = useState<Conversation[] | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -123,9 +127,9 @@ export function UsagePage({ ctx }: { ctx: PageCtx }) {
 
   if (!s) {
     return error ? (
-      <Notice tone="danger" actions={<Button size="sm" onClick={() => void load()}>Try again</Button>}>Couldn't read your conversations: {error}</Notice>
+      <Notice tone="danger" actions={<Button size="sm" onClick={() => void load()}>{t('settings.usage.tryAgain')}</Button>}>{t('settings.usage.couldntReadYourConversations')}{' '}{error}</Notice>
     ) : (
-      <div className="st-loading"><Spinner size={18} /> Reading conversations…</div>
+      <div className="st-loading"><Spinner size={18} />{' '}{t('settings.usage.readingConversations')}</div>
     )
   }
 
@@ -136,36 +140,36 @@ export function UsagePage({ ctx }: { ctx: PageCtx }) {
   return (
     <>
       <Section
-        title="Usage on this Mac"
-        description="Counted from the conversations saved here. Nimbus has no plan or billing limits of its own, so there is nothing to run out of."
-        action={<Button size="sm" icon={busy ? <Spinner size={13} /> : <RefreshCw size={13} />} onClick={() => void load()}>Refresh</Button>}
+        title={t('settings.usage.usageOnThisMac')}
+        description={t('settings.usage.countedFromTheConversationsSaved')}
+        action={<Button size="sm" icon={busy ? <Spinner size={13} /> : <RefreshCw size={13} />} onClick={() => void load()}>{t('settings.usage.refresh')}</Button>}
       >
-        {error && <Notice tone="warn">Couldn't refresh: {error}</Notice>}
+        {error && <Notice tone="warn">{t('settings.usage.couldntRefresh')}{' '}{error}</Notice>}
         <div className="st-stats">
-          <Stat label="Today" t={s.today} />
-          <Stat label="Last 7 days" t={s.week} />
-          <Stat label="Last 30 days" t={s.month} />
+          <Stat label={t('settings.usage.today')} tok={s.today} />
+          <Stat label={t('settings.usage.last7Days')} tok={s.week} />
+          <Stat label={t('settings.usage.last30Days')} tok={s.month} />
         </div>
-        {s.estimated && <div className="st-hint">Some numbers are estimates (about 4 characters per token) because the model server didn't report usage.</div>}
+        {s.estimated && <div className="st-hint">{t('settings.usage.someNumbersAreEstimatesAbout')}</div>}
       </Section>
 
       {empty ? (
-        <EmptyState title="No usage yet" description="Start a chat or a Code session and your totals will show up here." />
+        <EmptyState title={t('settings.usage.noUsageYet')} description={t('settings.usage.startAChatOrA')} />
       ) : (
         <>
           <Gate text="last 7 days chart daily">
-            <Section title="Last 7 days">
+            <Section title={t('settings.usage.last7Days')}>
               <Card padding={16}>
                 <div className="st-week-top">
-                  <span>{formatCompactNumber(tot(s.week))} tokens this week</span>
-                  <span className="st-faint">{formatPercent(tot(s.all) ? tot(s.week) / tot(s.all) : 0)} of all time ({formatCompactNumber(tot(s.all))})</span>
+                  <span>{formatCompactNumber(tot(s.week))}{' '}{t('settings.usage.tokensThisWeek')}</span>
+                  <span className="st-faint">{formatPercent(tot(s.all) ? tot(s.week) / tot(s.all) : 0)}{' '}{t('settings.usage.ofAllTime')}{formatCompactNumber(tot(s.all))})</span>
                 </div>
-                <ProgressBar value={tot(s.all) ? tot(s.week) / tot(s.all) : 0} label="This week as a share of all usage" />
-                <div className="st-bars" role="img" aria-label="Tokens per day for the last 7 days">
+                <ProgressBar value={tot(s.all) ? tot(s.week) / tot(s.all) : 0} label={t('settings.usage.thisWeekAsAShare')} />
+                <div className="st-bars" role="img" aria-label={t('settings.usage.tokensPerDayForThe')}>
                   {s.days.map((d, i) => {
                     const dt = new Date(d.start)
                     return (
-                      <div key={d.start} className="st-bar-col" title={dt.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' }) + ': ' + d.tokens.toLocaleString() + ' tokens'}>
+                      <div key={d.start} className="st-bar-col" title={t('settings.usage.dayTooltip', { date: dt.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' }), tokens: d.tokens.toLocaleString() })}>
                         <div className="st-bar-val">{d.tokens ? formatCompactNumber(d.tokens) : ''}</div>
                         <div className="st-bar-track"><div className={'st-bar' + (i === 6 ? ' is-today' : '')} style={{ height: Math.max(d.tokens ? 4 : 0, (d.tokens / maxDay) * 100) + '%' }} /></div>
                         <div className="st-bar-label">{dt.toLocaleDateString(undefined, { weekday: 'short' })}</div>
@@ -178,14 +182,14 @@ export function UsagePage({ ctx }: { ctx: PageCtx }) {
           </Gate>
 
           <Gate text="by model provider table">
-            <Section title="By provider and model">
+            <Section title={t('settings.usage.byProviderAndModel')}>
               <div className="st-table" role="table">
                 <div className="st-tr st-th" role="row">
-                  <span role="columnheader">Model</span>
-                  <span role="columnheader" className="is-num">Chats</span>
-                  <span role="columnheader" className="is-num">In</span>
-                  <span role="columnheader" className="is-num">Out</span>
-                  <span role="columnheader" className="is-num">Total</span>
+                  <span role="columnheader">{t('settings.usage.colModel')}</span>
+                  <span role="columnheader" className="is-num">{t('settings.usage.colChats')}</span>
+                  <span role="columnheader" className="is-num">{t('settings.usage.colIn')}</span>
+                  <span role="columnheader" className="is-num">{t('settings.usage.colOut')}</span>
+                  <span role="columnheader" className="is-num">{t('settings.usage.colTotal')}</span>
                 </div>
                 {s.models.map((m) => (
                   <div key={m.key} className="st-tr" role="row">
@@ -205,14 +209,14 @@ export function UsagePage({ ctx }: { ctx: PageCtx }) {
           </Gate>
 
           <Gate text="largest conversations">
-            <Section title="Largest conversations">
+            <Section title={t('settings.usage.largestConversations')}>
               <ol className="st-largest">
                 {s.largest.map((c, i) => (
                   <li key={c.id}>
                     <span className="st-rank">{i + 1}</span>
                     <span className="st-largest-text">
                       <span className="st-td-name">{c.title}</span>
-                      <span className="st-faint">{c.mode === 'code' ? 'Code' : 'Chat'} · {providerInfo(c.provider)?.name ?? c.provider} · {formatRelativeTime(c.updatedAt)}</span>
+                      <span className="st-faint">{c.mode === 'code' ? t('settings.usage.modeCode') : t('settings.usage.modeChat')} · {providerInfo(c.provider)?.name ?? c.provider} · {formatRelativeTime(c.updatedAt)}</span>
                     </span>
                     <span className="st-strong">{formatCompactNumber(c.tokens)}{c.reported ? '' : ' ≈'}</span>
                   </li>

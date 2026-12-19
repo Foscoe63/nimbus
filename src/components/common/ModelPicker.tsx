@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import { Check, ChevronDown, ChevronRight, Gauge, RefreshCw, Search, Settings2 } from 'lucide-react'
 import { Popover, rectOf, type AnchorRect, type Placement } from './Popover'
 import type { Effort } from '../../lib/types'
+import { useT } from '../../lib/i18n/useT'
 
 export interface ModelPickerGroup {
   id: string
@@ -58,6 +59,7 @@ const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
  * and filters models. The selected provider/model is always visible.
  */
 export function CollapsibleModelPicker(p: CollapsibleModelPickerProps) {
+  const t = useT()
   const [internalOpen, setInternalOpen] = useState(false)
   const open = p.open !== undefined ? p.open : internalOpen
   const setOpen = (o: boolean) => {
@@ -163,14 +165,14 @@ export function CollapsibleModelPicker(p: CollapsibleModelPickerProps) {
               ref={searchRef}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder={p.searchPlaceholder || 'Search models'}
+              placeholder={p.searchPlaceholder || t('common.modelPicker.searchModels')}
               spellCheck={false}
-              aria-label={p.searchPlaceholder || 'Search models'}
+              aria-label={p.searchPlaceholder || t('common.modelPicker.searchModels')}
             />
           </div>
         )}
         <div className="nb-menu-list nb-modelpicker-list">
-          {visibleGroups.length === 0 && <div className="nb-menu-empty">No models match</div>}
+          {visibleGroups.length === 0 && <div className="nb-menu-empty">{t('common.modelPicker.noModelsMatch')}</div>}
           {visibleGroups.map(({ group: g, models }) => {
             const col = isCollapsed(g)
             return (
@@ -189,7 +191,7 @@ export function CollapsibleModelPicker(p: CollapsibleModelPickerProps) {
                 </button>
                 {!col && (
                   <>
-                    {models.length === 0 && <div className="nb-menu-empty nb-modelpicker-none">No models loaded</div>}
+                    {models.length === 0 && <div className="nb-menu-empty nb-modelpicker-none">{t('common.modelPicker.noModelsLoaded')}</div>}
                     {models.map((m) => {
                       const checked = g.id === p.selectedProviderId && m === p.selectedModel
                       return (
@@ -255,7 +257,7 @@ export function CollapsibleModelPicker(p: CollapsibleModelPickerProps) {
             onClick={() => p.onLoadModels?.()}
           >
             <span className="nb-menu-icon"><RefreshCw size={15} /></span>
-            <span className="nb-menu-main"><span className="nb-menu-label">{p.loading ? 'Loading models…' : 'Load models'}</span></span>
+            <span className="nb-menu-main"><span className="nb-menu-label">{p.loading ? t('common.modelPicker.loadingModels') : t('common.modelPicker.loadModels')}</span></span>
           </button>
         )}
         {p.onManageProviders && (
@@ -267,7 +269,7 @@ export function CollapsibleModelPicker(p: CollapsibleModelPickerProps) {
             onClick={() => { p.onManageProviders?.(); setOpen(false) }}
           >
             <span className="nb-menu-icon"><Settings2 size={15} /></span>
-            <span className="nb-menu-main"><span className="nb-menu-label">Manage providers…</span></span>
+            <span className="nb-menu-main"><span className="nb-menu-label">{t('common.modelPicker.manageProviders')}</span></span>
           </button>
         )}
       </Popover>

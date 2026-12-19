@@ -3,7 +3,7 @@ import { Kbd, Section, Segmented, Select } from '../../common'
 import type { AppConfig } from '../../../lib/types'
 import { DText, Gate, SRow, type PageCtx } from '../kit'
 import { Toggle } from '../../common'
-import { makeT, resolveLocale } from '../../../lib/i18n'
+import { getT, makeT, resolveLocale } from '../../../lib/i18n'
 
 /* Theme ids stored in appearance.codeThemeLight / codeThemeDark.
    The shell's CSS maps these ids to --hl-* colours; this page only stores the id and draws a preview. */
@@ -77,7 +77,7 @@ export function ThemePreview({ id }: { id: string }) {
     </div>
   )
   return (
-    <div className="st-pv" style={{ background: p.bg, color: p.fg }} aria-label={id + ' preview'}>
+    <div className="st-pv" style={{ background: p.bg, color: p.fg }} aria-label={getT()('settings.appearance.themePreview', { id })}>
       <Line n={1}>{k('function')} <span style={{ color: p.fn }}>greet</span>({<span style={{ color: p.param }}>name</span>}: {k('string')}) {'{'}</Line>
       <Line n={2} bg={del} mark="#e5534b">{'  '}{k('return')} <span style={{ color: p.str }}>"Hello, "</span> + <span style={{ color: p.param }}>name</span>;</Line>
       <Line n={2} bg={add} mark="#3fb950">{'  '}{k('return')} <span style={{ color: p.str }}>{'`Hello, ${'}</span><span style={{ color: p.param }}>name</span><span style={{ color: p.str }}>{'}!`'}</span>;</Line>
@@ -99,17 +99,17 @@ export function AppearancePage({ ctx }: { ctx: PageCtx }) {
     <>
       <Section title={t('appearance.section.general')}>
         <SRow
-          title="Theme"
-          kw="dark light system color scheme"
+          title={t('settings.appearance.theme')}
+          kw={t('settings.appearance.themeKw')}
           control={
             <Segmented<AppConfig['theme']>
-              aria-label="Theme"
+              aria-label={t('settings.appearance.theme')}
               value={config.theme}
               onChange={(v) => ctx.patch('theme', v)}
               options={[
-                { value: 'system', icon: <Monitor size={16} />, title: 'Match system' },
-                { value: 'light', icon: <Sun size={16} />, title: 'Light' },
-                { value: 'dark', icon: <Moon size={16} />, title: 'Dark' }
+                { value: 'system', icon: <Monitor size={16} />, title: t('settings.appearance.matchSystem') },
+                { value: 'light', icon: <Sun size={16} />, title: t('settings.appearance.light') },
+                { value: 'dark', icon: <Moon size={16} />, title: t('settings.appearance.dark') }
               ]}
             />
           }
@@ -124,38 +124,38 @@ export function AppearancePage({ ctx }: { ctx: PageCtx }) {
           }
         />
         <SRow
-          title="Interface font"
+          title={t('settings.appearance.interfaceFont')}
           control={
-            <Select variant="plain" value={a.interfaceFont} aria-label="Interface font" onChange={set('interfaceFont')}
-              options={[{ value: 'system', label: 'Default · System' }, { value: 'serif', label: 'Serif' }, { value: 'mono', label: 'Monospace' }]} />
+            <Select variant="plain" value={a.interfaceFont} aria-label={t('settings.appearance.interfaceFont')} onChange={set('interfaceFont')}
+              options={[{ value: 'system', label: t('settings.appearance.fontDefaultSystem') }, { value: 'serif', label: t('settings.appearance.fontSerif') }, { value: 'mono', label: t('settings.appearance.fontMono') }]} />
           }
         />
         <SRow
-          title="Response font"
+          title={t('settings.appearance.responseFont')}
           control={
-            <Select variant="plain" value={a.responseFont} aria-label="Response font" onChange={set('responseFont')}
-              options={[{ value: 'match', label: 'Match interface' }, { value: 'system', label: 'System' }, { value: 'serif', label: 'Serif' }, { value: 'mono', label: 'Monospace' }]} />
+            <Select variant="plain" value={a.responseFont} aria-label={t('settings.appearance.responseFont')} onChange={set('responseFont')}
+              options={[{ value: 'match', label: t('settings.appearance.matchInterface') }, { value: 'system', label: t('settings.appearance.system') }, { value: 'serif', label: t('settings.appearance.fontSerif') }, { value: 'mono', label: t('settings.appearance.fontMono') }]} />
           }
         />
         <SRow
-          title="Text size"
-          description="Base size of chat text."
+          title={t('settings.appearance.textSize')}
+          description={t('settings.appearance.baseSizeOfChatText')}
           control={
-            <Select variant="plain" value={config.fontSize} aria-label="Text size" onChange={(v) => ctx.patch('fontSize', v)}
-              options={(TEXT_SIZES.includes(config.fontSize) ? TEXT_SIZES : [...TEXT_SIZES, config.fontSize].sort((x, y) => x - y)).map((n) => ({ value: n, label: n === 15 ? 'Default · 15 px' : n + ' px' }))} />
+            <Select variant="plain" value={config.fontSize} aria-label={t('settings.appearance.textSize')} onChange={(v) => ctx.patch('fontSize', v)}
+              options={(TEXT_SIZES.includes(config.fontSize) ? TEXT_SIZES : [...TEXT_SIZES, config.fontSize].sort((x, y) => x - y)).map((n) => ({ value: n, label: n === 15 ? t('settings.appearance.default15px') : n + ' px' }))} />
           }
         />
         <SRow
-          title="Transcript width"
+          title={t('settings.appearance.transcriptWidth')}
           control={
-            <Select variant="plain" value={a.transcriptWidth} aria-label="Transcript width" onChange={set('transcriptWidth')}
-              options={[{ value: 'narrow', label: 'Narrow' }, { value: 'normal', label: 'Normal' }, { value: 'wide', label: 'Wide' }]} />
+            <Select variant="plain" value={a.transcriptWidth} aria-label={t('settings.appearance.transcriptWidth')} onChange={set('transcriptWidth')}
+              options={[{ value: 'narrow', label: t('settings.appearance.narrow') }, { value: 'normal', label: t('settings.appearance.normal') }, { value: 'wide', label: t('settings.appearance.wide') }]} />
           }
         />
         <SRow
-          title="Zoom"
+          title={t('settings.appearance.zoom')}
           control={
-            <Select<number> variant="plain" value={a.zoom} aria-label="Zoom" onChange={set('zoom')}
+            <Select<number> variant="plain" value={a.zoom} aria-label={t('settings.appearance.zoom')} onChange={set('zoom')}
               options={(ZOOMS.includes(a.zoom) ? ZOOMS : [...ZOOMS, a.zoom].sort((x, y) => x - y)).map((n) => ({ value: n, label: n + '%' }))} />
           }
         />
@@ -163,50 +163,46 @@ export function AppearancePage({ ctx }: { ctx: PageCtx }) {
 
       <Section title={t('appearance.section.accessibility')}>
         <SRow
-          title="Motion"
-          description="Reduce motion in the app, or follow your system setting."
+          title={t('settings.appearance.motion')}
+          description={t('settings.appearance.reduceMotionInTheApp')}
           control={
-            <Select variant="plain" value={a.motion} aria-label="Motion" onChange={set('motion')}
-              options={[{ value: 'system', label: 'System' }, { value: 'reduce', label: 'Reduce' }, { value: 'full', label: 'Full' }]} />
+            <Select variant="plain" value={a.motion} aria-label={t('settings.appearance.motion')} onChange={set('motion')}
+              options={[{ value: 'system', label: t('settings.appearance.system') }, { value: 'reduce', label: t('settings.appearance.reduce') }, { value: 'full', label: t('settings.appearance.full') }]} />
           }
         />
         <SRow
-          title="Contrast"
-          description="Increase color contrast for text and UI, or follow your system setting."
+          title={t('settings.appearance.contrast')}
+          description={t('settings.appearance.increaseColorContrastForText')}
           control={
-            <Select variant="plain" value={a.contrast} aria-label="Contrast" onChange={set('contrast')}
-              options={[{ value: 'system', label: 'System' }, { value: 'more', label: 'More' }, { value: 'normal', label: 'Normal' }]} />
+            <Select variant="plain" value={a.contrast} aria-label={t('settings.appearance.contrast')} onChange={set('contrast')}
+              options={[{ value: 'system', label: t('settings.appearance.system') }, { value: 'more', label: t('settings.appearance.more') }, { value: 'normal', label: t('settings.appearance.normal') }]} />
           }
         />
         <SRow
-          title="Popups"
-          description="Keep popups on screen until you close them. Otherwise they're dismissed automatically after a few seconds."
+          title={t('settings.appearance.popups')}
+          description={t('settings.appearance.keepPopupsOnScreenUntil')}
           control={
-            <Select variant="plain" value={a.popups} aria-label="Popups" onChange={set('popups')}
-              options={[{ value: 'auto-dismiss', label: 'Auto-dismiss' }, { value: 'persist', label: 'Stay until closed' }]} />
+            <Select variant="plain" value={a.popups} aria-label={t('settings.appearance.popups')} onChange={set('popups')}
+              options={[{ value: 'auto-dismiss', label: t('settings.appearance.autoDismiss') }, { value: 'persist', label: t('settings.appearance.stayUntilClosed') }]} />
           }
         />
         <SRow
-          title="Dynamic conversations (virtualization)"
+          title={t('settings.appearance.dynamicConversationsVirtualization')}
           kw="long conversations performance screen readers"
           description={
-            <>
-              Load and unload messages in long conversations to keep scrolling smooth. Screen readers can't reach messages that are unloaded. Turn this off to keep everything loaded.
-              <br />
-              Tip: to see the full outline of any conversation, press <Kbd accelerator="CommandOrControl+K" /> and type “Conversation outline”.
-            </>
+            <>{t('settings.appearance.loadAndUnloadMessagesIn')}{' '}<br />{t('settings.appearance.tipToSeeTheFull')}{' '}<Kbd accelerator="CommandOrControl+K" />{' '}{t('settings.appearance.andTypeConversationOutline')}{' '}</>
           }
-          control={<Toggle checked={a.dynamicConversations} label="Dynamic conversations" onChange={set('dynamicConversations')} />}
+          control={<Toggle checked={a.dynamicConversations} label={t('settings.appearance.dynamicConversations')} onChange={set('dynamicConversations')} />}
         />
         <SRow
-          title="Scroll to the bottom on send"
-          description="Scroll down to your new message when you send it. Turn this off to stay where you are reading."
-          control={<Toggle checked={a.scrollToBottomOnSend} label="Scroll to the bottom on send" onChange={set('scrollToBottomOnSend')} />}
+          title={t('settings.appearance.scrollToTheBottomOn')}
+          description={t('settings.appearance.scrollDownToYourNew')}
+          control={<Toggle checked={a.scrollToBottomOnSend} label={t('settings.appearance.scrollToTheBottomOn')} onChange={set('scrollToBottomOnSend')} />}
         />
         <SRow
-          title="Single-key shortcuts"
-          description="Start typing anywhere to write a message, and press / to search a list. Turn this off if dictation or stray keys move you away from what you're doing."
-          control={<Toggle checked={a.singleKeyShortcuts} label="Single-key shortcuts" onChange={set('singleKeyShortcuts')} />}
+          title={t('settings.appearance.singleKeyShortcuts')}
+          description={t('settings.appearance.startTypingAnywhereToWrite')}
+          control={<Toggle checked={a.singleKeyShortcuts} label={t('settings.appearance.singleKeyShortcuts')} onChange={set('singleKeyShortcuts')} />}
         />
       </Section>
 
@@ -214,28 +210,28 @@ export function AppearancePage({ ctx }: { ctx: PageCtx }) {
         <Gate text="code theme light dark preview diff">
           <div className="st-themes">
             <div className="st-theme">
-              <div className="st-theme-label">Light theme</div>
-              <Select width="100%" value={a.codeThemeLight} aria-label="Light code theme" options={LIGHT_THEMES} onChange={set('codeThemeLight')} />
+              <div className="st-theme-label">{t('settings.appearance.lightTheme')}</div>
+              <Select width="100%" value={a.codeThemeLight} aria-label={t('settings.appearance.lightCodeTheme')} options={LIGHT_THEMES} onChange={set('codeThemeLight')} />
               <ThemePreview id={a.codeThemeLight} />
             </div>
             <div className="st-theme">
-              <div className="st-theme-label">Dark theme</div>
-              <Select width="100%" value={a.codeThemeDark} aria-label="Dark code theme" options={DARK_THEMES} onChange={set('codeThemeDark')} />
+              <div className="st-theme-label">{t('settings.appearance.darkTheme')}</div>
+              <Select width="100%" value={a.codeThemeDark} aria-label={t('settings.appearance.darkCodeTheme')} options={DARK_THEMES} onChange={set('codeThemeDark')} />
               <ThemePreview id={a.codeThemeDark} />
             </div>
           </div>
         </Gate>
         <SRow
-          title="Code font"
-          description="Use your own monospace font for code and the terminal."
-          control={<DText className="st-w-260" value={a.codeFont} placeholder="e.g. JetBrains Mono" aria-label="Code font" onCommit={(v) => ctx.patch('appearance.codeFont', v.trim())} />}
+          title={t('settings.appearance.codeFont')}
+          description={t('settings.appearance.useYourOwnMonospaceFont')}
+          control={<DText className="st-w-260" value={a.codeFont} placeholder={t('settings.appearance.eGJetbrainsMono')} aria-label={t('settings.appearance.codeFont')} onCommit={(v) => ctx.patch('appearance.codeFont', v.trim())} />}
         />
         <SRow
-          title="Code font size"
-          description="Applies to open files, diffs, code blocks, command output, and the terminal."
+          title={t('settings.appearance.codeFontSize')}
+          description={t('settings.appearance.appliesToOpenFilesDiffs')}
           control={
-            <Select<number> value={a.codeFontSize} width={200} aria-label="Code font size" onChange={set('codeFontSize')}
-              options={(FONT_SIZES.includes(a.codeFontSize) ? FONT_SIZES : [...FONT_SIZES, a.codeFontSize].sort((x, y) => x - y)).map((n) => ({ value: n, label: n === 13 ? 'Default · 13 px' : n + ' px' }))} />
+            <Select<number> value={a.codeFontSize} width={200} aria-label={t('settings.appearance.codeFontSize')} onChange={set('codeFontSize')}
+              options={(FONT_SIZES.includes(a.codeFontSize) ? FONT_SIZES : [...FONT_SIZES, a.codeFontSize].sort((x, y) => x - y)).map((n) => ({ value: n, label: n === 13 ? t('settings.appearance.default13px') : n + ' px' }))} />
           }
         />
       </Section>

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { ChevronDown, ChevronUp, X } from 'lucide-react'
 import { IconButton, useEscape } from '../common'
+import { useT } from '../../lib/i18n/useT'
 
 export interface FindSignal {
   type: 'open' | 'next' | 'prev'
@@ -15,6 +16,7 @@ function find(q: string, backwards: boolean): boolean {
 
 /** In-window find bar (⌘F). Uses window.find(); ⌘G / ⇧⌘G step through matches. */
 export function FindBar({ open, signal, onClose }: { open: boolean; signal: FindSignal | null; onClose(): void }) {
+  const t = useT()
   const [q, setQ] = useState('')
   const [miss, setMiss] = useState(false)
   const input = useRef<HTMLInputElement>(null)
@@ -45,14 +47,14 @@ export function FindBar({ open, signal, onClose }: { open: boolean; signal: Find
 
   const step = (back: boolean): void => setMiss(!find(q, back))
   return (
-    <div className="fb" role="search" aria-label="Find in page">
+    <div className="fb" role="search" aria-label={t('shell.findBar.findInPage')}>
       <input
         ref={input}
         autoFocus
         className={'fb-input' + (miss ? ' is-miss' : '')}
         value={q}
-        placeholder="Find in page"
-        aria-label="Find"
+        placeholder={t('shell.findBar.findInPage')}
+        aria-label={t('shell.findBar.find')}
         spellCheck={false}
         onChange={(e) => {
           const v = e.target.value
@@ -64,10 +66,10 @@ export function FindBar({ open, signal, onClose }: { open: boolean; signal: Find
           if (e.key === 'Enter') { e.preventDefault(); step(e.shiftKey) }
         }}
       />
-      {miss && <span className="fb-miss">No results</span>}
-      <IconButton label="Previous match" icon={<ChevronUp size={16} />} shortcut="CommandOrControl+Shift+G" onClick={() => step(true)} disabled={!q} />
-      <IconButton label="Next match" icon={<ChevronDown size={16} />} shortcut="CommandOrControl+G" onClick={() => step(false)} disabled={!q} />
-      <IconButton label="Close find" icon={<X size={16} />} onClick={onClose} />
+      {miss && <span className="fb-miss">{t('shell.findBar.noResults')}</span>}
+      <IconButton label={t('shell.findBar.previousMatch')} icon={<ChevronUp size={16} />} shortcut="CommandOrControl+Shift+G" onClick={() => step(true)} disabled={!q} />
+      <IconButton label={t('shell.findBar.nextMatch')} icon={<ChevronDown size={16} />} shortcut="CommandOrControl+G" onClick={() => step(false)} disabled={!q} />
+      <IconButton label={t('shell.findBar.closeFind')} icon={<X size={16} />} onClick={onClose} />
     </div>
   )
 }

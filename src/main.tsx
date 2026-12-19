@@ -1,6 +1,7 @@
 import { createRoot } from 'react-dom/client'
 import App from './App'
 import './styles/globals.css'
+import './styles/rtl.css'
 
 const reportWindowError = (level: string, msg: string): void => {
   try { (window as any).nimbus?.logRenderer?.(level, msg) } catch { /* ignore */ }

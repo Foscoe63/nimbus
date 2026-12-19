@@ -42,7 +42,7 @@ export function NewProjectModal(p: {
         className="np"
         onSubmit={(e) => { e.preventDefault(); save() }}
       >
-        <TextField label={t('project.name')} data-autofocus value={name} onValueChange={setName} placeholder="e.g. Thesis notes" maxLength={80} />
+        <TextField label={t('project.name')} data-autofocus value={name} onValueChange={setName} placeholder={t('shell.newProject.namePlaceholder')} maxLength={80} />
         <TextArea
           label={t('project.instructions')}
           hint={t('project.instructionsHint')}

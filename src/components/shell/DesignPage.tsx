@@ -1,7 +1,7 @@
 import { createElement, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AppWindow, ArrowLeft, ArrowUpDown, Ellipsis, Eye, FileDown, FolderOpen, LayoutGrid, List, MessageCircle, MessageSquarePlus, MonitorPlay, Palette,
-  Globe, LayoutTemplate, Pencil, RotateCw, Search, Share2, Sparkles, Trash2, X
+  Globe, LayoutTemplate, Pencil, RotateCw, Search, Share2, Sparkles, Trash2, Upload, X
 } from 'lucide-react'
 import {
   Badge, Button, IconButton, Menu, Modal, SearchInput, Segmented, Tabs, TextField,
@@ -15,9 +15,11 @@ import { copyText } from '../chat/util'
 import { injectArtifactBridge, useArtifactBridge } from '../../lib/artifactBridge'
 import { CommentsPanel, DesignEditor, SlidesEditor } from './ArtifactStudio'
 import {
-  normalizeComments, normalizeDesignDoc, normalizeSlidesDoc, parseDesignHtml, parseSlidesHtml, renderDesignHtml, renderSlidesHtml,
+  designFromProjectFiles, designToProjectFiles, exportProjectBundle, importProjectBundle, normalizeComments, normalizeDesignDoc, normalizeSlidesDoc,
+  parseDesignHtml, parseSlidesHtml, renderDesignHtml, renderSlidesHtml, slidesFromProjectFiles, slidesToProjectFiles,
   type ArtifactComment, type CommentAnchor, type DesignDoc, type SlidesDoc
 } from '../../../shared/artifactStudio'
+import { hasProjectFilesApi, pickProjectBundleFile, projectFilesRead, projectFilesWrite } from '../../lib/projectFilesApi'
 
 export interface DesignPageProps {
   artifacts: ArtifactInfo[]
@@ -349,6 +351,59 @@ function ArtifactViewer(p: {
 
   useEffect(() => { setDraft(a.title) }, [a.id, a.title])
 
+  const syncProjectFiles = async (which: 'slides' | 'design', doc: SlidesDoc | DesignDoc, quiet = true): Promise<boolean> => {
+    try {
+      const files = which === 'slides' ? slidesToProjectFiles(doc as SlidesDoc, a.title) : designToProjectFiles(doc as DesignDoc, a.title)
+      const r = await projectFilesWrite(a.id, files)
+      if (!r.ok && !quiet) toast({ title: 'Could not save project files', body: r.error || 'Project files are unavailable.', kind: 'warning' })
+      return r.ok
+    } catch (e) {
+      if (!quiet) toast({ title: 'Could not save project files', body: (e as Error).message || 'Please try again.', kind: 'warning' })
+      return false
+    }
+  }
+
+  const loadStudioDoc = (text: string, live: () => boolean): void => {
+    if (a.kind === 'slides') {
+      Promise.all([api.artifactReadExtra(a.id, 'slides.json'), projectFilesRead(a.id)]).then(([j, proj]) => {
+        if (!live()) return
+        let raw: unknown = null
+        if (j) { try { raw = JSON.parse(j) } catch { raw = null } }
+        if (!raw && proj.files['project/deck.json']) {
+          try { raw = slidesFromProjectFiles(proj.files, a.title) } catch { raw = null }
+        }
+        if (!raw) raw = parseSlidesHtml(text)
+        const doc = normalizeSlidesDoc(raw, a.title)
+        setSlidesDoc(doc)
+        if (!Object.keys(proj.files).length) void syncProjectFiles('slides', doc)
+      }).catch(() => {
+        if (!live()) return
+        const doc = normalizeSlidesDoc(parseSlidesHtml(text), a.title)
+        setSlidesDoc(doc)
+        void syncProjectFiles('slides', doc)
+      })
+    }
+    if (a.kind === 'design') {
+      Promise.all([api.artifactReadExtra(a.id, 'design.json'), projectFilesRead(a.id)]).then(([j, proj]) => {
+        if (!live()) return
+        let raw: unknown = null
+        if (j) { try { raw = JSON.parse(j) } catch { raw = null } }
+        if (!raw && proj.files['project/canvas.json']) {
+          try { raw = designFromProjectFiles(proj.files) } catch { raw = null }
+        }
+        if (!raw) raw = parseDesignHtml(text)
+        const doc = normalizeDesignDoc(raw)
+        setDesignDoc(doc)
+        if (!Object.keys(proj.files).length) void syncProjectFiles('design', doc)
+      }).catch(() => {
+        if (!live()) return
+        const doc = normalizeDesignDoc(parseDesignHtml(text))
+        setDesignDoc(doc)
+        void syncProjectFiles('design', doc)
+      })
+    }
+  }
+
   useEffect(() => {
     let alive = true
     setHtml(null)
@@ -367,24 +422,7 @@ function ArtifactViewer(p: {
       .then((text) => {
         if (!alive) return
         setHtml(text)
-        if (a.kind === 'slides') {
-          api.artifactReadExtra(a.id, 'slides.json').then((j) => {
-            if (!live()) return
-            let raw: unknown = null
-            if (j) { try { raw = JSON.parse(j) } catch { raw = null } }
-            if (!raw) raw = parseSlidesHtml(text)
-            setSlidesDoc(normalizeSlidesDoc(raw, a.title))
-          }).catch(() => { if (live()) setSlidesDoc(normalizeSlidesDoc(parseSlidesHtml(text), a.title)) })
-        }
-        if (a.kind === 'design') {
-          api.artifactReadExtra(a.id, 'design.json').then((j) => {
-            if (!live()) return
-            let raw: unknown = null
-            if (j) { try { raw = JSON.parse(j) } catch { raw = null } }
-            if (!raw) raw = parseDesignHtml(text)
-            setDesignDoc(normalizeDesignDoc(raw))
-          }).catch(() => { if (live()) setDesignDoc(normalizeDesignDoc(parseDesignHtml(text))) })
-        }
+        loadStudioDoc(text, live)
       })
       .catch((e) => { if (alive) setLoadError((e as Error).message || 'Could not load this artifact.') })
     api.artifactReadExtra(a.id, 'comments.json').then((j) => {
@@ -461,9 +499,65 @@ function ArtifactViewer(p: {
           await api.artifactWriteExtra(a.id, which === 'slides' ? 'slides.json' : 'design.json', JSON.stringify(doc))
           await api.artifactWriteExtra(a.id, 'index.html', nextHtml)
           setHtml(nextHtml)
+          await syncProjectFiles(which, doc)
         } catch (e) { toast({ title: 'Could not save the artifact', body: (e as Error).message || 'Please try again.', kind: 'error' }) }
       })()
     }, 600)
+  }
+  const exportProject = async (): Promise<void> => {
+    try {
+      const kind = a.kind === 'slides' ? 'slides' : 'design'
+      const doc = kind === 'slides' ? slidesDoc : designDoc
+      if (!doc) { toast({ title: 'Nothing to export yet', body: 'Open the artifact and let it finish loading first.', kind: 'warning' }); return }
+      const files = kind === 'slides' ? slidesToProjectFiles(doc as SlidesDoc, a.title) : designToProjectFiles(doc as DesignDoc, a.title)
+      const written = await projectFilesWrite(a.id, files)
+      const bundle = exportProjectBundle(kind, doc, a.title)
+      const slug = (a.title || kind).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || kind
+      const savedPath = await api.saveTextFile(slug + '.nimbus-project.json', bundle)
+      if (savedPath) {
+        toast({ title: 'Project exported', body: savedPath + (written.ok ? ' · ' + written.files.length + ' project files saved' : ''), kind: 'success', duration: 4000 })
+      } else if (written.ok) {
+        toast({ title: 'Project files saved', body: written.files.length + ' files written to the artifact project folder', kind: 'success', duration: 3500 })
+      } else if (written.error) {
+        toast({ title: 'Could not save project files', body: written.error, kind: 'warning' })
+      }
+    } catch (e) { toast({ title: 'Could not export project', body: (e as Error).message || 'Please try again.', kind: 'error' }) }
+  }
+  const importProject = async (): Promise<void> => {
+    try {
+      let content = ''
+      let name = ''
+      const picked = await pickProjectBundleFile()
+      if (picked) { content = picked.content; name = picked.name }
+      else if (!hasProjectFilesApi() || typeof (window as any).nimbus?.artifactProjectFilesPick !== 'function') {
+        const r = await api.pickFiles({})
+        const f = (r || []).find((x) => x.kind === 'text' && /.json$/i.test(x.name || ''))
+        if (f) { content = f.data; name = f.name }
+      }
+      if (!content) return
+      const parsed = importProjectBundle(content)
+      if (!parsed) {
+        toast({ title: 'Not a Nimbus project bundle', body: 'Choose a .nimbus-project.json exported from Nimbus Slides or Design.', kind: 'error' })
+        return
+      }
+      if (parsed.kind !== a.kind) {
+        toast({ title: 'Wrong project type', body: 'This bundle is for ' + parsed.kind + ' but the open artifact is ' + a.kind + '.', kind: 'warning' })
+        return
+      }
+      if (parsed.kind === 'slides') {
+        const next = normalizeSlidesDoc(parsed.doc, a.title || parsed.title)
+        setSlidesDoc(next)
+        setActiveSlide(0)
+        saveStudio('slides', next)
+      } else {
+        const next = normalizeDesignDoc(parsed.doc)
+        setDesignDoc(next)
+        setActiveBoard(0)
+        setActiveEl(null)
+        saveStudio('design', next)
+      }
+      toast({ title: 'Project imported', body: name + ' · ' + Object.keys(parsed.files).length + ' project files', kind: 'success', duration: 3500 })
+    } catch (e) { toast({ title: 'Could not import project', body: (e as Error).message || 'Please try again.', kind: 'error' }) }
   }
   const persistComments = (next: ArtifactComment[]): void => {
     setComments(next)
@@ -507,6 +601,10 @@ function ArtifactViewer(p: {
   const menuItems: MenuItem[] = [
     { id: 'export-pdf', label: 'Export as PDF…', icon: <FileDown size={15} />, onSelect: () => void exportArtifact('pdf') },
     ...(a.kind === 'slides' ? [{ id: 'export-pptx', label: 'Export as PPTX…', icon: <FileDown size={15} />, onSelect: () => void exportArtifact('pptx') }] : []),
+    ...(a.kind === 'slides' || a.kind === 'design' ? [
+      { id: 'export-project', label: 'Export project (files + bundle)…', icon: <FileDown size={15} />, onSelect: () => void exportProject() },
+      { id: 'import-project', label: 'Import project…', icon: <Upload size={15} />, onSelect: () => void importProject() }
+    ] : []),
     { id: 'sep1', type: 'separator' as const },
     installedApp
       ? { id: 'uninstall-app', label: 'Uninstall App', icon: <AppWindow size={15} />, onSelect: () => void uninstallApp() }
@@ -547,6 +645,12 @@ function ArtifactViewer(p: {
               <Button size="sm" icon={studioMode === 'edit' ? <Eye size={14} /> : <Pencil size={14} />} onClick={() => setStudioMode(studioMode === 'edit' ? 'preview' : 'edit')}>
                 {studioMode === 'edit' ? 'Preview' : 'Edit'}
               </Button>
+            )}
+            {(a.kind === 'slides' || a.kind === 'design') && (
+              <>
+                <IconButton label="Export project files + bundle" icon={<FileDown size={16} />} onClick={() => void exportProject()} />
+                <IconButton label="Import project bundle" icon={<Upload size={16} />} onClick={() => void importProject()} />
+              </>
             )}
             <IconButton label={comments.length ? 'Comments (' + comments.length + ')' : 'Comments'} icon={<MessageSquarePlus size={16} />} active={commentsOpen} onClick={() => setCommentsOpen((v) => !v)} />
             <IconButton label="Reload preview" icon={<RotateCw size={16} />} onClick={reload} />

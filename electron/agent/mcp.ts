@@ -8,6 +8,7 @@ import type { McpEventRecord, McpHost, McpTaskInfo, ToolDef } from './types'
 import { CalendarClient, DocsClient, DriveClient, GmailClient, SheetsClient, credentialOf, type GoogleCreds, type GoogleEndpoints, type GoogleKind, type GoogleTokenStore } from './google'
 import { childEnv } from './env'
 import { resolveConnectorConfig } from '../services/connectors'
+import { spawnNodeScript } from '../services/nodeRunner'
 
 const PROTOCOL = '2024-11-05'
 const EVENT_BUFFER_MAX = 200
@@ -26,6 +27,26 @@ export interface McpTransport {
   stderrTail(): string
 }
 
+/** If cfg is a Node/Electron-as-node stdio server, return [scriptPath, ...args] to run in an Electron utilityProcess. */
+function nodeServerArgs(cfg: McpServerConfig): string[] | null {
+  const cmd = (cfg.command || '').trim()
+  if (!cmd) return null
+  const envFlag = Boolean(cfg.env && cfg.env.ELECTRON_RUN_AS_NODE)
+  const isExecPath = cmd === process.execPath
+  const looksNode = /(^|\/)(node|nodejs|electron|Electron)(\.exe)?$/i.test(cmd)
+  if (!isExecPath && !(envFlag && looksNode)) return null
+  const args = [...(cfg.args || [])].map(String)
+  let i = 0
+  while (i < args.length && args[i].startsWith('-')) {
+    if (args[i] === '--') { i++; break }
+    i++
+  }
+  if (i >= args.length) return null
+  const script = args[i]
+  if (!/\.(mjs|cjs|js)$/i.test(script)) return null
+  return [script, ...args.slice(i + 1)]
+}
+
 export class StdioTransport implements McpTransport {
   onMessage: McpTransport['onMessage'] = null
   onExit: McpTransport['onExit'] = null
@@ -34,11 +55,19 @@ export class StdioTransport implements McpTransport {
   private tail = ''
   constructor(private cfg: McpServerConfig) {}
   start(): void {
-    const argv = this.cfg.args.length === 0 && /\s/.test(this.cfg.command.trim()) ? ['-lc', this.cfg.command] : ['-lc', 'exec "$0" "$@"', this.cfg.command, ...this.cfg.args]
     const env = childEnv(this.cfg.env || {})
-    // childEnv strips ELECTRON_RUN_AS_NODE; restore it when a bundled connector explicitly sets it so process.execPath runs as Node.
-    if (this.cfg.env && this.cfg.env.ELECTRON_RUN_AS_NODE) env.ELECTRON_RUN_AS_NODE = this.cfg.env.ELECTRON_RUN_AS_NODE
-    const proc = spawn('/bin/zsh', argv, { cwd: this.cfg.cwd || os.homedir(), env, stdio: ['pipe', 'pipe', 'pipe'], detached: true })
+    const nodeArgs = nodeServerArgs(this.cfg)
+    let proc: ChildProcess
+    if (nodeArgs) {
+      // Bundled connectors (nimbus:*), DXT/extension Node servers and configs pinned to process.execPath run
+      // as a real Node.js utilityProcess; no ELECTRON_RUN_AS_NODE environment variable is needed.
+      proc = spawnNodeScript(nodeArgs[0], nodeArgs.slice(1), { cwd: this.cfg.cwd || os.homedir(), env })
+    } else {
+      const argv = this.cfg.args.length === 0 && /\s/.test(this.cfg.command.trim()) ? ['-lc', this.cfg.command] : ['-lc', 'exec "$0" "$@"', this.cfg.command, ...this.cfg.args]
+      // Restore ELECTRON_RUN_AS_NODE only for explicit non-Node-runner configs (ignored by a fused Electron binary).
+      if (this.cfg.env && this.cfg.env.ELECTRON_RUN_AS_NODE) env.ELECTRON_RUN_AS_NODE = this.cfg.env.ELECTRON_RUN_AS_NODE
+      proc = spawn('/bin/zsh', argv, { cwd: this.cfg.cwd || os.homedir(), env, stdio: ['pipe', 'pipe', 'pipe'], detached: true })
+    }
     this.proc = proc
     proc.stdout?.on('data', (d: Buffer) => this.onData(d.toString('utf8')))
     proc.stderr?.on('data', (d: Buffer) => { this.tail = (this.tail + d.toString('utf8')).slice(-2000) })

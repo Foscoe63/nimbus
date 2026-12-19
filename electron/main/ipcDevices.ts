@@ -1,22 +1,30 @@
 // Device control IPC (iOS Simulator depth + Android emulator depth). Registered from electron/main/ipc.ts.
 import type { IpcMain } from 'electron'
 import {
-  simAppearanceGet, simAppearanceSet, simBuild, simBuildRun, simGetAppContainer, simListApps, simPushNotification,
-  simStatusBar, simStatusBarList
+  simAppearanceGet, simAppearanceSet, simBuild, simBuildRun, simCreateDevice, simDeleteDevice, simGetAppContainer, simListApps,
+  simListDeviceTypes, simListRuntimes, simPushNotification, simResetDevice, simStatusBar, simStatusBarList
 } from '../agent/simulator'
 import {
-  simLongPress, simPinch, simPressKey, simScroll, simSwipe, simTap, simTypeText, simUiInfo, simWindows
+  simIdbStatus, simLongPress, simPinch, simPressKey, simScroll, simSwipe, simTap, simTypeText, simUiDescribe, simUiInfo, simWindows
 } from '../services/simInteraction'
 import {
   androidAppPackages, androidBuild, androidBuildRun, androidCreateAvd, androidCurrentFocus, androidDeleteAvd, androidInstall,
-  androidInstalledImages, androidKeyEvent, androidLaunch, androidListAvds, androidOpenUrl, androidScreenshot, androidStartAvd,
-  androidStop, androidSwipe, androidTap, androidText, androidUiHierarchy
+  androidInstalledImages, androidKeyEvent, androidLaunch, androidListAvds, androidOpenUrl, androidResetAvd, androidScreenshot,
+  androidStartAvd, androidStop, androidSwipe, androidTap, androidText, androidUiHierarchy
 } from '../services/android'
+import { androidAvailableImages, androidSdkInstall, androidSdkStatus, type AndroidInstallProgress } from '../services/androidSetup'
 
 export function registerDevicesIpc(ipcMain: IpcMain): void {
   const h = ipcMain.handle.bind(ipcMain)
 
   // ---- iOS Simulator extras (existing sim:* boot/install/etc live in ipc.ts) ----
+  h('sim:idb-status', (_e, udid?: string) => simIdbStatus(udid ? String(udid) : undefined))
+  h('sim:ui-describe', (_e, udid: string, opts?: { maxElements?: number }) => simUiDescribe(String(udid || ''), { maxElements: opts?.maxElements ? Number(opts.maxElements) : undefined }))
+  h('sim:runtimes', () => simListRuntimes())
+  h('sim:device-types', () => simListDeviceTypes())
+  h('sim:create', (_e, opts: { name?: string; deviceType?: string; runtime?: string }) => simCreateDevice(String(opts?.name || ''), String(opts?.deviceType || ''), String(opts?.runtime || '')))
+  h('sim:delete', (_e, udid: string) => simDeleteDevice(String(udid || '')))
+  h('sim:reset', (_e, udid: string) => simResetDevice(String(udid || '')))
   h('sim:ui', (_e, udid: string, opts?: { includeImage?: boolean }) => simUiInfo(String(udid || ''), { includeImage: opts?.includeImage !== false }))
   h('sim:windows', (_e, udid?: string) => simWindows(udid ? String(udid) : undefined))
   h('sim:tap', (_e, udid: string, x: number, y: number, opts?: SimOpts) => simTap(String(udid || ''), Number(x), Number(y), normOpts(opts)))
@@ -58,6 +66,28 @@ export function registerDevicesIpc(ipcMain: IpcMain): void {
   h('android:avd-images', () => androidInstalledImages())
   h('android:avd-create', (_e, name: string, image: string, device?: string) => androidCreateAvd(String(name || ''), String(image || ''), device ? String(device) : 'pixel_6'))
   h('android:avd-delete', (_e, name: string) => androidDeleteAvd(String(name || '')))
+  h('android:avd-reset', (_e, name: string) => androidResetAvd(String(name || '')))
+  h('android:images', (_e, opts?: { includeRemote?: boolean }) => androidAvailableImages({ timeoutMs: opts?.includeRemote === false ? 4000 : 12000 }))
+  h('android:sdk-status', (_e, opts?: { includeRemote?: boolean }) => {
+    const st = androidSdkStatus()
+    if (opts?.includeRemote === true) {
+      return androidAvailableImages({ timeoutMs: 10000 }).then((r) => ({ ...st, remoteImages: r.remote, ...(r.manifestError ? { manifestError: r.manifestError } : {}) }))
+    }
+    return st
+  })
+  h('android:sdk-install', (e, opts: { licenseAccepted?: boolean; systemImage?: string; packages?: string[]; sdkRoot?: string; expectedAdbSha256?: string; repoUrl?: string }) => {
+    const o = opts && typeof opts === 'object' ? opts : {}
+    return androidSdkInstall({
+      licenseAccepted: o.licenseAccepted === true,
+      sdkRoot: o.sdkRoot ? String(o.sdkRoot) : undefined,
+      systemImage: o.systemImage ? String(o.systemImage) : undefined,
+      packages: Array.isArray(o.packages) ? o.packages.map((x) => String(x)) : undefined,
+      expectedAdbSha256: o.expectedAdbSha256 ? String(o.expectedAdbSha256) : undefined,
+      repoUrl: o.repoUrl ? String(o.repoUrl) : undefined
+    }, (p: AndroidInstallProgress) => {
+      try { if (!e.sender.isDestroyed()) e.sender.send('android:sdk-progress', p) } catch { /* window gone */ }
+    })
+  })
 }
 
 interface SimOpts { holdMs?: number; durationMs?: number; method?: 'paste' | 'keys'; window?: string; bounds?: { x: number; y: number; width: number; height: number } | string }

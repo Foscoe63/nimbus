@@ -1,9 +1,12 @@
 // Device control preload methods (iOS Simulator extras + Android). Spread into the Nimbus api object in preload.ts.
-import { ipcRenderer } from 'electron'
+import { ipcRenderer, type IpcRendererEvent } from 'electron'
 import type {
   AndroidAvdList, AndroidFocusInfo, AndroidImageInfo, AndroidPackageInfo, AndroidUiResult, DeviceBuildResult, DeviceRect,
   SimAppInfo, SimUiResult, SimWindowInfo
 } from '../../shared/deviceUi'
+import type { SimDeviceTypeInfo, SimRuntimeInfo } from '../agent/simulator'
+import type { SimIdbStatus, SimUiDescribeResult } from '../services/simInteraction'
+import type { AndroidImageListing, AndroidInstallProgress, AndroidSdkInstallResult, AndroidSdkStatus } from '../services/androidSetup'
 
 const invoke = <T = unknown>(channel: string, ...args: unknown[]): Promise<T> => ipcRenderer.invoke(channel, ...args) as Promise<T>
 
@@ -11,6 +14,15 @@ interface SimOpts { holdMs?: number; durationMs?: number; method?: 'paste' | 'ke
 interface SimBuildReq { cwd: string; projectPath?: string; workspacePath?: string; scheme: string; configuration?: string; derivedDataPath?: string; timeoutMs?: number }
 
 export const devicesApi = {
+  // ---- iOS Simulator bridge + lifecycle ----
+  simIdbStatus: (udid?: string): Promise<SimIdbStatus> => invoke('sim:idb-status', udid),
+  simUiDescribe: (udid: string, opts?: { maxElements?: number }): Promise<SimUiDescribeResult> => invoke('sim:ui-describe', udid, opts),
+  simRuntimes: (): Promise<SimRuntimeInfo[]> => invoke('sim:runtimes'),
+  simDeviceTypes: (): Promise<SimDeviceTypeInfo[]> => invoke('sim:device-types'),
+  simCreate: (opts: { name: string; deviceType: string; runtime: string }): Promise<{ udid: string; name: string; deviceType: string; runtime: string }> => invoke('sim:create', opts),
+  simDelete: (udid: string): Promise<string> => invoke('sim:delete', udid),
+  simReset: (udid: string): Promise<string> => invoke('sim:reset', udid),
+
   // ---- iOS Simulator extras ----
   simUi: (udid: string, opts?: { includeImage?: boolean }): Promise<SimUiResult> => invoke('sim:ui', udid, opts),
   simWindows: (udid?: string): Promise<{ accessibility: boolean; simulatorRunning: boolean; windows: SimWindowInfo[] }> => invoke('sim:windows', udid),
@@ -48,5 +60,16 @@ export const devicesApi = {
   androidBuildRun: (serial: string, cwd: string, opts?: { task?: string; package?: string; activity?: string }): Promise<DeviceBuildResult> => invoke('android:build-run', serial, cwd, opts),
   androidAvdImages: (): Promise<AndroidImageInfo[]> => invoke('android:avd-images'),
   androidAvdCreate: (name: string, image: string, device?: string): Promise<string> => invoke('android:avd-create', name, image, device),
-  androidAvdDelete: (name: string): Promise<string> => invoke('android:avd-delete', name)
+  androidAvdDelete: (name: string): Promise<string> => invoke('android:avd-delete', name),
+  androidAvdReset: (name: string): Promise<string> => invoke('android:avd-reset', name),
+
+  // ---- Android SDK setup / bootstrap ----
+  androidImages: (opts?: { includeRemote?: boolean }): Promise<AndroidImageListing> => invoke('android:images', opts),
+  androidSdkStatus: (opts?: { includeRemote?: boolean }): Promise<AndroidSdkStatus> => invoke('android:sdk-status', opts),
+  androidSdkInstall: (opts: { licenseAccepted: boolean; systemImage?: string; packages?: string[]; sdkRoot?: string; expectedAdbSha256?: string; repoUrl?: string }): Promise<AndroidSdkInstallResult> => invoke('android:sdk-install', opts),
+  onAndroidSdkProgress: (cb: (p: AndroidInstallProgress) => void): (() => void) => {
+    const handler = (_e: IpcRendererEvent, p: AndroidInstallProgress): void => { cb(p) }
+    ipcRenderer.on('android:sdk-progress', handler)
+    return () => { ipcRenderer.removeListener('android:sdk-progress', handler) }
+  }
 }

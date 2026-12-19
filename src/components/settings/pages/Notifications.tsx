@@ -5,16 +5,16 @@ import { api } from '../../../lib/api'
 import { playChime } from '../../../lib/chime'
 import type { AppConfig, NotifyWhen, SoundChoice } from '../../../lib/types'
 import { Notice, SRow, errMsg, type PageCtx } from '../kit'
+import { useT } from '../../../lib/i18n/useT'
 
-const WHEN: { value: NotifyWhen; label: string }[] = [
-  { value: 'off', label: 'Off' },
-  { value: 'unfocused', label: 'When unfocused' },
-  { value: 'always', label: 'Always' }
-]
+const WHEN_VALUES: NotifyWhen[] = ['off', 'unfocused', 'always']
+const WHEN_KEYS: Record<NotifyWhen, string> = { off: 'settings.notifications.whenOff', unfocused: 'settings.notifications.whenUnfocused', always: 'settings.notifications.whenAlways' }
 
 const MAC_PREF = 'x-apple.systempreferences:com.apple.preference.notifications'
 
 export function NotificationsPage({ ctx }: { ctx: PageCtx }) {
+  const t = useT()
+  const WHEN = WHEN_VALUES.map((value) => ({ value, label: t(WHEN_KEYS[value]) }))
   const n = ctx.config.notifications
   const [hint, setHint] = useState(false)
   const [testing, setTesting] = useState(false)
@@ -26,10 +26,10 @@ export function NotificationsPage({ ctx }: { ctx: PageCtx }) {
   const sendTest = async () => {
     setTesting(true)
     try {
-      await api.notify('Nimbus', 'This is a test notification.', { silent: n.soundChoice === 'none', bounce: n.dockBounce })
-      toast({ title: 'Test notification sent', body: 'If you don’t see it, check macOS notification settings.' })
+      await api.notify('Nimbus', t('settings.notifications.testNotificationBody'), { silent: n.soundChoice === 'none', bounce: n.dockBounce })
+      toast({ title: t('settings.notifications.testSent'), body: t('settings.notifications.testSentBody') })
     } catch (e) {
-      toast({ title: 'Couldn’t send a notification', body: errMsg(e), kind: 'error' })
+      toast({ title: t('settings.notifications.couldNotSend'), body: errMsg(e), kind: 'error' })
     } finally {
       setTesting(false)
     }
@@ -44,42 +44,42 @@ export function NotificationsPage({ ctx }: { ctx: PageCtx }) {
 
   return (
     <>
-      <Section title="Push notifications">
+      <Section title={t('settings.notifications.pushNotifications')}>
         <Notice
           tone={denied ? 'warn' : 'neutral'}
           icon={<BellRing size={18} />}
           actions={
             <>
-              <Button size="sm" onClick={openMacSettings}>Open System Settings</Button>
-              <Button size="sm" loading={testing} onClick={sendTest}>Send a test notification</Button>
+              <Button size="sm" onClick={openMacSettings}>{t('settings.notifications.openSystemSettings')}</Button>
+              <Button size="sm" loading={testing} onClick={sendTest}>{t('settings.notifications.sendATestNotification')}</Button>
             </>
           }
         >
-          {denied ? 'macOS notifications are turned off for Nimbus. Turn them on in System Settings to get alerts when Nimbus finishes a task.' : 'Alerts come through macOS. If you don’t see any, check that notifications are allowed for Nimbus in System Settings.'}
-          {hint && <div className="st-faint st-mt">Open System Settings › Notifications › Nimbus.</div>}
+          {denied ? t('settings.notifications.deniedNotice') : t('settings.notifications.alertsNotice')}
+          {hint && <div className="st-faint st-mt">{t('settings.notifications.openSystemSettingsNotificationsNimbus')}</div>}
         </Notice>
-        <SRow title="Desktop notifications" kw="master switch alerts" description="Turn this off to silence every alert below." control={<Toggle checked={n.desktop} label="Desktop notifications" onChange={(v) => ctx.patch('notifications.desktop', v)} />} />
-        <SRow disabled={!n.desktop} title="Finished responses" description="When a response finishes while you're away." control={<Toggle checked={n.events.finishedResponses} label="Finished responses" onChange={ev('finishedResponses')} />} />
-        <SRow disabled={!n.desktop} title="Questions and permission requests" description="Get notified when Nimbus needs your answer or approval in a chat." control={<Toggle checked={n.events.questions} label="Questions and permission requests" onChange={ev('questions')} />} />
-        <SRow disabled={!n.desktop} title="Scheduled tasks" description="When scheduled tasks finish, can't run, or need your input." control={<Toggle checked={n.events.scheduledTasks} label="Scheduled tasks" onChange={ev('scheduledTasks')} />} />
-        <SRow disabled={!n.desktop} title="Code session updates" description="When Nimbus has an important update in a Code session." control={<Toggle checked={n.events.codeSessionUpdates} label="Code session updates" onChange={ev('codeSessionUpdates')} />} />
-        <SRow disabled={!n.desktop} title="Code permission requests" description="When Nimbus needs your approval to run a command in a Code session." control={<Toggle checked={n.events.codePermissionRequests} label="Code permission requests" onChange={ev('codePermissionRequests')} />} />
-        <SRow disabled={!n.desktop} title="Projects" description="When there's activity in your projects." control={<Toggle checked={n.events.projects} label="Projects" onChange={ev('projects')} />} />
+        <SRow title={t('settings.notifications.desktopNotifications')} kw="master switch alerts" description={t('settings.notifications.turnThisOffToSilence')} control={<Toggle checked={n.desktop} label={t('settings.notifications.desktopNotifications')} onChange={(v) => ctx.patch('notifications.desktop', v)} />} />
+        <SRow disabled={!n.desktop} title={t('settings.notifications.finishedResponses')} description={t('settings.notifications.whenAResponseFinishesWhile')} control={<Toggle checked={n.events.finishedResponses} label={t('settings.notifications.finishedResponses')} onChange={ev('finishedResponses')} />} />
+        <SRow disabled={!n.desktop} title={t('settings.notifications.questionsAndPermissionRequests')} description={t('settings.notifications.getNotifiedWhenNimbusNeeds')} control={<Toggle checked={n.events.questions} label={t('settings.notifications.questionsAndPermissionRequests')} onChange={ev('questions')} />} />
+        <SRow disabled={!n.desktop} title={t('settings.notifications.scheduledTasks')} description={t('settings.notifications.whenScheduledTasksFinishCant')} control={<Toggle checked={n.events.scheduledTasks} label={t('settings.notifications.scheduledTasks')} onChange={ev('scheduledTasks')} />} />
+        <SRow disabled={!n.desktop} title={t('settings.notifications.codeSessionUpdates')} description={t('settings.notifications.whenNimbusHasAnImportant')} control={<Toggle checked={n.events.codeSessionUpdates} label={t('settings.notifications.codeSessionUpdates')} onChange={ev('codeSessionUpdates')} />} />
+        <SRow disabled={!n.desktop} title={t('settings.notifications.codePermissionRequests')} description={t('settings.notifications.whenNimbusNeedsYourApproval')} control={<Toggle checked={n.events.codePermissionRequests} label={t('settings.notifications.codePermissionRequests')} onChange={ev('codePermissionRequests')} />} />
+        <SRow disabled={!n.desktop} title={t('settings.notifications.projects')} description={t('settings.notifications.whenTheresActivityInYour')} control={<Toggle checked={n.events.projects} label={t('settings.notifications.projects')} onChange={ev('projects')} />} />
       </Section>
 
-      <Section title="On this computer">
-        <SRow title="Permission requests" description="Nimbus needs your approval to use a tool." control={<Select width={190} value={n.onThisComputer.permissionRequests} options={WHEN} aria-label="Permission requests" onChange={when('permissionRequests')} />} />
-        <SRow title="Questions" description="Nimbus is asking you to choose between options." control={<Select width={190} value={n.onThisComputer.questions} options={WHEN} aria-label="Questions" onChange={when('questions')} />} />
-        <SRow title="Task complete" description="When Nimbus finishes or is waiting for your input." control={<Select width={190} value={n.onThisComputer.taskComplete} options={WHEN} aria-label="Task complete" onChange={when('taskComplete')} />} />
+      <Section title={t('settings.notifications.onThisComputer')}>
+        <SRow title={t('settings.notifications.permissionRequests')} description={t('settings.notifications.nimbusNeedsYourApprovalTo')} control={<Select width={190} value={n.onThisComputer.permissionRequests} options={WHEN} aria-label={t('settings.notifications.permissionRequests')} onChange={when('permissionRequests')} />} />
+        <SRow title={t('settings.notifications.questions')} description={t('settings.notifications.nimbusIsAskingYouTo')} control={<Select width={190} value={n.onThisComputer.questions} options={WHEN} aria-label={t('settings.notifications.questions')} onChange={when('questions')} />} />
+        <SRow title={t('settings.notifications.taskComplete')} description={t('settings.notifications.whenNimbusFinishesOrIs')} control={<Select width={190} value={n.onThisComputer.taskComplete} options={WHEN} aria-label={t('settings.notifications.taskComplete')} onChange={when('taskComplete')} />} />
         <SRow
-          title="Notification sound"
-          description="Plays when a notification appears."
+          title={t('settings.notifications.notificationSound')}
+          description={t('settings.notifications.playsWhenANotificationAppears')}
           control={
-            <Select<SoundChoice> width={190} value={n.soundChoice} aria-label="Notification sound" onChange={setSound}
-              options={[{ value: 'system', label: 'System sound' }, { value: 'chime', label: 'Chime' }, { value: 'none', label: 'None' }]} />
+            <Select<SoundChoice> width={190} value={n.soundChoice} aria-label={t('settings.notifications.notificationSound')} onChange={setSound}
+              options={[{ value: 'system', label: t('settings.notifications.soundSystem') }, { value: 'chime', label: t('settings.notifications.soundChime') }, { value: 'none', label: t('settings.notifications.soundNone') }]} />
           }
         />
-        <SRow title="Draw attention on notifications" kw="dock bounce" description="Bounce the Dock icon when a notification appears." control={<Toggle checked={n.dockBounce} label="Draw attention on notifications" onChange={(v) => ctx.patch('notifications.dockBounce', v)} />} />
+        <SRow title={t('settings.notifications.drawAttentionOnNotifications')} kw="dock bounce" description={t('settings.notifications.bounceTheDockIconWhen')} control={<Toggle checked={n.dockBounce} label={t('settings.notifications.drawAttentionOnNotifications')} onChange={(v) => ctx.patch('notifications.dockBounce', v)} />} />
       </Section>
     </>
   )

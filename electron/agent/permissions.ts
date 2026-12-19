@@ -441,8 +441,17 @@ export class PermissionPolicy {
       return { decision: 'ask', kind, summary: target, memo: { kind: 'write', keys: [path.dirname(target)], risky: sensitive } }
     }
 
-    if (tool.startsWith('simulator_') && tool !== 'simulator_list') {
+    const SIM_READONLY = new Set(['simulator_list', 'simulator_list_runtimes', 'simulator_list_device_types', 'simulator_bridge_status'])
+    if (tool.startsWith('simulator_') && !SIM_READONLY.has(tool)) {
       if (bypass) return { decision: 'allow' }
+      if (tool === 'simulator_create' || tool === 'simulator_delete' || tool === 'simulator_reset') {
+        const summary = tool === 'simulator_create'
+          ? 'Create iOS Simulator device ' + trunc(String(input.name || ''), 80)
+          : tool === 'simulator_delete'
+            ? 'Delete iOS Simulator device ' + trunc(String(input.udid || ''), 80)
+            : 'Reset iOS Simulator device ' + trunc(String(input.udid || ''), 80)
+        return { decision: 'ask', kind: 'simulator', summary, memo: { kind: 'simulator', keys: [], risky: true } }
+      }
       const rawDev = input.udid ?? input.device ?? input.name ?? ''
       const dev = (typeof rawDev === 'string' && rawDev.trim() ? rawDev.trim() : 'device').slice(0, 100)
       if (this.isRemembered('simulator', dev)) return { decision: 'allow' }
@@ -453,23 +462,27 @@ export class PermissionPolicy {
       return { decision: 'ask', kind: 'simulator', summary: label, memo: { kind: 'simulator', keys: [dev], risky: false } }
     }
 
-    if (tool === 'android_list' || tool === 'android_avd_images') {
+    if (tool === 'android_list' || tool === 'android_avd_images' || tool === 'android_sdk_status') {
       if (bypass) return { decision: 'allow' }
       if (this.isRemembered('android', 'android:list')) return { decision: 'allow' }
-      return { decision: 'ask', kind: 'android' as PermissionRequest['kind'], summary: tool === 'android_list' ? 'List Android emulators and adb devices' : 'List installed Android system images', memo: { kind: 'android', keys: ['android:list'], risky: false } }
+      return { decision: 'ask', kind: 'android' as PermissionRequest['kind'], summary: tool === 'android_list' ? 'List Android emulators and adb devices' : tool === 'android_sdk_status' ? 'Check Android SDK status' : 'List installed Android system images', memo: { kind: 'android', keys: ['android:list'], risky: false } }
     }
 
     if (tool.startsWith('android_')) {
       if (bypass) return { decision: 'allow' }
       const rawTarget = input.serial ?? input.avd ?? input.cwd ?? input.project_path ?? ''
       const target = (typeof rawTarget === 'string' && rawTarget.trim() ? rawTarget.trim() : 'default').slice(0, 120)
-      if (tool === 'android_avd_create' || tool === 'android_avd_delete') {
+      if (tool === 'android_avd_create' || tool === 'android_avd_delete' || tool === 'android_avd_reset' || tool === 'android_sdk_install') {
         const summary = tool === 'android_avd_create'
           ? 'Create Android AVD "' + trunc(String(input.name || ''), 64) + '" from image ' + trunc(String(input.image || input.image_id || ''), 120)
-          : 'Delete Android AVD "' + trunc(String(input.name || ''), 64) + '"'
+          : tool === 'android_avd_delete'
+            ? 'Delete Android AVD "' + trunc(String(input.name || ''), 64) + '"'
+            : tool === 'android_avd_reset'
+              ? 'Reset Android AVD "' + trunc(String(input.name || ''), 64) + '" (erase data)'
+              : 'Download and install Android SDK components (verified from Google)'
         return { decision: 'ask', kind: 'android' as PermissionRequest['kind'], summary, memo: { kind: 'android', keys: [], risky: true } }
       }
-      const readOnly = tool === 'android_ui' || tool === 'android_screenshot' || tool === 'android_apps' || tool === 'android_current_focus'
+      const readOnly = tool === 'android_ui' || tool === 'android_screenshot' || tool === 'android_apps' || tool === 'android_current_focus' || tool === 'android_setup'
       const key = readOnly ? 'ro:' + target : tool + ':' + target
       if (this.isRemembered('android', key)) return { decision: 'allow' }
       const summary = tool === 'android_build' || tool === 'android_build_run'
@@ -480,7 +493,21 @@ export class PermissionPolicy {
 
     if (tool.startsWith('computer_')) {
       if (bypass) return { decision: 'allow' }
-      return { decision: 'ask', kind: 'computer', summary: trunc(tool + ' ' + JSON.stringify(input).slice(0, 200), 400), memo: { kind: 'computer', keys: [], risky: true } }
+      let summary: string
+      if (tool === 'computer_clipboard_read') {
+        summary = 'Read the text currently on the clipboard'
+      } else if (tool === 'computer_clipboard_write') {
+        summary = 'Write ' + String(typeof input.text === 'string' ? input.text.length : 0) + ' characters to the clipboard'
+      } else if (tool === 'computer_batch') {
+        const steps = Array.isArray(input.steps) ? input.steps : []
+        const actions = steps.map((s) => (s && typeof s === 'object' ? String((s as Record<string, unknown>).action || '?') : '?')).join(', ')
+        summary = 'Run ' + steps.length + ' computer step(s) in sequence' + (actions ? ': ' + actions : '')
+      } else if (tool.startsWith('computer_app_') && input.app) {
+        summary = tool + ' ' + String(input.app) + ' ' + JSON.stringify(input).slice(0, 160)
+      } else {
+        summary = tool + ' ' + JSON.stringify(input).slice(0, 200)
+      }
+      return { decision: 'ask', kind: 'computer', summary: trunc(summary, 400), memo: { kind: 'computer', keys: [], risky: true } }
     }
 
     if (tool === 'browser_open') {

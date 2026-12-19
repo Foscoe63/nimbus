@@ -3,6 +3,12 @@ import type {
   AndroidAvdList, AndroidFocusInfo, AndroidImageInfo, AndroidPackageInfo, AndroidUiResult, DeviceBuildResult, DeviceRect,
   SimAppInfo, SimUiResult, SimWindowInfo
 } from '../../shared/deviceUi'
+import type { SimDeviceTypeInfo, SimRuntimeInfo } from '../../electron/agent/simulator'
+import type { SimIdbStatus, SimUiDescribeResult } from '../../electron/services/simInteraction'
+import type { AndroidImageListing, AndroidInstallProgress, AndroidSdkInstallResult, AndroidSdkStatus } from '../../electron/services/androidSetup'
+
+export type { SimDeviceTypeInfo, SimIdbStatus, SimRuntimeInfo, SimUiDescribeResult, AndroidImageListing, AndroidInstallProgress, AndroidSdkInstallResult, AndroidSdkStatus }
+export type SimUiInfo = SimUiResult & { bridge?: 'idb' | 'helper' }
 
 function call<T>(name: string, ...args: unknown[]): Promise<T> {
   const bridge = (window as any).nimbus
@@ -15,8 +21,17 @@ export interface SimGestureOpts { holdMs?: number; durationMs?: number; method?:
 export interface DeviceBuildReq { cwd: string; projectPath?: string; workspacePath?: string; scheme: string; configuration?: string; derivedDataPath?: string; timeoutMs?: number }
 
 export const deviceApi = {
+  // ---- iOS Simulator bridge + lifecycle ----
+  simIdbStatus: (udid?: string): Promise<SimIdbStatus> => call('simIdbStatus', udid),
+  simUiDescribe: (udid: string, opts?: { maxElements?: number }): Promise<SimUiDescribeResult> => call('simUiDescribe', udid, opts),
+  simRuntimes: (): Promise<SimRuntimeInfo[]> => call('simRuntimes'),
+  simDeviceTypes: (): Promise<SimDeviceTypeInfo[]> => call('simDeviceTypes'),
+  simCreate: (opts: { name: string; deviceType: string; runtime: string }): Promise<{ udid: string; name: string; deviceType: string; runtime: string }> => call('simCreate', opts),
+  simDelete: (udid: string): Promise<string> => call('simDelete', udid),
+  simReset: (udid: string): Promise<string> => call('simReset', udid),
+
   // ---- iOS Simulator extras ----
-  simUi: (udid: string, opts?: { includeImage?: boolean }): Promise<SimUiResult> => call('simUi', udid, opts),
+  simUi: (udid: string, opts?: { includeImage?: boolean }): Promise<SimUiInfo> => call('simUi', udid, opts),
   simWindows: (udid?: string): Promise<{ accessibility: boolean; simulatorRunning: boolean; windows: SimWindowInfo[] }> => call('simWindows', udid),
   simTap: (udid: string, x: number, y: number, opts?: SimGestureOpts): Promise<string> => call('simTap', udid, x, y, opts),
   simLongPress: (udid: string, x: number, y: number, opts?: SimGestureOpts): Promise<string> => call('simLongPress', udid, x, y, opts),
@@ -52,5 +67,18 @@ export const deviceApi = {
   androidBuildRun: (serial: string, cwd: string, opts?: { task?: string; package?: string; activity?: string }): Promise<DeviceBuildResult> => call('androidBuildRun', serial, cwd, opts),
   androidAvdImages: (): Promise<AndroidImageInfo[]> => call('androidAvdImages'),
   androidAvdCreate: (name: string, image: string, device?: string): Promise<string> => call('androidAvdCreate', name, image, device),
-  androidAvdDelete: (name: string): Promise<string> => call('androidAvdDelete', name)
+  androidAvdDelete: (name: string): Promise<string> => call('androidAvdDelete', name),
+  androidAvdReset: (name: string): Promise<string> => call('androidAvdReset', name),
+
+  // ---- Android SDK setup / bootstrap ----
+  androidImages: (opts?: { includeRemote?: boolean }): Promise<AndroidImageListing> => call('androidImages', opts),
+  androidSdkStatus: (opts?: { includeRemote?: boolean }): Promise<AndroidSdkStatus> => call('androidSdkStatus', opts),
+  androidSdkInstall: (opts: { licenseAccepted: boolean; systemImage?: string; packages?: string[]; sdkRoot?: string; expectedAdbSha256?: string; repoUrl?: string }): Promise<AndroidSdkInstallResult> => call('androidSdkInstall', opts),
+  onAndroidSdkProgress: (cb: (p: AndroidInstallProgress) => void): (() => void) => {
+    const bridge = (window as any).nimbus
+    const fn = bridge?.onAndroidSdkProgress
+    if (typeof fn !== 'function') return () => { /* bridge unavailable */ }
+    const off = fn.call(bridge, cb)
+    return typeof off === 'function' ? off : () => { /* noop */ }
+  }
 }

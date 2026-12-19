@@ -1,0 +1,120 @@
+/* RTL layout support. Scoped to html[dir='rtl'] so LTR locales are untouched.
+   Flex/grid layout follows the document direction automatically; these rules
+   flip the physical edges (borders, absolute positions) and mirror directional icons. */
+
+html[dir='rtl'] {
+  direction: rtl;
+}
+
+/* Text inputs follow the document direction, but code and shortcuts stay LTR. */
+html[dir='rtl'] code,
+html[dir='rtl'] pre,
+html[dir='rtl'] .st-mono,
+html[dir='rtl'] .nb-kbd,
+html[dir='rtl'] .cm-code,
+html[dir='rtl'] .cd-dev-input.cd-dev-num,
+html[dir='rtl'] .nb-input-mono {
+  direction: ltr;
+  unicode-bidi: embed;
+}
+
+/* Sidebar: border and resize handle move to the inline-end (left) side. */
+html[dir='rtl'] .sb,
+html[dir='rtl'] .app:not(.no-sidebar) .sb {
+  border-right: 0;
+  border-left: 1px solid var(--c-border);
+}
+html[dir='rtl'] .sb-resize {
+  inset-inline-start: auto;
+  inset-inline-end: 100%;
+}
+html[dir='rtl'] .stu-side {
+  border-right: 0;
+  border-left: 1px solid var(--c-border);
+}
+html[dir='rtl'] .stu-props {
+  border-left: 0;
+  border-right: 1px solid var(--c-border);
+}
+html[dir='rtl'] .st-rail {
+  border-right: 0;
+  border-left: 1px solid var(--c-border);
+}
+
+/* Rows, lists and menus: preserve start alignment and flip separator borders. */
+html[dir='rtl'] .nb-row,
+html[dir='rtl'] .pg-item,
+html[dir='rtl'] .st-mgr-item,
+html[dir='rtl'] .st-ssh-row {
+  text-align: start;
+}
+html[dir='rtl'] .nb-menu-item,
+html[dir='rtl'] .nb-menu-label {
+  text-align: start;
+}
+html[dir='rtl'] .nb-menu {
+  text-align: start;
+}
+html[dir='rtl'] .nb-menu-item .nb-menu-shortcut {
+  margin-left: 0;
+  margin-right: auto;
+}
+
+/* Dialogs: header/actions stay logical; close button stays at the inline-end. */
+html[dir='rtl'] .nb-modal-header {
+  text-align: start;
+}
+html[dir='rtl'] .nb-confirm-actions,
+html[dir='rtl'] .np-actions,
+html[dir='rtl'] .st-mgr-foot {
+  justify-content: flex-start;
+}
+html[dir='rtl'] .nb-confirm-actions {
+  flex-direction: row-reverse;
+}
+
+/* Toasts anchor to the inline-end corner. */
+html[dir='rtl'] .nb-toast-host {
+  right: auto;
+  left: 16px;
+  align-items: flex-start;
+}
+html[dir='rtl'] .nb-toast {
+  text-align: start;
+}
+
+/* Tooltips and popovers align from the start edge. */
+html[dir='rtl'] .nb-tooltip,
+html[dir='rtl'] .nb-popover {
+  text-align: start;
+}
+
+/* Mirror directional icons (chevrons, arrows, sidebar toggle). Unscoped icons
+   such as checkmarks, play buttons and plus signs are left alone. */
+html[dir='rtl'] .lucide-chevron-right,
+html[dir='rtl'] .lucide-chevron-left,
+html[dir='rtl'] .lucide-arrow-right,
+html[dir='rtl'] .lucide-arrow-left,
+html[dir='rtl'] .lucide-arrow-up-right,
+html[dir='rtl'] .lucide-panel-left,
+html[dir='rtl'] .lucide-panel-right,
+html[dir='rtl'] .lucide-corner-down-left,
+html[dir='rtl'] .lucide-corner-down-right {
+  transform: scaleX(-1);
+}
+
+/* Code diff gutters and line numbers keep their LTR layout. */
+html[dir='rtl'] .diff-view,
+html[dir='rtl'] .dv,
+html[dir='rtl'] .nb-codeblock {
+  direction: ltr;
+  text-align: left;
+}
+
+/* Scrollbars in Chrome follow the direction; keep horizontal scroll content
+   starting from the right in RTL. */
+html[dir='rtl'] .st-rail-scroll,
+html[dir='rtl'] .st-content,
+html[dir='rtl'] .pg-scroll {
+  overscroll-behavior: contain;
+}

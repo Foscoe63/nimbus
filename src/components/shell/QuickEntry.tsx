@@ -4,9 +4,11 @@ import { api } from '../../lib/api'
 import { applyAppearance, watchSystemAppearance } from '../../lib/appearance'
 import type { AppConfig } from '../../lib/types'
 import { NimbusMark } from '../chat/NimbusMark'
+import { useT } from '../../lib/i18n/useT'
 
 /** Small frameless prompt window (global shortcut). Enter sends to a new chat, Esc dismisses. */
 export function QuickEntry() {
+  const t = useT()
   const [text, setText] = useState('')
   const [front, setFront] = useState<string | null>(null)
   const [shot, setShot] = useState<string | null>(null)
@@ -55,16 +57,16 @@ export function QuickEntry() {
         <span title={front} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, maxWidth: 150, fontSize: 11, opacity: 0.8, flexShrink: 0 }}>
           <Paperclip size={12} />
           <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{front.split('/').pop()}</span>
-          <button type="button" aria-label="Remove attachment" onClick={() => setFront(null)} style={{ background: 'none', border: 0, color: 'inherit', padding: 0, cursor: 'pointer', display: 'inline-flex' }}><X size={11} /></button>
+          <button type="button" aria-label={t('shell.quickEntry.removeAttachment')} onClick={() => setFront(null)} style={{ background: 'none', border: 0, color: 'inherit', padding: 0, cursor: 'pointer', display: 'inline-flex' }}><X size={11} /></button>
         </span>
       )}
       {shot && (
-        <span title="Screenshot attached" style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11, opacity: 0.85, flexShrink: 0 }}>
-          <Camera size={12} /><span>Screenshot</span>
-          <button type="button" aria-label="Remove screenshot" onClick={() => setShot(null)} style={{ background: 'none', border: 0, color: 'inherit', padding: 0, cursor: 'pointer', display: 'inline-flex' }}><X size={11} /></button>
+        <span title={t('shell.quickEntry.screenshotAttached')} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11, opacity: 0.85, flexShrink: 0 }}>
+          <Camera size={12} /><span>{t('shell.quickEntry.screenshot')}</span>
+          <button type="button" aria-label={t('shell.quickEntry.removeScreenshot')} onClick={() => setShot(null)} style={{ background: 'none', border: 0, color: 'inherit', padding: 0, cursor: 'pointer', display: 'inline-flex' }}><X size={11} /></button>
         </span>
       )}
-      <button type="button" className="qe-attach" aria-label="Capture screenshot" title="Capture screenshot" onClick={() => { void api.quickScreenshot().then((s) => { if (s) setShot(s) }).catch(() => undefined) }} style={{ background: 'none', border: 0, color: 'inherit', padding: 4, cursor: 'pointer', display: 'inline-flex', opacity: 0.75 }}>
+      <button type="button" className="qe-attach" aria-label={t('shell.quickEntry.captureScreenshot')} title={t('shell.quickEntry.captureScreenshot')} onClick={() => { void api.quickScreenshot().then((s) => { if (s) setShot(s) }).catch(() => undefined) }} style={{ background: 'none', border: 0, color: 'inherit', padding: 4, cursor: 'pointer', display: 'inline-flex', opacity: 0.75 }}>
         <Camera size={15} />
       </button>
       <textarea
@@ -73,8 +75,8 @@ export function QuickEntry() {
         autoFocus
         rows={1}
         value={text}
-        placeholder="Ask Nimbus anything…"
-        aria-label="Quick prompt"
+        placeholder={t('shell.quickEntry.placeholder')}
+        aria-label={t('shell.quickEntry.promptAria')}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit() }

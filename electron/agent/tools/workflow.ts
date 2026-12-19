@@ -1,8 +1,9 @@
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { spawn, type ChildProcess } from 'child_process'
+import type { ChildProcess } from 'child_process'
 import type { AgentInstance, Tool } from '../instance'
+import { spawnNodeScript } from '../../services/nodeRunner'
 import { spawnAgent } from '../subagents'
 import { childEnv, expandHome } from '../env'
 import { truncateMiddle } from './util'
@@ -75,9 +76,9 @@ export const Workflow: Tool = {
       fs.writeFileSync(runnerPath, RUNNER_SOURCE)
       fs.writeFileSync(scriptPath, resolved.source)
       const argsJson = JSON.stringify(input.args ?? null)
-      child = spawn(process.execPath, [runnerPath, scriptPath, argsJson], {
+      child = spawnNodeScript(runnerPath, [scriptPath, argsJson], {
         cwd: inst.cwd,
-        env: { ...childEnv(), ELECTRON_RUN_AS_NODE: '1' },
+        env: childEnv(),
         stdio: ['pipe', 'pipe', 'pipe'],
         detached: true
       })

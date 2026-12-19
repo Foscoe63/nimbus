@@ -50,7 +50,7 @@ const invoke = <T = unknown>(channel: string, ...args: unknown[]): Promise<T> =>
 
 export const watchApi = {
   watchStart: (opts?: WatchStartOptionsApi): Promise<WatchStateApi> => invoke<WatchStateApi>('watch:start', opts),
-  watchStop: (): Promise<WatchStopResultApi> => invoke<WatchStopResultApi>('watch:stop'),
+  watchStop: (opts?: { keepHud?: boolean }): Promise<WatchStopResultApi> => invoke<WatchStopResultApi>('watch:stop', opts),
   watchStatus: (): Promise<WatchStateApi> => invoke<WatchStateApi>('watch:status'),
   watchCaptureFrame: (): Promise<boolean> => invoke<boolean>('watch:capture-frame'),
   watchListRecordings: (): Promise<WatchRecordingSummary[]> => invoke<WatchRecordingSummary[]>('watch:list'),
@@ -62,5 +62,9 @@ export const watchApi = {
   watchNarrationStart: (opts?: { language?: string }): Promise<{ ok: boolean; status: { state: string; error?: string }; error?: string }> => invoke('watch:narration-start', opts),
   watchNarrationStop: (): Promise<{ ok: boolean; status: { state: string; error?: string } }> => invoke('watch:narration-stop'),
   watchPermissions: (): Promise<WatchPermissionsApi> => invoke<WatchPermissionsApi>('watch:permissions'),
-  watchOpenPermissionSettings: (kind: string): Promise<boolean> => invoke<boolean>('watch:open-permission-settings', kind)
+  watchOpenPermissionSettings: (kind: string): Promise<boolean> => invoke<boolean>('watch:open-permission-settings', kind),
+  watchHudShow: (opts?: { position?: 'top-right' | 'bottom-center' }): Promise<boolean> => invoke<boolean>('watch:hud-show', opts),
+  watchHudHide: (): Promise<boolean> => invoke<boolean>('watch:hud-hide'),
+  watchHudReview: (id?: string): Promise<boolean> => invoke<boolean>('watch:hud-review', id),
+  watchHudState: (): Promise<{ visible: boolean; position: 'top-right' | 'bottom-center' }> => invoke('watch:hud-state')
 }

@@ -167,9 +167,9 @@ export function SettingsModal({ open, onClose, config, onConfigChange, initialPa
   return (
     <Modal open={open} onClose={onClose} title={t('settings.title')} width={1020} height={775} className="st-modal">
       <div className="st-root">
-        <nav className="st-rail" aria-label="Settings pages">
+        <nav className="st-rail" aria-label={t('settings.pagesAria')}>
           <div className="st-rail-search">
-            <SearchInput value={query} onChange={setQuery} placeholder="Search" size="md" />
+            <SearchInput value={query} onChange={setQuery} placeholder={t('settings.searchPlaceholder')} size="md" />
           </div>
           <div className="st-rail-scroll">
             {groups.map((g, i) => (
@@ -188,10 +188,10 @@ export function SettingsModal({ open, onClose, config, onConfigChange, initialPa
                 ))}
               </div>
             ))}
-            {groups.length === 0 && <div className="st-rail-empty">No settings match “{q}”.</div>}
+            {groups.length === 0 && <div className="st-rail-empty">{t('settings.noMatch', { query: q })}</div>}
           </div>
           <button type="button" className="st-rail-foot" onClick={() => goto('providers')}>
-            <span>API keys</span>
+            <span>{t('settings.apiKeys')}</span>
             <ArrowUpRight size={15} />
           </button>
         </nav>

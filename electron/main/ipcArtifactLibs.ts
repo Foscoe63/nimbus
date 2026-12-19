@@ -15,7 +15,7 @@ import {
   registerArtifactPreview,
   standaloneArtifactHtml
 } from '../services/artifactLibs'
-import { artifactExportStandalone, artifactGet } from '../services/artifacts'
+import { artifactAssetRead, artifactExportStandalone, artifactGet } from '../services/artifacts'
 
 let schemeRegistered = false
 let protocolRegistered = false
@@ -72,6 +72,20 @@ export function registerArtifactLibProtocol(): void {
         const doc = getArtifactPreview(token)
         if (!doc) return new Response('Preview not found', { status: 404 })
         const rel = segs.slice(1).join('/')
+        if (segs[1] === 'assets' && segs.length >= 3) {
+          const assetId = segs[2] || ''
+          if (!doc.artifactId) return new Response('Not found', { status: 404 })
+          const asset = artifactAssetRead(doc.artifactId, assetId)
+          if (!asset) return new Response('Not found', { status: 404 })
+          const headers: Record<string, string> = {
+            ...COMMON_HEADERS,
+            'content-type': asset.contentType,
+            'content-length': String(asset.size),
+            'cache-control': 'private, max-age=3600'
+          }
+          if (asset.type === 'image/svg+xml') headers['content-security-policy'] = "default-src 'none'; style-src 'unsafe-inline'; img-src data:"
+          return new Response(new Uint8Array(asset.body), { status: 200, headers })
+        }
         if (!rel || rel === 'index.html') {
           return new Response(doc.html, {
             status: 200,
@@ -106,7 +120,7 @@ export function registerArtifactLibProtocol(): void {
     if (!asset) return null
     return { rel: asset.rel, bytes: asset.bytes, contentType: asset.contentType, base64: asset.body.toString('base64') }
   })
-  ipcMain.handle('artifact-preview:register', (_e, input: { html?: string; baseDir?: string; title?: string }) => {
+  ipcMain.handle('artifact-preview:register', (_e, input: { html?: string; baseDir?: string; title?: string; artifactId?: string }) => {
     return registerArtifactPreview(input && typeof input === 'object' ? input : {})
   })
   ipcMain.handle('artifact:export-standalone', (_e, id: string) => {

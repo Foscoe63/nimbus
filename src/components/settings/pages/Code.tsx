@@ -5,7 +5,8 @@ import { api, uid } from '../../../lib/api'
 import type { AppConfig, HookConfig, SshHostConfig } from '../../../lib/types'
 import { DText, Dot, Mono, NumberField, Notice, SRow, errMsg, type PageCtx } from '../kit'
 import { AllowedSitesModal, TrustedFoldersModal, siteSummary } from '../managers'
-import { COOKIE_OPTIONS } from './Capabilities'
+import { cookieOptions } from './Capabilities'
+import { useT } from '../../../lib/i18n/useT'
 
 type Code = AppConfig['code']
 
@@ -23,6 +24,7 @@ function SshHostModal({ open, initial, onClose, onSave }: {
   onClose(): void
   onSave(h: SshHostConfig): void
 }) {
+  const t = useT()
   const [name, setName] = useState('')
   const [host, setHost] = useState('')
   const [remoteDir, setRemoteDir] = useState('')
@@ -39,23 +41,23 @@ function SshHostModal({ open, initial, onClose, onSave }: {
   const submit = () => {
     const e: Record<string, string> = {}
     const n = name.trim()
-    if (!n) e.name = 'Give the host a name'
+    if (!n) e.name = t('settings.code.giveHostName')
     const h = host.trim()
-    if (!h) e.host = 'Enter the SSH host, like me@build-server.local'
-    else if (/\s/.test(h) || /\//.test(h) || !/^[^@\s/]+@[^@\s/]+(:\d+)?$|^[a-z0-9.-]+(:\d+)?$/i.test(h)) e.host = 'Use user@host (a :port at the end is fine)'
+    if (!h) e.host = t('settings.code.enterSshHost')
+    else if (/\s/.test(h) || /\//.test(h) || !/^[^@\s/]+@[^@\s/]+(:\d+)?$|^[a-z0-9.-]+(:\d+)?$/i.test(h)) e.host = t('settings.code.useUserHost')
     if (Object.keys(e).length) { setErrors(e); return }
     onSave({ id: initial?.id ?? 'ssh-' + uid(), name: n, host: h, remoteDir: remoteDir.trim() || undefined })
   }
 
   return (
-    <Modal open={open} onClose={onClose} title={initial ? 'Edit SSH host' : 'Add SSH host'} width={540} bodyScroll>
+    <Modal open={open} onClose={onClose} title={initial ? t('settings.code.editSshHost') : t('settings.code.addSshHost')} width={540} bodyScroll>
       <div className="st-form">
-        <TextField data-autofocus label="Name" value={name} onValueChange={setName} placeholder="e.g. Build server" error={errors.name} />
-        <TextField label="Host" mono value={host} onValueChange={setHost} placeholder="me@build-server.local" error={errors.host} hint="Passed to ssh. Add your key to ~/.ssh or ssh-agent as usual." />
-        <TextField label="Remote directory (optional)" mono value={remoteDir} onValueChange={setRemoteDir} placeholder="Default working folder on that host" />
+        <TextField data-autofocus label={t('settings.code.name')} value={name} onValueChange={setName} placeholder={t('settings.code.eGBuildServer')} error={errors.name} />
+        <TextField label={t('settings.code.host')} mono value={host} onValueChange={setHost} placeholder={t('settings.code.meBuildServerLocal')} error={errors.host} hint={t('settings.code.passedToSshAddYour')} />
+        <TextField label={t('settings.code.remoteDirectoryOptional')} mono value={remoteDir} onValueChange={setRemoteDir} placeholder={t('settings.code.defaultWorkingFolderOnThat')} />
         <div className="st-mgr-foot">
-          <Button onClick={onClose}>Cancel</Button>
-          <Button variant="primary" onClick={submit}>{initial ? 'Save' : 'Add host'}</Button>
+          <Button onClick={onClose}>{t('settings.code.cancel')}</Button>
+          <Button variant="primary" onClick={submit}>{initial ? t('settings.code.save') : t('settings.code.addHost2')}</Button>
         </div>
       </div>
     </Modal>
@@ -65,6 +67,7 @@ function SshHostModal({ open, initial, onClose, onSave }: {
 interface TestState { busy: boolean; ok?: boolean; msg?: string }
 
 function SshHostsSection({ ctx }: { ctx: PageCtx }) {
+  const t = useT()
   const hosts = ctx.config.code.sshHosts ?? []
   const [editor, setEditor] = useState<{ open: boolean; host: SshHostConfig | null }>({ open: false, host: null })
   const [removing, setRemoving] = useState<SshHostConfig | null>(null)
@@ -74,27 +77,27 @@ function SshHostsSection({ ctx }: { ctx: PageCtx }) {
     const exists = hosts.some((x) => x.id === h.id)
     ctx.patch('code.sshHosts', exists ? hosts.map((x) => (x.id === h.id ? h : x)) : [...hosts, h])
     setEditor({ open: false, host: null })
-    toast({ title: exists ? 'SSH host updated' : 'SSH host added', body: h.name + ' · ' + h.host, kind: 'success' })
+    toast({ title: exists ? t('settings.code.sshHostUpdated') : t('settings.code.sshHostAdded'), body: h.name + ' · ' + h.host, kind: 'success' })
   }
   const test = async (h: SshHostConfig) => {
-    setTests((t) => ({ ...t, [h.id]: { busy: true } }))
+    setTests((prev) => ({ ...prev, [h.id]: { busy: true } }))
     try {
       const r = await api.sshTest(h.host)
-      setTests((t) => ({ ...t, [h.id]: r.ok ? { busy: false, ok: true, msg: 'Connected' } : { busy: false, ok: false, msg: r.error || 'Connection failed' } }))
+      setTests((prev) => ({ ...prev, [h.id]: r.ok ? { busy: false, ok: true, msg: t('settings.code.connected') } : { busy: false, ok: false, msg: r.error || t('settings.code.connectionFailed') } }))
     } catch (e) {
-      setTests((t) => ({ ...t, [h.id]: { busy: false, ok: false, msg: errMsg(e) } }))
+      setTests((prev) => ({ ...prev, [h.id]: { busy: false, ok: false, msg: errMsg(e) } }))
     }
   }
 
   return (
     <Section
-      title="SSH hosts"
-      description="Sessions on an SSH environment run tools over SSH on that host instead of this Mac."
-      action={<Button size="sm" icon={<Plus size={13} />} onClick={() => setEditor({ open: true, host: null })}>Add host</Button>}
+      title={t('settings.code.sshHosts')}
+      description={t('settings.code.sessionsOnAnSshEnvironment')}
+      action={<Button size="sm" icon={<Plus size={13} />} onClick={() => setEditor({ open: true, host: null })}>{t('settings.code.addHost')}</Button>}
     >
-      <SRow title="Environments" kw="remote ssh hosts server environments" description="Pick one of these hosts when you start a session, and Nimbus works in a folder there.">
+      <SRow title={t('settings.code.environments')} kw="remote ssh hosts server environments" description={t('settings.code.pickOneOfTheseHosts')}>
         {hosts.length === 0 ? (
-          <div className="st-hint">No SSH hosts yet. Add one to run Code sessions on another machine you can reach over SSH.</div>
+          <div className="st-hint">{t('settings.code.noSshHostsYetAdd')}</div>
         ) : (
           <ul className="st-ssh-list">
             {hosts.map((h) => {
@@ -111,9 +114,9 @@ function SshHostsSection({ ctx }: { ctx: PageCtx }) {
                       </div>
                     )}
                   </div>
-                  <Button size="sm" loading={ts?.busy} onClick={() => void test(h)}>Test</Button>
-                  <Button size="sm" onClick={() => setEditor({ open: true, host: h })}>Edit</Button>
-                  <IconButton label={'Remove ' + h.name} icon={<Trash2 size={15} />} danger onClick={() => setRemoving(h)} />
+                  <Button size="sm" loading={ts?.busy} onClick={() => void test(h)}>{t('settings.code.test')}</Button>
+                  <Button size="sm" onClick={() => setEditor({ open: true, host: h })}>{t('settings.code.edit')}</Button>
+                  <IconButton label={t('settings.code.removeHost', { name: h.name })} icon={<Trash2 size={15} />} danger onClick={() => setRemoving(h)} />
                 </li>
               )
             })}
@@ -124,9 +127,9 @@ function SshHostsSection({ ctx }: { ctx: PageCtx }) {
       <ConfirmDialog
         open={!!removing}
         danger
-        title={'Remove ' + (removing?.name ?? 'host') + '?'}
-        description="Nimbus forgets this SSH host. Nothing on the remote machine is touched."
-        confirmLabel="Remove"
+        title={t('settings.code.removeHostTitle', { name: removing?.name ?? t('settings.code.host') })}
+        description={t('settings.code.nimbusForgetsThisSshHost')}
+        confirmLabel={t('settings.code.remove')}
         onCancel={() => setRemoving(null)}
         onConfirm={() => { if (removing) ctx.patch('code.sshHosts', hosts.filter((x) => x.id !== removing.id)); setRemoving(null) }}
       />
@@ -137,6 +140,7 @@ function SshHostsSection({ ctx }: { ctx: PageCtx }) {
 /* ---------------------------------- hooks --------------------------------- */
 
 function HooksSection({ ctx }: { ctx: PageCtx }) {
+  const t = useT()
   const hooks = ctx.config.code.hooks ?? []
   const [event, setEvent] = useState<HookConfig['event']>('PostToolUse')
   const [matcher, setMatcher] = useState('')
@@ -145,7 +149,7 @@ function HooksSection({ ctx }: { ctx: PageCtx }) {
 
   const add = () => {
     const cmd = command.trim()
-    if (!cmd) { setErr('Enter the command to run'); return }
+    if (!cmd) { setErr(t('settings.code.enterCommandToRun')); return }
     const hook: HookConfig = { event, matcher: matcher.trim() || undefined, command: cmd }
     ctx.patch('code.hooks', [...hooks, hook])
     setCommand('')
@@ -154,9 +158,9 @@ function HooksSection({ ctx }: { ctx: PageCtx }) {
   const remove = (i: number) => ctx.patch('code.hooks', hooks.filter((_, j) => j !== i))
 
   return (
-    <Section title="Hooks" description="Commands Nimbus runs at lifecycle events, like after a tool finishes. Matcher is a regular expression matched against the tool or agent name.">
+    <Section title={t('settings.code.hooks')} description={t('settings.code.commandsNimbusRunsAtLifecycle')}>
       {hooks.length === 0 ? (
-        <div className="st-hint">No hooks yet.</div>
+        <div className="st-hint">{t('settings.code.noHooksYet')}</div>
       ) : (
         <ul className="st-ssh-list">
           {hooks.map((h, i) => (
@@ -164,18 +168,18 @@ function HooksSection({ ctx }: { ctx: PageCtx }) {
               <Badge>{h.event}</Badge>
               <div className="st-mgr-text">
                 <div className="st-hook-cmd"><Mono>{h.command}</Mono></div>
-                {h.matcher && <div className="st-mgr-sub">when <Mono>{h.matcher}</Mono> matches</div>}
+                {h.matcher && <div className="st-mgr-sub">{t('settings.code.when')} <Mono>{h.matcher}</Mono> {t('settings.code.matches')}</div>}
               </div>
-              <IconButton label="Remove hook" icon={<X size={15} />} danger onClick={() => remove(i)} />
+              <IconButton label={t('settings.code.removeHook')} icon={<X size={15} />} danger onClick={() => remove(i)} />
             </li>
           ))}
         </ul>
       )}
       <div className="st-hooks-add">
-        <Select<HookConfig['event']> searchable width="100%" value={event} aria-label="Hook event" options={HOOK_EVENTS.map((e) => ({ value: e, label: e }))} onChange={setEvent} />
-        <TextField value={matcher} placeholder="matcher (optional)" aria-label="Hook matcher" mono onValueChange={setMatcher} onKeyDown={(e) => { if (e.key === 'Enter') add() }} />
-        <TextField value={command} placeholder="command, e.g. git diff --check" aria-label="Hook command" mono error={err || undefined} onValueChange={(v) => { setCommand(v); setErr('') }} onKeyDown={(e) => { if (e.key === 'Enter') add() }} />
-        <Button variant="primary" icon={<Plus size={14} />} disabled={!command.trim()} onClick={add}>Add</Button>
+        <Select<HookConfig['event']> searchable width="100%" value={event} aria-label={t('settings.code.hookEvent')} options={HOOK_EVENTS.map((e) => ({ value: e, label: e }))} onChange={setEvent} />
+        <TextField value={matcher} placeholder={t('settings.code.matcherOptional')} aria-label={t('settings.code.hookMatcher')} mono onValueChange={setMatcher} onKeyDown={(e) => { if (e.key === 'Enter') add() }} />
+        <TextField value={command} placeholder={t('settings.code.commandEGGitDiff')} aria-label={t('settings.code.hookCommand')} mono error={err || undefined} onValueChange={(v) => { setCommand(v); setErr('') }} onKeyDown={(e) => { if (e.key === 'Enter') add() }} />
+        <Button variant="primary" icon={<Plus size={14} />} disabled={!command.trim()} onClick={add}>{t('settings.code.add')}</Button>
       </div>
     </Section>
   )
@@ -183,10 +187,10 @@ function HooksSection({ ctx }: { ctx: PageCtx }) {
 
 /* ----------------------------------- page ---------------------------------- */
 
-const BUILTIN_OUTPUT_STYLES = [{ value: 'default', label: 'Default' }, { value: 'concise', label: 'Concise' }, { value: 'explanatory', label: 'Explanatory' }, { value: 'learning', label: 'Learning' }]
-
 export function CodePage({ ctx }: { ctx: PageCtx }) {
+  const t = useT()
   const { config } = ctx
+  const BUILTIN_OUTPUT_STYLES = [{ value: 'default', label: t('settings.code.styleDefault') }, { value: 'concise', label: t('settings.code.styleConcise') }, { value: 'explanatory', label: t('settings.code.styleExplanatory') }, { value: 'learning', label: t('settings.code.styleLearning') }]
   const [outputStyleOptions, setOutputStyleOptions] = useState(BUILTIN_OUTPUT_STYLES)
   useEffect(() => { void api.outputStylesList().then((l) => { if (Array.isArray(l) && l.length) setOutputStyleOptions(l.map((x) => ({ value: x.id, label: x.name }))) }).catch(() => undefined) }, [])
   const c = config.code
@@ -203,16 +207,16 @@ export function CodePage({ ctx }: { ctx: PageCtx }) {
     try {
       const r = await api.importClaudeConfig()
       if (!r.sources?.length) {
-        toast({ title: 'No Claude configs found', body: 'No Claude Desktop or Claude Code config found on this Mac.' })
+        toast({ title: t('settings.code.noClaudeConfigs'), body: t('settings.code.noClaudeConfigsBody') })
       } else {
         toast({
-          title: 'Imported ' + pl(r.mcpServers, 'MCP server') + ' and ' + pl(r.hooks, 'hook'),
-          body: pl(r.skills, 'skill') + ' and ' + pl(r.agents, 'agent') + ' discovered',
+          title: t('settings.code.importedSummary', { servers: pl(r.mcpServers, t('settings.code.mcpServer')), hooks: pl(r.hooks, t('settings.code.hook')) }),
+          body: t('settings.code.discoveredSummary', { skills: pl(r.skills, t('settings.code.skill')), agents: pl(r.agents, t('settings.code.agent')) }),
           kind: r.mcpServers || r.hooks ? 'success' : 'info'
         })
       }
     } catch (e) {
-      toast({ title: 'Import failed', body: errMsg(e), kind: 'error' })
+      toast({ title: t('settings.code.importFailed'), body: errMsg(e), kind: 'error' })
     } finally {
       setImporting(false)
     }
@@ -223,154 +227,152 @@ export function CodePage({ ctx }: { ctx: PageCtx }) {
 
   return (
     <>
-      <Section title="Your setup">
-        <SRow title="Personal instructions" badge={L} description="Applies to all your projects." control={<Button onClick={() => ctx.goto('your-nimbus')}>Edit</Button>} />
-        <SRow title="Auto memory" badge={L} description="Nimbus saves and uses notes. Applies to all your projects." control={<Toggle checked={c.autoMemory} label="Auto memory" onChange={tg('autoMemory')} />} />
-        <SRow title="Project memory" badge={L} kw="agents.md claude.md instructions hierarchy" description="Load AGENTS.md / CLAUDE.md instructions from the project." control={<Toggle checked={c.projectMemory} label="Project memory" onChange={tg('projectMemory')} />} />
-        <SRow title="Auto-best model" badge={L} kw="strongest model automatic pick" description="Pick the strongest available model when a session has none chosen." control={<Toggle checked={c.autoBestModel} label="Auto-best model" onChange={tg('autoBestModel')} />} />
-        <SRow title="Auto-approve borderline calls" badge={L} kw="classifier auto mode approval" description="Let a classifier approve borderline Auto-mode calls instead of asking you each time." control={<Toggle checked={c.autoClassifier} label="Auto-approve borderline calls" onChange={tg('autoClassifier')} />} />
+      <Section title={t('settings.code.yourSetup')}>
+        <SRow title={t('settings.code.personalInstructions')} badge={L} description={t('settings.code.appliesToAllYourProjects')} control={<Button onClick={() => ctx.goto('your-nimbus')}>{t('settings.code.edit')}</Button>} />
+        <SRow title={t('settings.code.autoMemory')} badge={L} description={t('settings.code.nimbusSavesAndUsesNotes')} control={<Toggle checked={c.autoMemory} label={t('settings.code.autoMemory')} onChange={tg('autoMemory')} />} />
+        <SRow title={t('settings.code.projectMemory')} badge={L} kw="agents.md claude.md instructions hierarchy" description={t('settings.code.loadAgentsMdClaudeMd')} control={<Toggle checked={c.projectMemory} label={t('settings.code.projectMemory')} onChange={tg('projectMemory')} />} />
+        <SRow title={t('settings.code.autoBestModel')} badge={L} kw="strongest model automatic pick" description={t('settings.code.pickTheStrongestAvailableModel')} control={<Toggle checked={c.autoBestModel} label={t('settings.code.autoBestModel')} onChange={tg('autoBestModel')} />} />
+        <SRow title={t('settings.code.autoApproveBorderlineCalls')} badge={L} kw="classifier auto mode approval" description={t('settings.code.letAClassifierApproveBorderline')} control={<Toggle checked={c.autoClassifier} label={t('settings.code.autoApproveBorderlineCalls')} onChange={tg('autoClassifier')} />} />
         <SRow
-          title="Output style"
-          description="How Nimbus structures its responses in new Code sessions."
+          title={t('settings.code.outputStyle')}
+          description={t('settings.code.howNimbusStructuresItsResponses')}
           control={
-            <Select<Code['outputStyle']> width={190} value={c.outputStyle} aria-label="Output style" onChange={(v) => ctx.patch('code.outputStyle', v)}
+            <Select<Code['outputStyle']> width={190} value={c.outputStyle} aria-label={t('settings.code.outputStyle')} onChange={(v) => ctx.patch('code.outputStyle', v)}
               options={outputStyleOptions} />
           }
         />
         <SRow
-          title="Code Mode (experimental)"
+          title={t('settings.code.codeModeExperimental')}
           kw="javascript orchestration runcode experimental"
-          description="Lets the agent write JavaScript that calls its tools (RunCode). It runs with your permissions outside the Bash sandbox; enable only when you trust the task."
-          control={<Toggle checked={Boolean(c.codeMode)} label="Code Mode" onChange={(v) => ctx.patch('code.codeMode', v)} />}
+          description={t('settings.code.letsTheAgentWriteJavascript')}
+          control={<Toggle checked={Boolean(c.codeMode)} label={t('settings.code.codeMode')} onChange={(v) => ctx.patch('code.codeMode', v)} />}
         />
         <SRow
-          title="Settings file"
+          title={t('settings.code.settingsFile')}
           badge={L}
           kw="config json nimbus-config.json"
-          description="Your Nimbus settings on this computer are saved in nimbus-config.json inside the data folder."
-          control={<Button onClick={() => void api.revealDataFolder()}>Open config file</Button>}
+          description={t('settings.code.yourNimbusSettingsOnThis')}
+          control={<Button onClick={() => void api.revealDataFolder()}>{t('settings.code.openConfigFile')}</Button>}
         />
       </Section>
 
-      <Section title="Import from Claude">
+      <Section title={t('settings.code.importFromClaude')}>
         <SRow
-          title="MCP servers and hooks"
+          title={t('settings.code.mcpServersAndHooks')}
           kw="import claude merge migrate claude desktop claude code configs"
-          description="Bring in MCP servers and hooks from Claude Desktop and Claude Code configs. Skills and agents under ~/.claude are discovered automatically."
-          control={<Button loading={importing} onClick={() => setAskImport(true)}>Import…</Button>}
+          description={t('settings.code.bringInMcpServersAnd')}
+          control={<Button loading={importing} onClick={() => setAskImport(true)}>{t('settings.code.import')}</Button>}
         >
           <div className="st-import-sources">
-            <span className="st-faint">Checked:</span>
-            <Mono>~/.claude/settings.json</Mono>
-            <Mono>~/.claude.json</Mono>
-            <Mono>~/Library/Application Support/Claude/claude_desktop_config.json</Mono>
+            <span className="st-faint">{t('settings.code.checked')}</span>
+            <Mono>{t('settings.code.claudeSettingsJson')}</Mono>
+            <Mono>{t('settings.code.claudeJson')}</Mono>
+            <Mono>{t('settings.code.libraryApplicationSupportClaudeClaude')}</Mono>
           </div>
         </SRow>
       </Section>
 
-      <Section title="Code sessions">
-        <SRow title="Branch prefix" description="Added to the start of every branch name Nimbus creates." control={<DText className="st-w-190" value={c.branchPrefix} placeholder="nimbus" aria-label="Branch prefix" onCommit={(v) => ctx.patch('code.branchPrefix', v.trim().replace(/[\s~^:?*[\\]+/g, '-').replace(/\/+$/, ''))} />} />
-        <SRow title="Label sessions by status" description="Nimbus marks each session as blocked, ready for review, or done." control={<Toggle checked={c.labelSessions} label="Label sessions by status" onChange={tg('labelSessions')} />} />
+      <Section title={t('settings.code.codeSessions')}>
+        <SRow title={t('settings.code.branchPrefix')} description={t('settings.code.addedToTheStartOf')} control={<DText className="st-w-190" value={c.branchPrefix} placeholder={t('settings.code.branchPrefixPlaceholder')} aria-label={t('settings.code.branchPrefix')} onCommit={(v) => ctx.patch('code.branchPrefix', v.trim().replace(/[\s~^:?*[\\]+/g, '-').replace(/\/+$/, ''))} />} />
+        <SRow title={t('settings.code.labelSessionsByStatus')} description={t('settings.code.nimbusMarksEachSessionAs')} control={<Toggle checked={c.labelSessions} label={t('settings.code.labelSessionsByStatus')} onChange={tg('labelSessions')} />} />
         <SRow
-          title="Default transcript view"
-          description="How much detail new sessions show."
+          title={t('settings.code.defaultTranscriptView')}
+          description={t('settings.code.howMuchDetailNewSessions')}
           control={
-            <Segmented<Code['defaultTranscriptView']> aria-label="Default transcript view" value={c.defaultTranscriptView} onChange={(v) => ctx.patch('code.defaultTranscriptView', v)}
-              options={[{ value: 'normal', label: 'Normal' }, { value: 'focus', label: 'Focus' }, { value: 'thinking', label: 'Thinking' }, { value: 'verbose', label: 'Verbose' }]} />
+            <Segmented<Code['defaultTranscriptView']> aria-label={t('settings.code.defaultTranscriptView')} value={c.defaultTranscriptView} onChange={(v) => ctx.patch('code.defaultTranscriptView', v)}
+              options={[{ value: 'normal', label: t('settings.code.viewNormal') }, { value: 'focus', label: t('settings.code.viewFocus') }, { value: 'thinking', label: t('settings.code.viewThinking') }, { value: 'verbose', label: t('settings.code.viewVerbose') }]} />
           }
         />
-        <SRow title="Code theme and font" description="Change how code looks in files, diffs, and the terminal." control={<Button onClick={() => ctx.goto('appearance')}>Open Appearance</Button>} />
-        <SRow title="Dynamic workflows" badge={L} description="Let Nimbus run several agents at once on complex tasks. Uses your model faster." control={<Toggle checked={c.dynamicWorkflows} label="Dynamic workflows" onChange={tg('dynamicWorkflows')} />} />
-        <SRow title="Prompt suggestions" badge={L} description="Suggest a next prompt after Nimbus replies. Applies to new sessions. Suggestions stay hidden while the summary and next steps are showing." control={<Toggle checked={c.promptSuggestions} label="Prompt suggestions" onChange={tg('promptSuggestions')} />} />
-        <SRow title="Summary and next steps" badge={L} description="Show a short summary and suggested next steps after Nimbus finishes. Applies to new sessions." control={<Toggle checked={c.summaryAndNextSteps} label="Summary and next steps" onChange={tg('summaryAndNextSteps')} />} />
+        <SRow title={t('settings.code.codeThemeAndFont')} description={t('settings.code.changeHowCodeLooksIn')} control={<Button onClick={() => ctx.goto('appearance')}>{t('settings.code.openAppearance')}</Button>} />
+        <SRow title={t('settings.code.dynamicWorkflows')} badge={L} description={t('settings.code.letNimbusRunSeveralAgents')} control={<Toggle checked={c.dynamicWorkflows} label={t('settings.code.dynamicWorkflows')} onChange={tg('dynamicWorkflows')} />} />
+        <SRow title={t('settings.code.promptSuggestions')} badge={L} description={t('settings.code.suggestANextPromptAfter')} control={<Toggle checked={c.promptSuggestions} label={t('settings.code.promptSuggestions')} onChange={tg('promptSuggestions')} />} />
+        <SRow title={t('settings.code.summaryAndNextSteps')} badge={L} description={t('settings.code.showAShortSummaryAnd')} control={<Toggle checked={c.summaryAndNextSteps} label={t('settings.code.summaryAndNextSteps')} onChange={tg('summaryAndNextSteps')} />} />
         <SRow
-          title="When you ask for an unrelated task"
+          title={t('settings.code.whenYouAskForAn')}
           badge={L}
-          description="What happens when you ask for something the session isn't working on."
+          description={t('settings.code.whatHappensWhenYouAsk')}
           control={
-            <Select<Code['unrelatedTask']> width={190} value={c.unrelatedTask} aria-label="Unrelated task" onChange={(v) => ctx.patch('code.unrelatedTask', v)}
-              options={[{ value: 'ask', label: 'Ask me' }, { value: 'ignore', label: 'Ignore' }, { value: 'new-chat', label: 'Start a new chat' }]} />
+            <Select<Code['unrelatedTask']> width={190} value={c.unrelatedTask} aria-label={t('settings.code.unrelatedTask')} onChange={(v) => ctx.patch('code.unrelatedTask', v)}
+              options={[{ value: 'ask', label: t('settings.code.unrelatedAsk') }, { value: 'ignore', label: t('settings.code.unrelatedIgnore') }, { value: 'new-chat', label: t('settings.code.unrelatedNewChat') }]} />
           }
         />
         <SRow
-          title="Max agent steps"
+          title={t('settings.code.maxAgentSteps')}
           kw="loop limit iterations tool calls"
-          description="The most tool-using turns Nimbus takes before stopping and handing back to you."
+          description={t('settings.code.theMostToolUsingTurns')}
           control={<NumberField value={c.maxAgentSteps} min={1} max={500} onCommit={(n) => ctx.patch('code.maxAgentSteps', n)} />}
         />
       </Section>
 
-      <Section title="Pull requests">
-        <SRow title="Draft pull-request text" kw="gh github pr" description="When Nimbus proposes code changes, it finishes with a ready-to-paste pull request title and description. You open the PR yourself." control={<Toggle checked={c.autoPRs} label="Draft pull-request text" onChange={tg('autoPRs')} />} />
-        <SRow indent={1} disabled={!c.autoPRs} title="Prefix as draft" description="Prefixes the suggested pull-request title with [Draft]." control={<Toggle checked={c.prAsDraft} disabled={!c.autoPRs} label="Prefix as draft" onChange={tg('prAsDraft')} />} />
+      <Section title={t('settings.code.pullRequests')}>
+        <SRow title={t('settings.code.draftPullRequestText')} kw="gh github pr" description={t('settings.code.whenNimbusProposesCodeChanges')} control={<Toggle checked={c.autoPRs} label={t('settings.code.draftPullRequestText')} onChange={tg('autoPRs')} />} />
+        <SRow indent={1} disabled={!c.autoPRs} title={t('settings.code.prefixAsDraft')} description={t('settings.code.prefixesTheSuggestedPullRequest')} control={<Toggle checked={c.prAsDraft} disabled={!c.autoPRs} label={t('settings.code.prefixAsDraft')} onChange={tg('prAsDraft')} />} />
       </Section>
 
-      <Section title={<span className="st-title-badge">Tools Nimbus can use {L}</span>}>
-        <SRow title="File tools" kw="read write edit" description="Read, search and edit files." control={<Toggle checked={caps.fileTools} label="File tools" onChange={tc('fileTools')} />} />
-        <SRow title="Shell tool" kw="terminal bash" description="Run commands in a terminal." control={<Toggle checked={caps.shellTool} label="Shell tool" onChange={tc('shellTool')} />} />
-        <SRow title="Browser tools" kw="web fetch internet" description="Let Nimbus fetch pages, browse the web, and check its changes in a built-in browser." control={<Toggle checked={caps.browserTools} label="Browser tools" onChange={tc('browserTools')} />} />
-        <SRow title="iOS Simulator" kw="simulator ios iphone simctl device" description="Let Nimbus run and test your app in the iOS Simulator. Nimbus asks before using each device." control={<Toggle checked={caps.iosSimulator} label="iOS Simulator" onChange={tc('iosSimulator')} />} />
-        <SRow indent={1} disabled={!caps.browserTools} title="Auto-open files Nimbus writes" description="HTML, images, PDFs, and videos Nimbus writes open in the built-in browser." control={<Toggle checked={caps.autoOpenFiles} disabled={!caps.browserTools} label="Auto-open files" onChange={tc('autoOpenFiles')} />} />
-        <SRow indent={1} disabled={!caps.browserTools} title="Keep cookies" description="Browser tabs keep cookies and logins across restarts. Per session gives each Code session its own copy." control={<Select width={180} value={caps.keepCookies} disabled={!caps.browserTools} aria-label="Keep cookies" options={COOKIE_OPTIONS} onChange={(v) => ctx.patch('capabilities.keepCookies', v)} />} />
-        <SRow indent={1} disabled={!caps.browserTools} title="Allowed sites" description={siteSummary(caps.allowedSites)} control={<Button disabled={!caps.browserTools} onClick={() => setSites(true)}>Manage</Button>} />
+      <Section title={<span className="st-title-badge">{t('settings.code.toolsNimbusCanUse')}{' '}{L}</span>}>
+        <SRow title={t('settings.code.fileTools')} kw="read write edit" description={t('settings.code.readSearchAndEditFiles')} control={<Toggle checked={caps.fileTools} label={t('settings.code.fileTools')} onChange={tc('fileTools')} />} />
+        <SRow title={t('settings.code.shellTool')} kw="terminal bash" description={t('settings.code.runCommandsInATerminal')} control={<Toggle checked={caps.shellTool} label={t('settings.code.shellTool')} onChange={tc('shellTool')} />} />
+        <SRow title={t('settings.code.browserTools')} kw="web fetch internet" description={t('settings.code.letNimbusFetchPagesBrowse')} control={<Toggle checked={caps.browserTools} label={t('settings.code.browserTools')} onChange={tc('browserTools')} />} />
+        <SRow title={t('settings.code.iosSimulator')} kw="simulator ios iphone simctl device" description={t('settings.code.letNimbusRunAndTest')} control={<Toggle checked={caps.iosSimulator} label={t('settings.code.iosSimulator')} onChange={tc('iosSimulator')} />} />
+        <SRow indent={1} disabled={!caps.browserTools} title={t('settings.code.autoOpenFilesNimbusWrites')} description={t('settings.code.htmlImagesPdfsAndVideos')} control={<Toggle checked={caps.autoOpenFiles} disabled={!caps.browserTools} label={t('settings.code.autoOpenFiles')} onChange={tc('autoOpenFiles')} />} />
+        <SRow indent={1} disabled={!caps.browserTools} title={t('settings.code.keepCookies')} description={t('settings.code.browserTabsKeepCookiesAnd')} control={<Select width={180} value={caps.keepCookies} disabled={!caps.browserTools} aria-label={t('settings.code.keepCookies')} options={cookieOptions(t)} onChange={(v) => ctx.patch('capabilities.keepCookies', v)} />} />
+        <SRow indent={1} disabled={!caps.browserTools} title={t('settings.code.allowedSites')} description={siteSummary(caps.allowedSites, t)} control={<Button disabled={!caps.browserTools} onClick={() => setSites(true)}>{t('settings.code.manage')}</Button>} />
       </Section>
 
-      <Section title={<span className="st-title-badge">Local development {L}</span>}>
+      <Section title={<span className="st-title-badge">{t('settings.code.localDevelopment')}{' '}{L}</span>}>
         <SRow
-          title="Allow bypass permissions mode"
+          title={t('settings.code.allowBypassPermissionsMode')}
           kw="dangerous skip permission checks"
-          description="Lets sessions use Bypass permissions, where Nimbus skips all permission checks. That's risky: it can lead to data loss or system damage, for example through prompt injection."
-          control={<Toggle checked={c.bypassPermissions} label="Allow bypass permissions mode" onChange={(v) => (v ? setAskBypass(true) : ctx.patch('code.bypassPermissions', false))} />}
+          description={t('settings.code.letsSessionsUseBypassPermissions')}
+          control={<Toggle checked={c.bypassPermissions} label={t('settings.code.allowBypassPermissionsMode')} onChange={(v) => (v ? setAskBypass(true) : ctx.patch('code.bypassPermissions', false))} />}
         >
           {c.bypassPermissions && (
-            <Notice tone="danger" icon={<TriangleAlert size={18} />}>
-              Bypass permissions is available. Nimbus can run any command and change any file the session can reach without asking. Only use it in a throwaway folder or a virtual machine.
-            </Notice>
+            <Notice tone="danger" icon={<TriangleAlert size={18} />}>{t('settings.code.bypassPermissionsIsAvailableNimbus')}{' '}</Notice>
           )}
         </SRow>
         <SRow
-          title="Archive inactive sessions"
-          description="Archive sessions after a stretch with no activity. Running sessions are never archived."
+          title={t('settings.code.archiveInactiveSessions')}
+          description={t('settings.code.archiveSessionsAfterAStretch')}
           control={
-            <Select<Code['archiveInactive']> width={190} value={c.archiveInactive} aria-label="Archive inactive sessions" onChange={(v) => ctx.patch('code.archiveInactive', v)}
-              options={[{ value: 'never', label: 'Never' }, { value: '7d', label: 'After 7 days' }, { value: '30d', label: 'After 30 days' }]} />
+            <Select<Code['archiveInactive']> width={190} value={c.archiveInactive} aria-label={t('settings.code.archiveInactiveSessions')} onChange={(v) => ctx.patch('code.archiveInactive', v)}
+              options={[{ value: 'never', label: t('settings.code.archiveNever') }, { value: '7d', label: t('settings.code.archive7d') }, { value: '30d', label: t('settings.code.archive30d') }]} />
           }
         />
         <SRow
-          title="Worktree location"
-          description="Where Git worktrees are stored on this computer."
+          title={t('settings.code.worktreeLocation')}
+          description={t('settings.code.whereGitWorktreesAreStored')}
           control={
-            <Select<Code['worktreeLocation']> width={190} value={c.worktreeLocation} aria-label="Worktree location" onChange={(v) => ctx.patch('code.worktreeLocation', v)}
-              options={[{ value: 'inside', label: 'Inside project' }, { value: 'home', label: 'Home folder' }]} />
+            <Select<Code['worktreeLocation']> width={190} value={c.worktreeLocation} aria-label={t('settings.code.worktreeLocation')} onChange={(v) => ctx.patch('code.worktreeLocation', v)}
+              options={[{ value: 'inside', label: t('settings.code.worktreeInside') }, { value: 'home', label: t('settings.code.worktreeHome') }]} />
           }
         />
         <SRow
-          title="Sandbox"
+          title={t('settings.code.sandbox')}
           kw="seatbelt sandbox writes network dangerouslyDisableSandbox isolated"
-          description="Run shell commands in a macOS Seatbelt sandbox. Sandbox confines writes to the workspace and temp folders; Strict also blocks network access. A command that needs to escape the sandbox asks with dangerouslyDisableSandbox, and Nimbus asks you for approval first."
+          description={t('settings.code.runShellCommandsInA')}
           control={
-            <Select<Code['sandbox']> width={210} value={c.sandbox} aria-label="Sandbox" onChange={(v) => ctx.patch('code.sandbox', v)}
-              options={[{ value: 'off', label: 'Off' }, { value: 'sandbox', label: 'Sandbox' }, { value: 'strict', label: 'Strict' }]} />
+            <Select<Code['sandbox']> width={210} value={c.sandbox} aria-label={t('settings.code.sandbox')} onChange={(v) => ctx.patch('code.sandbox', v)}
+              options={[{ value: 'off', label: t('settings.code.sandboxOff') }, { value: 'sandbox', label: t('settings.code.sandboxNormal') }, { value: 'strict', label: t('settings.code.sandboxStrict') }]} />
           }
         />
         <SRow
-          title="Trusted folders"
-          description={c.trustedFolders.length ? c.trustedFolders.length + (c.trustedFolders.length === 1 ? ' folder' : ' folders') + ' Nimbus can use without asking in Auto mode.' : 'Folders Nimbus can use without asking in Auto mode.'}
-          control={<Button onClick={() => setTrusted(true)}>Manage</Button>}
+          title={t('settings.code.trustedFolders')}
+          description={c.trustedFolders.length ? (c.trustedFolders.length === 1 ? t('settings.code.trustedFoldersCountOne', { count: c.trustedFolders.length }) : t('settings.code.trustedFoldersCountMany', { count: c.trustedFolders.length })) : t('settings.code.trustedFoldersNone')}
+          control={<Button onClick={() => setTrusted(true)}>{t('settings.code.manage')}</Button>}
         />
         <SRow
-          title="Buddy webhook"
+          title={t('settings.code.buddyWebhook')}
           kw="webhook desk device notifier events post"
-          description="POST session events (started/finished/needs input) to this URL — for desk devices/notifiers. Empty = off."
-          control={<DText className="st-w-260" mono value={c.buddyWebhook} placeholder="https://…" aria-label="Buddy webhook" onCommit={(v) => ctx.patch('code.buddyWebhook', v.trim())} />}
+          description={t('settings.code.postSessionEventsStartedFinished')}
+          control={<DText className="st-w-260" mono value={c.buddyWebhook} placeholder={t('settings.code.webhookPlaceholder')} aria-label={t('settings.code.buddyWebhook')} onCommit={(v) => ctx.patch('code.buddyWebhook', v.trim())} />}
         />
       </Section>
 
       <SshHostsSection ctx={ctx} />
 
-      <Section title="Sleep">
-        <SRow title="Keep computer awake while Nimbus works" badge={L} description="Stop your computer from sleeping while a Code session runs. Closing the lid still puts it to sleep." control={<Toggle checked={c.keepAwake} label="Keep computer awake" onChange={tg('keepAwake')} />} />
-        <SRow indent={1} disabled={!c.keepAwake} title="Keep awake on battery power" control={<Toggle checked={c.keepAwakeOnBattery} disabled={!c.keepAwake} label="Keep awake on battery power" onChange={tg('keepAwakeOnBattery')} />} />
+      <Section title={t('settings.code.sleep')}>
+        <SRow title={t('settings.code.keepComputerAwakeWhileNimbus')} badge={L} description={t('settings.code.stopYourComputerFromSleeping')} control={<Toggle checked={c.keepAwake} label={t('settings.code.keepComputerAwake')} onChange={tg('keepAwake')} />} />
+        <SRow indent={1} disabled={!c.keepAwake} title={t('settings.code.keepAwakeOnBatteryPower')} control={<Toggle checked={c.keepAwakeOnBattery} disabled={!c.keepAwake} label={t('settings.code.keepAwakeOnBatteryPower')} onChange={tg('keepAwakeOnBattery')} />} />
       </Section>
 
       <HooksSection ctx={ctx} />
@@ -379,18 +381,18 @@ export function CodePage({ ctx }: { ctx: PageCtx }) {
       <AllowedSitesModal open={sites} onClose={() => setSites(false)} ctx={ctx} />
       <ConfirmDialog
         open={askImport}
-        title="Import from Claude?"
-        description="Import MCP servers and hooks from your Claude configs? Existing entries are kept; duplicates are skipped."
-        confirmLabel="Import"
+        title={t('settings.code.importFromClaude2')}
+        description={t('settings.code.importMcpServersAndHooks')}
+        confirmLabel={t('settings.code.importLabel')}
         onCancel={() => setAskImport(false)}
         onConfirm={() => { if (!importing) void doImport() }}
       />
       <ConfirmDialog
         open={askBypass}
         danger
-        title="Allow bypass permissions mode?"
-        description="In this mode Nimbus can run commands and change files without asking. A mistake or a malicious web page could delete data. You can turn it off any time."
-        confirmLabel="Allow"
+        title={t('settings.code.allowBypassPermissionsMode2')}
+        description={t('settings.code.inThisModeNimbusCan')}
+        confirmLabel={t('settings.code.allow')}
         onCancel={() => setAskBypass(false)}
         onConfirm={() => { ctx.patch('code.bypassPermissions', true); setAskBypass(false) }}
       />
