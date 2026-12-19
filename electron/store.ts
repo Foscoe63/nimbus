@@ -1,5 +1,5 @@
 import { app, safeStorage } from 'electron'
-import { promises as fs, readFileSync, unlinkSync } from 'fs'
+import { existsSync, promises as fs, readFileSync, unlinkSync } from 'fs'
 import path from 'path'
 import { DEFAULT_CONFIG, mergeConfig } from '../shared/defaults'
 import type { AppConfig, Conversation, Project, ProviderConfig } from '../shared/types'
@@ -20,17 +20,29 @@ async function backupFile(file: string): Promise<void> {
 
 // ---- secret encryption at rest (Electron safeStorage / macOS Keychain) ----
 const ENC_PREFIX = 'enc:v1:'
+/** True only when Electron safeStorage works AND a real login keychain exists for this HOME.
+ *  Avoiding safeStorage in keychain-less environments (isolated test HOMEs, CI) prevents the
+ *  macOS "A keychain cannot be found to store 'nimbus key'" prompt. */
+export function safeStorageUsable(): boolean {
+  try {
+    if (!safeStorage.isEncryptionAvailable()) return false
+    if (process.platform !== 'darwin') return true
+    const home = process.env.HOME || ''
+    if (!home) return false
+    return existsSync(path.join(home, 'Library', 'Keychains', 'login.keychain-db'))
+  } catch { return false }
+}
 export function encryptSecret(v: string): string {
   if (!v || v.startsWith(ENC_PREFIX)) return v
   try {
-    if (!safeStorage.isEncryptionAvailable()) return v
+    if (!safeStorageUsable()) return v
     return ENC_PREFIX + safeStorage.encryptString(v).toString('base64')
   } catch { return v }
 }
 export function decryptSecret(v: string): string {
   if (!v || !v.startsWith(ENC_PREFIX)) return v
   try {
-    if (!safeStorage.isEncryptionAvailable()) return ''
+    if (!safeStorageUsable()) return ''
     return safeStorage.decryptString(Buffer.from(v.slice(ENC_PREFIX.length), 'base64'))
   } catch { return '' }
 }

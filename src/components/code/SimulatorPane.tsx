@@ -238,18 +238,18 @@ export function SimulatorPane({ active, enabled, onOpenSettings, androidEnabled 
       setBusy('create')
       try {
         const created = await deviceApi.simCreate({ name, deviceType: newType, runtime: newRuntime })
-        toast({ title: 'Simulator created', body: created.name + ' \u00b7 ' + created.udid, kind: 'success', duration: 2500 })
+        toast({ title: t('code.sim.simulatorCreated'), body: created.name + ' \u00b7 ' + created.udid, kind: 'success', duration: 2500 })
         setNewName('')
         await load()
         setUdid(created.udid)
       } catch (e) {
-        toast({ title: 'Could not create simulator', body: errText(e), kind: 'error' })
+        toast({ title: t('code.sim.simulatorCreateFailed'), body: errText(e), kind: 'error' })
       } finally { setBusy(null) }
     })()
   }
   const deleteSim = (): void => {
     if (!device) return
-    void act('delete', async () => { await deviceApi.simDelete(device.udid) }, 'Simulator deleted')
+    void act('delete', async () => { await deviceApi.simDelete(device.udid) }, t('code.sim.simulatorDeleted'))
   }
 
   const tabs = (
@@ -333,7 +333,7 @@ export function SimulatorPane({ active, enabled, onOpenSettings, androidEnabled 
           <Button size="sm" icon={<Play size={12} />} loading={busy === 'boot'} disabled={!device || booted || device.state === 'Booting' || busy !== null} onClick={() => device && void act('boot', () => api.simBoot(device.udid))}>{t('code.sim.boot')}</Button>
           <Button size="sm" icon={<Power size={12} />} loading={busy === 'shutdown'} disabled={!device || !booted || busy !== null} onClick={() => device && void act('shutdown', () => api.simShutdown(device.udid))}>{t('code.sim.shutdown')}</Button>
           <Button size="sm" variant="ghost" icon={<Trash2 size={12} />} disabled={!device || booted || busy !== null} onClick={() => setConfirmErase(true)} title={booted ? t('code.sim.eraseNeedsShutdown') : t('code.sim.eraseTitle')}>{t('code.sim.erase')}</Button>
-          <Button size="sm" variant="ghost" icon={<Trash2 size={12} />} disabled={!device || booted || busy !== null} onClick={() => setConfirmDelete(true)} title={booted ? 'Shut down the simulator before deleting it' : 'Delete this simulator device'}>{'Delete'}</Button>
+          <Button size="sm" variant="ghost" icon={<Trash2 size={12} />} disabled={!device || booted || busy !== null} onClick={() => setConfirmDelete(true)} title={booted ? t('code.sim.deleteTitleShutdown') : t('code.sim.deleteTitle')}>{t('code.sim.delete')}</Button>
           {device && <Badge variant={badgeVariant} size="sm">{device.state}</Badge>}
           <span className="cd-sim-live">
             <Toggle checked={live} onChange={setLive} disabled={!booted} label={t('code.sim.live')} aria-label={t('code.sim.livePreviewAria')} />
@@ -418,7 +418,7 @@ export function SimulatorPane({ active, enabled, onOpenSettings, androidEnabled 
         <div className="cd-dev-section">
           <div className="cd-dev-section-title">{t('code.sim.inspectUiSection')}</div>
           <div className="cd-dev-kv">
-            <span>Bridge:</span>
+            <span>{t('code.sim.bridgeLabel')}</span>
             <code>{idbStatus ? (idbStatus.bridge === 'idb' ? 'idb' + (idbStatus.idbVersion ? ' (' + idbStatus.idbVersion + ')' : '') : 'nimbus-sim helper') : 'nimbus-sim helper'}</code>
             {idbStatus && <span className="cd-dev-hint">{idbStatus.detail}</span>}
           </div>
@@ -431,7 +431,7 @@ export function SimulatorPane({ active, enabled, onOpenSettings, androidEnabled 
             <details className="cd-dev-panel">
               <summary>{t('code.sim.ocrSummary', { lines: uiInfo.lines.length, width: uiInfo.width, height: uiInfo.height, engine: uiInfo.ocrEngine })}{uiInfo.currentApp ? ' · ' + uiInfo.currentApp : ''}{uiInfo.bridge ? ' · bridge: ' + uiInfo.bridge : ''}</summary>
               <div className="cd-dev-kv">{t('code.sim.appearanceLabel')} <code>{uiInfo.appearance || t('code.sim.unknown')}</code>{uiInfo.contentSize ? <> · {t('code.sim.contentSize')} <code>{uiInfo.contentSize}</code></> : null}</div>
-              <div className="cd-dev-kv">Bridge: <code>{uiInfo.bridge === 'idb' ? 'idb' : 'nimbus-sim helper'}</code></div>
+              <div className="cd-dev-kv">{t('code.sim.bridgeLabel')} <code>{uiInfo.bridge === 'idb' ? 'idb' : 'nimbus-sim helper'}</code></div>
               {uiInfo.lines.length > 0 ? (
                 <div className="cd-dev-ocr-list">
                   {uiInfo.lines.map((l, i) => (
@@ -477,17 +477,17 @@ export function SimulatorPane({ active, enabled, onOpenSettings, androidEnabled 
         </div>
 
         <div className="cd-dev-section">
-          <div className="cd-dev-section-title">Simulators</div>
-          <p className="cd-dev-hint">Create a new simulator device (simctl create) or delete the selected shutdown device. Names may use letters, digits, spaces and . _ ( ) + - (max 64 chars).</p>
+          <div className="cd-dev-section-title">{t('code.sim.simulators')}</div>
+          <p className="cd-dev-hint">{t('code.sim.simulatorsDesc')}</p>
           <div className="cd-dev-row">
-            <input className="cd-dev-input" value={newName} placeholder="New simulator name (e.g. Nimbus iPhone 17)" aria-label="New simulator name" spellCheck={false} onChange={(e) => setNewName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && newName.trim() && newType && newRuntime && busy === null) createSim() }} />
+            <input className="cd-dev-input" value={newName} placeholder={t('code.sim.newSimNamePlaceholder')} aria-label={t('code.sim.newSimNameAria')} spellCheck={false} onChange={(e) => setNewName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && newName.trim() && newType && newRuntime && busy === null) createSim() }} />
           </div>
           <div className="cd-dev-row">
             <Select
               variant="field"
               size="sm"
-              aria-label="New simulator device type"
-              placeholder={deviceTypes.length ? 'Device type' : 'No device types found'}
+              aria-label={t('code.sim.newSimDeviceTypeAria')}
+              placeholder={deviceTypes.length ? t('code.sim.deviceTypePlaceholder') : t('code.sim.noDeviceTypesFound')}
               value={newType || null}
               options={deviceTypes.map((d) => ({ value: d.identifier, label: d.name, description: d.productFamily }))}
               onChange={(v) => setNewType(v)}
@@ -497,23 +497,23 @@ export function SimulatorPane({ active, enabled, onOpenSettings, androidEnabled 
             <Select
               variant="field"
               size="sm"
-              aria-label="New simulator runtime"
-              placeholder={runtimes.length ? 'Runtime' : 'No runtimes found'}
+              aria-label={t('code.sim.newSimRuntimeAria')}
+              placeholder={runtimes.length ? t('code.sim.runtimePlaceholder') : t('code.sim.noRuntimesFound')}
               value={newRuntime || null}
               options={runtimes.map((r) => ({ value: r.identifier, label: r.name, description: r.version ? 'iOS ' + r.version : r.identifier }))}
               onChange={(v) => setNewRuntime(v)}
               disabled={!runtimes.length || busy !== null}
             />
-            <Button size="sm" icon={<Plus size={12} />} loading={busy === 'create'} disabled={!newName.trim() || !newType || !newRuntime || busy !== null} onClick={createSim}>{'Create'}</Button>
+            <Button size="sm" icon={<Plus size={12} />} loading={busy === 'create'} disabled={!newName.trim() || !newType || !newRuntime || busy !== null} onClick={createSim}>{t('code.sim.create')}</Button>
           </div>
-          {runtimes.length === 0 && <p className="cd-dev-hint">No available simulator runtimes found. Install an iOS Simulator runtime in Xcode \u203a Settings \u203a Components.</p>}
+          {runtimes.length === 0 && <p className="cd-dev-hint">{t('code.sim.noRuntimesHint')}</p>}
         </div>
 
         <ConfirmDialog
           open={confirmDelete}
-          title={'Delete simulator "' + (device?.name || '') + '"?'}
-          description="This permanently removes the simulator device and all of its apps and data. It cannot be undone."
-          confirmLabel="Delete simulator"
+          title={t('code.sim.deleteSimTitle', { name: device?.name || '' })}
+          description={t('code.sim.deleteSimDesc')}
+          confirmLabel={t('code.sim.deleteSimConfirm')}
           danger
           onCancel={() => setConfirmDelete(false)}
           onConfirm={() => { setConfirmDelete(false); deleteSim() }}

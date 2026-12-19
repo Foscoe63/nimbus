@@ -9,7 +9,7 @@ export type { LocaleCode } from './catalogs'
 
 export type TFunction = (key: string, params?: Record<string, string | number>) => string
 
-export const SUPPORTED_LOCALES: LocaleCode[] = ['en', 'de', 'es', 'fr', 'ja', 'zh', 'it', 'pt', 'ko', 'ru']
+export const SUPPORTED_LOCALES: LocaleCode[] = ['en', 'de', 'es', 'fr', 'ja', 'zh', 'it', 'pt', 'ko', 'ru', 'ar', 'he', 'nl', 'pl', 'tr', 'uk']
 
 /** Base language subtags that are written right-to-left. */
 export const RTL_LOCALES: ReadonlySet<string> = new Set(['ar', 'he', 'fa', 'ur'])

@@ -120,7 +120,7 @@ export function AppearancePage({ ctx }: { ctx: PageCtx }) {
           description={t('appearance.language.description')}
           control={
             <Select variant="plain" value={config.desktop.locale || ''} aria-label={t('appearance.language')} onChange={(v) => ctx.patch('desktop.locale', v)}
-              options={[{ value: '', label: t('appearance.language.system') }, { value: 'en', label: 'English' }, { value: 'de', label: 'Deutsch' }, { value: 'es', label: 'Español' }, { value: 'fr', label: 'Français' }, { value: 'it', label: 'Italiano' }, { value: 'pt', label: 'Português (Brasil)' }, { value: 'ja', label: '日本語' }, { value: 'ko', label: '한국어' }, { value: 'ru', label: 'Русский' }, { value: 'zh', label: '中文' }]} />
+              options={[{ value: '', label: t('appearance.language.system') }, { value: 'en', label: 'English' }, { value: 'de', label: 'Deutsch' }, { value: 'es', label: 'Español' }, { value: 'fr', label: 'Français' }, { value: 'it', label: 'Italiano' }, { value: 'pt', label: 'Português (Brasil)' }, { value: 'ja', label: '日本語' }, { value: 'ko', label: '한국어' }, { value: 'ru', label: 'Русский' }, { value: 'zh', label: '中文' }, { value: 'ar', label: 'العربية' }, { value: 'he', label: 'עברית' }, { value: 'nl', label: 'Nederlands' }, { value: 'pl', label: 'Polski' }, { value: 'tr', label: 'Türkçe' }, { value: 'uk', label: 'Українська' }]} />
           }
         />
         <SRow

@@ -673,3 +673,36 @@ All seven Suggested next pass items implemented across eight parallel lanes, int
 - 37 new hardcoded strings in device setup UI (AndroidPane/SimulatorPane) need extraction; new keys added in this pass fall back to English in non-English locales, and new RTL/extra locales (ar/he/nl/pl/tr/uk/etc.) plus their translations remain follow-up.
 - Live verification still unavailable on this machine for: Android SDK download/sdkmanager/emulator/AVD boot, real idb-backed simulator AX/gestures (idb not installed; no Simulator running/Accessibility), real Accessibility-driven computer AX actions, live provider sample()/artifact AI call with configured model, real Chrome extension/native host flow, real GitHub/Office365 accounts.
 - Source built with connectors.ts comment/env cleanup after notarized build (no functional difference; installed asar hash above is the verified build).
+## 49. Final follow-up: full translations/16 locales, live verification, v0.14.0 release (2026-12-19)
+
+**i18n completion**
+- Extracted the remaining 37 device-setup strings (AndroidPane/SimulatorPane); scripts/test-i18n-coverage.mjs reports 0 remaining hardcoded strings in 0 files (85 scanned).
+- Added six locale codes: ar (Arabic), he (Hebrew), nl (Dutch), pl (Polish), tr (Turkish), uk (Ukrainian) -> 16 locales total. All 2,478 English keys translated for the six new locales and the newly extracted keys translated for the existing nine non-English locales (0 placeholder mismatches; 3 plural-suffix keys left English: settings.alwaysAllow.pluralSuffix for ko/tr/uk where "s" is harmless/no-op).
+- Native labels added to Appearance; RTL metadata/CSS applies to ar/he; menuCatalogs in electron/services/i18n.ts updated with translated menu entries for new locales; catalog/menu parity tests pass for all 16.
+- Package version bumped to 0.14.0 (package.json/package-lock, README badges).
+
+**Keychain popup fix**
+- Electron safeStorage was invoked during isolated smoke tests that used a temporary HOME lacking a login keychain, triggering the macOS "A keychain cannot be found to store 'nimbus key'" prompt (unrelated to the nimbus-notary notarytool profile). Added safeStorageUsable() guard in store.ts (and google.ts) that checks for a real login keychain before safeStorage; smoke tests no longer use a temporary HOME.
+
+**Device detection**
+- Android SDK detection now also checks Homebrew cask paths (/opt/homebrew/share/android-commandlinetools, /usr/local/..., android-sdk paths) with source label homebrew-cask; installed build auto-detects the Homebrew SDK without ANDROID_HOME.
+
+**Live verification completed on this machine**
+- Android: installed Android SDK command-line tools, platform-tools, emulator 37.3.10, system-images;android-35;google_apis;arm64-v8a; created AVD nimbus_live and booted headless (Android 15, 1080x2400). Packaged Nimbus (0.14.0) with real HOME + isolated user-data-dir reported androidSdkStatus ready via homebrew-cask, listed nimbus_live/emulator-5554, captured full PNG screenshot (1.8 MB data URL), executed androidTap, androidSwipe, androidText, androidKeyevent HOME, androidUiHierarchy (32 nodes, 2214-char tree, focus launcher activity), androidFocus. All succeeded with 0 page errors.
+- iOS Simulator: booted iPhone 17 (iOS 27.0); packaged app listed 11 devices, runtimes, captured screenshot, Vision OCR/UI tree (17 elements). Installed idb_companion 1.7.8 (facebook/fb tap) + fb-idb in temp venv; packaged app detected idb (bridge=idb, connected), ran idb AX describe-all (idb-ax, 14 elements), idb tap/swipe/type all succeeded live. simKey still fell back to nimbus-sim helper and refused because Accessibility permission is not granted to this shell/app (TCC cannot be granted programmatically).
+- GitHub connector live via gh auth token (read-only): get_authenticated_user returned Foscoe63; search_repositories returned 987 results (read-only tool list 49 tools); list_notifications returned 3 notifications.
+- Artifact sample() live end-to-end against a local OpenAI-compatible mock provider configured in isolated Nimbus: streamed "Hello from mock artifact AI" with delta events + done(0 errors), verifying provider resolution, SSE streaming, event delivery and IPC path. No real external model/API key is configured on this machine.
+- Watch HUD live: watchHudShow creates the second nimbus-ui://app/index.html?view=watch-hud renderer target (sandboxed) with 0 page errors.
+- Packaged smoke (0.14.0): Arabic locale applied (html lang=ar, dir=rtl, Arabic sidebar strings, computed direction rtl), no keychain dialogs/errors, CSP active, renderer --enable-sandbox, artifact runtime/project APIs present.
+
+**Remaining external blockers (cannot be completed without user/third-party context)**
+- real Chrome extension flow: no Chrome/Chromium browser is installed on this machine.
+- real Office365 Graph calls: no Microsoft tenant/client credentials or signed-in account; mock tests (104 checks) cover the server.
+- real computer-use AX click/tree actions: Accessibility TCC permission is not granted to this environment (helper correctly refuses); safe to grant manually in System Settings > Privacy & Security > Accessibility.
+- real external LLM provider sample(): no local model server or API key configured; verified with a local OpenAI-compatible mock provider through Nimbus's real provider path.
+
+**v0.14.0 build/release**
+- NOTARIZE_REQUIRED=1 NOTARY_PROFILE=nimbus-notary npm run dist: submission a1717100-24f1-4fc9-bfaa-7ceaf563ed1a Accepted; stapled; Gatekeeper accepted.
+- verify:release passes fuses + no source maps + signature + notarization + feed/assets.
+- Installed dist/mac-arm64/Nimbus.app over /Applications/Nimbus.app (0.14.0; app.asar sha256 5b34076ce9f8042d0c8ea778d9f19faa36ee23328d96d3facaa43a602564d6e8); 10 helpers bundled.
+- GitHub release v0.14.0 published as latest with Nimbus-0.14.0-arm64-mac.zip, blockmap, latest-mac.yml, sha256.

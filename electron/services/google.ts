@@ -13,7 +13,7 @@ import {
   LOOPBACK_PORT, LOOPBACK_REDIRECT_URI, migrateLegacyTokenStore, pkcePair, revokeToken, scopesFor,
   setCredential, type GoogleTokenStore
 } from '../agent/google'
-import { getConfigSync } from '../store'
+import { getConfigSync, safeStorageUsable } from '../store'
 import { log } from './log'
 
 export { LOOPBACK_PORT, LOOPBACK_REDIRECT_URI }
@@ -22,13 +22,13 @@ function tokensFile(): string { return path.join(app.getPath('userData'), 'googl
 const TOK_ENC = 'enc:v1:'
 function encodeTokens(store: GoogleTokenStore): string {
   const raw = JSON.stringify(store)
-  try { if (safeStorage.isEncryptionAvailable()) return JSON.stringify({ [TOK_ENC]: safeStorage.encryptString(raw).toString('base64') }) } catch { /* plaintext fallback */ }
+  try { if (safeStorageUsable()) return JSON.stringify({ [TOK_ENC]: safeStorage.encryptString(raw).toString('base64') }) } catch { /* plaintext fallback */ }
   return raw
 }
 function decodeTokens(text: string): GoogleTokenStore {
   const parsed = JSON.parse(text)
   if (parsed && typeof parsed[TOK_ENC] === 'string') {
-    if (!safeStorage.isEncryptionAvailable()) return {}
+    if (!safeStorageUsable()) return {}
     return JSON.parse(safeStorage.decryptString(Buffer.from(parsed[TOK_ENC], 'base64')))
   }
   return parsed

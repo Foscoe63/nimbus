@@ -232,6 +232,10 @@ export function sdkRootCandidates(): string[] {
   if (rec && rec.sdkRoot && typeof rec.sdkRoot === 'string') out.push(path.resolve(rec.sdkRoot))
   out.push(path.join(os.homedir(), 'Library', 'Android', 'sdk'))
   out.push(path.join(os.homedir(), 'Android', 'Sdk'))
+  out.push('/opt/homebrew/share/android-commandlinetools')
+  out.push('/usr/local/share/android-commandlinetools')
+  out.push('/opt/homebrew/share/android-sdk')
+  out.push('/usr/local/share/android-sdk')
   return out.filter((p, i, a) => !!p && a.indexOf(p) === i)
 }
 
@@ -241,6 +245,8 @@ function sdkRootSource(root: string): string {
   const rec = readAndroidSetupRecord()
   if (rec && rec.sdkRoot && path.resolve(rec.sdkRoot) === root) return 'setup-record'
   if (root === path.join(os.homedir(), 'Library', 'Android', 'sdk') || root === path.join(os.homedir(), 'Android', 'Sdk')) return 'default'
+  if (root === '/opt/homebrew/share/android-commandlinetools' || root === '/usr/local/share/android-commandlinetools') return 'homebrew-cask'
+  if (root === '/opt/homebrew/share/android-sdk' || root === '/usr/local/share/android-sdk') return 'homebrew'
   return 'existing'
 }
 
