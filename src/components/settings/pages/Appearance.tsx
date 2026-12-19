@@ -116,11 +116,11 @@ export function AppearancePage({ ctx }: { ctx: PageCtx }) {
         />
         <SRow
           title={t('appearance.language')}
-          kw="language locale english german spanish french japanese chinese i18n"
+          kw="language locale english german spanish french italian portuguese japanese korean russian chinese i18n"
           description={t('appearance.language.description')}
           control={
             <Select variant="plain" value={config.desktop.locale || ''} aria-label={t('appearance.language')} onChange={(v) => ctx.patch('desktop.locale', v)}
-              options={[{ value: '', label: t('appearance.language.system') }, { value: 'en', label: 'English' }, { value: 'de', label: 'Deutsch' }, { value: 'es', label: 'Español' }, { value: 'fr', label: 'Français' }, { value: 'ja', label: '日本語' }, { value: 'zh', label: '中文' }]} />
+              options={[{ value: '', label: t('appearance.language.system') }, { value: 'en', label: 'English' }, { value: 'de', label: 'Deutsch' }, { value: 'es', label: 'Español' }, { value: 'fr', label: 'Français' }, { value: 'it', label: 'Italiano' }, { value: 'pt', label: 'Português (Brasil)' }, { value: 'ja', label: '日本語' }, { value: 'ko', label: '한국어' }, { value: 'ru', label: 'Русский' }, { value: 'zh', label: '中文' }]} />
           }
         />
         <SRow

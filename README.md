@@ -10,7 +10,7 @@
 [![Electron](https://img.shields.io/badge/Electron-45-47848F?logo=electron&logoColor=white)](https://www.electronjs.org/)
 [![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)](https://react.dev/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-7-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
-[![Version](https://img.shields.io/badge/version-0.12.0-blue)](#)
+[![Version](https://img.shields.io/badge/version-0.13.0-blue)](#)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 </div>
@@ -103,6 +103,22 @@ Mods are small sandboxed programs — panels, status bars, slash commands, and p
 - **Security & storage:** provider keys, Google OAuth tokens and MCP secrets are encrypted at rest with macOS Keychain via Electron safeStorage; hardened-runtime entitlements and Info.plist usage strings are configured; signed builds use Developer ID (notarization requires `NOTARY_PROFILE` or App Store Connect credentials).
 
 ---
+
+## 🛡️ Hardening & depth (2026-12-19)
+
+- Renderer windows run sandboxed with a strict production CSP; Markdown HTML is sanitized; permissions are denied by default.
+- Real Chrome control is opt-in and asks per site; desktop extensions (.dxt/.mcpb) show a consent + configuration sheet and are never silently installed.
+- RunCode and browser_repl run in a restricted guest process (no network, no filesystem writes or home/cache reads); Bash sandbox protects credential stores.
+- `browser_repl` gives the agent a persistent Playwright-style browser API and can surface its tab in the visible Browser pane; interactive artifacts get a persistent DB/history, permissioned `data/` files, messages to Claude, downloads, and Studio editors gained layouts, layers, undo/redo and alignment.
+- Document skills now include bundled scripts/validators for Word, PowerPoint, Excel, PDF and design systems; PDF reading falls back to on-device Vision OCR; dictation falls back to macOS on-device Speech; three Finder services and real Option double-tap are installed.
+- Builds ship compiled Swift helpers under Resources/helpers, and `verify:release` checks Developer ID, notarization staple and Gatekeeper acceptance (notarization credentials required).
+- Code mode has a real multipane workspace (split up/down/left/right, drag-resize, move/focus/close panes, per-window persisted layouts, sidebar collapse, keyboard shortcuts) plus agent tools `open_session_in`, `close_split`, `set_sidebar_collapsed`, `get_window_layout`, `focus_pane` and `move_pane` with safety refusals.
+- iOS Simulator control gained CGEvent tap/swipe/long-press/pinch/type/key gestures, Vision OCR UI inspection, app containers/push/appearance/status bar, and xcodebuild build-run; Android gained adb gestures/text/keyevents, UIAutomator hierarchy inspection, app list/focus, Gradle build-run, and guarded AVD create/delete with per-action consent.
+- GitHub and Office 365 MCP connectors ship as dependency-free bundled servers (`nimbus:github`, `nimbus:office365`) with token/device-code auth; presets are ready to configure and enable.
+- The UI is localized in 10 languages (English, German, Spanish, French, Italian, Portuguese, Japanese, Korean, Russian, Chinese) with 1,452 extracted chat/code/plugins/mods/dialog keys and live locale switching.
+- Conversations are stored per-session with an index and one-time legacy migration; file search, chat FTS indexing, Office/EPUB extraction, and git status/diff run in worker threads; heavy PDF/OCR work stays in helper processes.
+- Watch-record teach flow captures a screen/OCR/pointer/keyboard/voice timeline with a native event-tap helper, review/trim UI, thumbnails, narration notes and skill generation; the helper redacts input during secure input.
+- Artifacts load bundled offline Chart.js, Grid.js, Mermaid and Inter/JetBrains Mono/Source Serif 4 fonts from a local `nimbus-artifact://` scheme; standalone HTML export inlines only the libraries/fonts used. Workers, connectors, artifact libs and helpers are all shipped under Resources.
 
 ## 🔌 Providers
 

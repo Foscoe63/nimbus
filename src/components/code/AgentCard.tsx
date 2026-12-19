@@ -7,6 +7,8 @@ import type { SubagentState, SubItem } from './useAgentRun'
 import { ToolLine, type ViewLevel } from './ToolLine'
 import { ToolGroup } from '../chat/ToolGroup'
 import { clip, fmtDuration, fmtTokens, str } from './util'
+import { getT } from '../../lib/i18n'
+import { useT } from '../../lib/i18n/useT'
 
 function typeIcon(t: string) {
   const p = { size: 15, strokeWidth: 1.9 }
@@ -34,7 +36,7 @@ function liveFromCall(call: ToolCall): SubagentState {
   const i = call.input || {}
   const done = call.status === 'done' || call.status === 'error' || call.status === 'denied'
   return {
-    id: call.id, agentType: str(i.subagent_type) || 'general-purpose', description: str(i.description) || 'Subagent', name: str(i.name) || undefined,
+    id: call.id, agentType: str(i.subagent_type) || 'general-purpose', description: str(i.description) || getT()('code.agent.subagent'), name: str(i.name) || undefined,
     model: str(i.model) || undefined, background: !!i.run_in_background, startedAt: call.startedAt || 0,
     status: call.status === 'error' || call.status === 'denied' ? 'error' : done ? 'done' : 'running', items: [], result: call.output, durationMs: call.durationMs, toolCount: 0, finished: done
   }
@@ -65,12 +67,13 @@ export function NestedTranscript({ items, view, cwd, onOpenPreview }: { items: S
 }
 
 export function Thinking({ text, defaultOpen = false }: { text: string; defaultOpen?: boolean }) {
+  const t = useT()
   const [open, setOpen] = useState(defaultOpen)
   if (!text.trim()) return null
   return (
     <div className={'cd-think' + (open ? ' is-open' : '')}>
       <button type="button" className="cd-think-head" onClick={() => setOpen(!open)} aria-expanded={open}>
-        <Brain size={13} /> <span>Thinking</span>
+        <Brain size={13} /> <span>{t('code.agent.thinking')}</span>
         {!open && <span className="cd-think-peek">{clip(text.replace(/\s+/g, ' ').trim(), 90)}</span>}
         <ChevronRight size={13} className="cd-tl-chev" />
       </button>
@@ -80,6 +83,7 @@ export function Thinking({ text, defaultOpen = false }: { text: string; defaultO
 }
 
 export function AgentCard({ call, sub, view, cwd, onStop, onOpenPreview }: { call: ToolCall; sub?: SubagentState | null; view: ViewLevel; cwd?: string; onStop?: (id: string) => void; onOpenPreview?: (path: string) => void }) {
+  const t = useT()
   const s = sub ?? subFromCall(call) ?? liveFromCall(call)
   const [open, setOpen] = useState<boolean | null>(null)
   const expanded = open ?? view === 'verbose'
@@ -99,12 +103,12 @@ export function AgentCard({ call, sub, view, cwd, onStop, onOpenPreview }: { cal
             <span className="cd-agent-meta">
               <span className="cd-chip">{s.agentType}</span>
               {s.model && <span className="cd-chip is-soft">{s.model}</span>}
-              {s.background && <Badge variant="accent" size="sm">background</Badge>}
-              {s.isolation === 'worktree' && <span className="cd-chip is-soft">worktree</span>}
-              {s.toolCount > 0 && <span>{s.toolCount} tool {s.toolCount === 1 ? 'call' : 'calls'}</span>}
+              {s.background && <Badge variant="accent" size="sm">{t('code.agent.background')}</Badge>}
+              {s.isolation === 'worktree' && <span className="cd-chip is-soft">{t('code.agent.worktree')}</span>}
+              {s.toolCount > 0 && <span>{s.toolCount === 1 ? t('code.agent.toolCall', { count: s.toolCount }) : t('code.agent.toolCalls', { count: s.toolCount })}</span>}
               {s.durationMs != null && <span>{fmtDuration(s.durationMs)}</span>}
-              {tok > 0 && <span>{fmtTokens(tok)} tokens</span>}
-              {s.cacheReadTokens ? <span>{fmtTokens(s.cacheReadTokens)} cached</span> : null}
+              {tok > 0 && <span>{t('code.agent.tokens', { tokens: fmtTokens(tok) })}</span>}
+              {s.cacheReadTokens ? <span>{t('code.agent.cached', { tokens: fmtTokens(s.cacheReadTokens) })}</span> : null}
             </span>
           </span>
           <span className="cd-agent-status">
@@ -113,7 +117,7 @@ export function AgentCard({ call, sub, view, cwd, onStop, onOpenPreview }: { cal
           </span>
         </button>
         {running && onStop && (
-          <Button size="sm" variant="ghost" icon={<Square size={11} fill="currentColor" />} onClick={() => onStop(s.id)} aria-label={'Stop ' + s.description}>Stop</Button>
+          <Button size="sm" variant="ghost" icon={<Square size={11} fill="currentColor" />} onClick={() => onStop(s.id)} aria-label={t('code.agent.stopAria', { name: s.description })}>{t('code.agent.stop')}</Button>
         )}
       </div>
       {running && !expanded && last && (
@@ -124,11 +128,11 @@ export function AgentCard({ call, sub, view, cwd, onStop, onOpenPreview }: { cal
           {s.items.length > 0 ? <NestedTranscript items={s.items} view={view} cwd={cwd} onOpenPreview={onOpenPreview} /> : null}
           {result && (s.finished || !running) && (
             <div className="cd-agent-result">
-              <div className="cd-agent-result-label">Result</div>
+              <div className="cd-agent-result-label">{t('code.agent.result')}</div>
               <div className="cd-prose"><Markdown content={result} /></div>
             </div>
           )}
-          {!s.items.length && !result && <div className="cd-muted-line">Starting…</div>}
+          {!s.items.length && !result && <div className="cd-muted-line">{t('code.agent.starting')}</div>}
         </div>
       )}
     </div>

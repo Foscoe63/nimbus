@@ -25,6 +25,7 @@ export interface UpdaterDeps {
 }
 
 let getConfig: () => AppConfig = () => currentConfig()
+let periodicTimer: NodeJS.Timeout | null = null
 let status: UpdaterStatus = { state: 'idle' }
 let wired = false
 let initialized = false
@@ -91,6 +92,7 @@ function wire(): void {
   })
   autoUpdater.on('update-available', (info) => {
     setStatus({ state: 'available', version: info.version, percent: undefined, message: 'Version ' + info.version + ' is available.' })
+    if (desktopCfg().autoDownloadUpdates) void downloadUpdate()
   })
   autoUpdater.on('update-not-available', (info) => {
     setStatus({ state: 'not-available', version: info.version || app.getVersion(), percent: undefined, message: 'You are running the latest version' })
@@ -99,6 +101,7 @@ function wire(): void {
     setStatus({ state: 'downloading', percent: Math.round(info.percent) })
   })
   autoUpdater.on('update-downloaded', (event) => {
+    autoUpdater.autoInstallOnAppQuit = Boolean(desktopCfg().autoDownloadUpdates)
     setStatus({ state: 'downloaded', version: event.version, percent: 100, message: 'Version ' + event.version + ' has been downloaded and is ready to install.' })
   })
   autoUpdater.on('update-cancelled', () => {
@@ -122,6 +125,9 @@ export function initUpdater(deps?: UpdaterDeps): UpdaterStatus {
   try {
     if (desktopCfg().autoCheckUpdates && app.isPackaged) {
       setTimeout(() => { void checkForUpdatesNow() }, 6000)
+      if (periodicTimer) clearInterval(periodicTimer)
+      periodicTimer = setInterval(() => { void checkForUpdatesNow() }, 6 * 60 * 60 * 1000)
+      periodicTimer.unref?.()
     }
   } catch { /* config unreadable: no silent check */ }
   return getUpdaterStatus()

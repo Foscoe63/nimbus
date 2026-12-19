@@ -1,18 +1,10 @@
-export interface SlashCommand {
-  name: string
-  description: string
-  /** takes free text after the name (shows "/name " in the input when picked) */
-  arg?: string
-  /** only valid inside an existing session */
-  sessionOnly?: boolean
-  skill?: boolean
-  /** provided by an enabled mod */
-  mod?: boolean
-  run(arg: string): void
-}
+import { filterCommands, resolveSlashCommand, slashQuery, type SlashCommand } from '../../lib/slash'
+import { getT } from '../../lib/i18n'
+export type { SlashCommand }
+export { filterCommands, resolveSlashCommand, slashQuery }
 
 /** Display order mirrors the reference menu. */
-export const SLASH_META: Array<Omit<SlashCommand, 'run'>> = [
+export const SLASH_META = [
   { name: 'btw', description: 'Ask a quick side question without adding it to the session', arg: 'question', sessionOnly: true },
   { name: 'ultrareview', description: 'Review the working-tree changes with several parallel review agents', sessionOnly: true },
   { name: 'rewind', description: 'Go back to an earlier message and continue from there', sessionOnly: true },
@@ -28,12 +20,31 @@ export const SLASH_META: Array<Omit<SlashCommand, 'run'>> = [
   { name: 'plan', description: 'Toggle plan mode: explore and plan without changing anything' },
   { name: 'compact', description: 'Summarize older messages to free up context', sessionOnly: true },
   { name: 'clear', description: 'Clear this conversation and start a fresh context', sessionOnly: true }
-]
+] as const satisfies ReadonlyArray<Omit<SlashCommand, 'run'>>
 
-export function filterCommands(cmds: SlashCommand[], q: string): SlashCommand[] {
-  const s = q.toLowerCase()
-  if (!s) return cmds
-  const starts = cmds.filter((c) => c.name.toLowerCase().startsWith(s))
-  const incl = cmds.filter((c) => !c.name.toLowerCase().startsWith(s) && (c.name.toLowerCase().includes(s) || c.description.toLowerCase().includes(s)))
-  return [...starts, ...incl]
+export type CodeSlashName = (typeof SLASH_META)[number]['name']
+export type CodeSlashHandler = (arg: string) => void
+
+/**
+ * Build the complete built-in command list from SLASH_META and an exhaustive handler map.
+ * Adding a command to SLASH_META requires a handler in both Code screens at compile time.
+ * Extra commands (mods / skills) are appended after built-ins so built-ins always win name conflicts.
+ */
+export function buildSlashCommands(
+  handlers: Record<CodeSlashName, CodeSlashHandler>,
+  extra: readonly SlashCommand[] = []
+): SlashCommand[] {
+  const t = getT()
+  return [
+    ...SLASH_META.map((m): SlashCommand => {
+      const arg = 'arg' in m ? m.arg : undefined
+      return {
+        ...m,
+        description: t('code.slash.' + m.name + '.desc') || m.description,
+        arg: arg ? t('code.slash.' + m.name + '.arg') : undefined,
+        run: handlers[m.name]
+      }
+    }),
+    ...extra
+  ]
 }

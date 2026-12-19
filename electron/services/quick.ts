@@ -2,9 +2,10 @@
 import { app, BrowserWindow, globalShortcut, screen } from 'electron'
 import fs from 'fs'
 import type { AppConfig } from '../../shared/types'
-import { loadRenderer, preloadPath, backgroundFor, sendToMain } from './windows'
+import { loadRenderer, preloadPath, backgroundFor, sendToMain, markTrustedUi } from './windows'
 import { getConfigSync } from '../store'
 import { log } from './log'
+import { startOptionDoubleTap, stopOptionDoubleTap } from './globalInput'
 import { captureFrontFile } from './frontFile'
 import { capturePrimaryScreen } from './browserDriver'
 export async function captureQuickScreenshot(): Promise<string | null> { const s = await capturePrimaryScreen(); return s ? 'data:' + s.mime + ';base64,' + s.data : null }
@@ -41,8 +42,9 @@ function ensure(): BrowserWindow {
     hasShadow: true,
     transparent: true,
     backgroundColor: '#00000000',
-    webPreferences: { preload: preloadPath(), contextIsolation: true, nodeIntegration: false, sandbox: false }
+    webPreferences: { preload: preloadPath(), contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true }
   })
+  markTrustedUi(win)
   win.setAlwaysOnTop(true, 'floating')
   win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
   win.on('blur', () => { if (win && !win.isDestroyed() && win.isVisible()) win.hide() })
@@ -99,9 +101,7 @@ export function acceleratorFor(choice: AppConfig['desktop']['quickShortcut']): s
   }
 }
 
-export function syncQuickShortcut(cfg: AppConfig): void {
-  const acc = acceleratorFor(cfg.desktop.quickShortcut)
-  if (acc === registered) return
+function registerFallback(acc: string): void {
   if (registered) { try { globalShortcut.unregister(registered) } catch { /* ignore */ } registered = '' }
   if (!acc) return
   try {
@@ -112,7 +112,29 @@ export function syncQuickShortcut(cfg: AppConfig): void {
   }
 }
 
+export function syncQuickShortcut(cfg: AppConfig): void {
+  const choice = cfg.desktop.quickShortcut
+  const acc = acceleratorFor(choice)
+  if (choice === 'option-twice' && process.platform === 'darwin') {
+    // Prefer the real Option double-tap via a native event tap. If Accessibility is not granted,
+    // fall back to Alt+Space so Quick Entry still works.
+    stopOptionDoubleTap()
+    void startOptionDoubleTap(() => toggleQuick()).then((ok) => {
+      if (ok) {
+        if (registered) { try { globalShortcut.unregister(registered) } catch { /* ignore */ } registered = '' }
+      } else {
+        registerFallback('Alt+Space')
+      }
+    })
+    return
+  }
+  stopOptionDoubleTap()
+  if (acc === registered) return
+  registerFallback(acc)
+}
+
 export function disposeQuick(): void {
+  stopOptionDoubleTap()
   try { globalShortcut.unregisterAll() } catch { /* ignore */ }
   registered = ''
 }

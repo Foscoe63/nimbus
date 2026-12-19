@@ -7,6 +7,8 @@ import { DiffLines, lineId, type LineComments } from './DiffView'
 import { commentKey, formatComments, type DiffComment } from '../../lib/diffComments'
 import { diffLines, parseUnifiedDiff, type DiffFile } from './diff'
 import { basename, dirname } from './util'
+import { getT } from '../../lib/i18n'
+import { useT } from '../../lib/i18n/useT'
 
 export function useGitStatus(cwd: string, tick: number): { status: GitStatus | null; loading: boolean; error: string | null; refresh(): void } {
   const [status, setStatus] = useState<GitStatus | null>(null)
@@ -31,11 +33,11 @@ export function useGitStatus(cwd: string, tick: number): { status: GitStatus | n
   return { status, loading, error, refresh: () => setN((x) => x + 1) }
 }
 
-const STATUS_LABEL: Record<string, string> = { M: 'Modified', A: 'Added', D: 'Deleted', R: 'Renamed', '?': 'Untracked', U: 'Conflict', C: 'Copied' }
+const STATUS_LABEL_KEY: Record<string, string> = { M: 'code.changes.modified', A: 'code.changes.added', D: 'code.changes.deleted', R: 'code.changes.renamed', '?': 'code.changes.untracked', U: 'code.changes.conflict', C: 'code.changes.copied' }
 
 export function StatusChip({ s }: { s: string }) {
   const k = s === '??' ? '?' : s[0] || 'M'
-  return <span className={'cd-fs cd-fs-' + (k === '?' ? 'u' : k.toLowerCase())} title={STATUS_LABEL[k] || k}>{k === '?' ? 'U' : k}</span>
+  return <span className={'cd-fs cd-fs-' + (k === '?' ? 'u' : k.toLowerCase())} title={STATUS_LABEL_KEY[k] ? getT()(STATUS_LABEL_KEY[k]) : k}>{k === '?' ? 'U' : k}</span>
 }
 
 export function FileRow({ f, onClick }: { f: GitFileChange; onClick(): void }) {
@@ -56,6 +58,7 @@ export function FileRow({ f, onClick }: { f: GitFileChange; onClick(): void }) {
 let reviewNotes: Record<string, DiffComment> = {}
 
 export function ChangesPane({ cwd, tick }: { cwd: string; tick: number }) {
+  const t = useT()
   const { status, loading, error, refresh } = useGitStatus(cwd, tick)
   const [sel, setSel] = useState<GitFileChange | null>(null)
   const [split, setSplit] = useState(false)
@@ -70,22 +73,22 @@ export function ChangesPane({ cwd, tick }: { cwd: string; tick: number }) {
         <div className="cd-pane-summary">
           {status?.isRepo ? (
             <>
-              <GitBranch size={13} /> <span className="nb-truncate">{status.branch || 'detached'}</span>
+              <GitBranch size={13} /> <span className="nb-truncate">{status.branch || t('code.changes.detached')}</span>
               {status.files.length > 0 && <span className="cd-file-counts"><span className="cd-add">+{total.add}</span><span className="cd-del">−{total.del}</span></span>}
             </>
           ) : null}
         </div>
-        <IconButton label="Refresh" icon={loading ? <Spinner size={14} /> : <RefreshCw size={14} />} onClick={refresh} />
+        <IconButton label={t('code.changes.refresh')} icon={loading ? <Spinner size={14} /> : <RefreshCw size={14} />} onClick={refresh} />
       </div>
       <div className="cd-pane-scroll">
-        {error && <EmptyState compact title="Could not read git status" description={error} />}
-        {!error && status && !status.isRepo && <EmptyState compact title="Not a git repository" description="Changes appear here once this folder is tracked by git." />}
-        {!error && status?.isRepo && status.files.length === 0 && <EmptyState compact title="No changes" description="The working tree is clean." />}
+        {error && <EmptyState compact title={t('code.changes.statusReadFailed')} description={error} />}
+        {!error && status && !status.isRepo && <EmptyState compact title={t('code.changes.notRepoTitle')} description={t('code.changes.notRepoDesc')} />}
+        {!error && status?.isRepo && status.files.length === 0 && <EmptyState compact title={t('code.changes.noChangesTitle')} description={t('code.changes.noChangesDesc')} />}
         {!status && !error && <div className="cd-pane-loading"><Spinner /></div>}
-        {staged.length > 0 && <Group title="Staged" files={staged} onPick={setSel} />}
-        {unstaged.length > 0 && <Group title="Changes" files={unstaged} onPick={setSel} />}
+        {staged.length > 0 && <Group title={t('code.changes.staged')} files={staged} onPick={setSel} />}
+        {unstaged.length > 0 && <Group title={t('code.changes.changes')} files={unstaged} onPick={setSel} />}
         {status?.isRepo && (status.ahead || status.behind) ? (
-          <div className="cd-pane-foot"><Badge size="sm">{status.ahead ? '↑' + status.ahead : ''} {status.behind ? '↓' + status.behind : ''}</Badge> vs upstream</div>
+          <div className="cd-pane-foot"><Badge size="sm">{status.ahead ? '↑' + status.ahead : ''} {status.behind ? '↓' + status.behind : ''}</Badge> {t('code.changes.vsUpstream')}</div>
         ) : null}
       </div>
     </div>
@@ -102,6 +105,7 @@ function Group({ title, files, onPick }: { title: string; files: GitFileChange[]
 }
 
 function DiffDetail({ cwd, file, split, onSplit, onBack, tick }: { cwd: string; file: GitFileChange; split: boolean; onSplit(v: boolean): void; onBack(): void; tick: number }) {
+  const t = useT()
   const [files, setFiles] = useState<DiffFile[] | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [notes, setNotes] = useState<Record<string, DiffComment>>(() => reviewNotes)
@@ -141,29 +145,29 @@ function DiffDetail({ cwd, file, split, onSplit, onBack, tick }: { cwd: string; 
   return (
     <div className="cd-pane-body">
       <div className="cd-pane-tools">
-        <IconButton label="Back to files" icon={<ArrowLeft size={15} />} onClick={onBack} />
+        <IconButton label={t('code.changes.backToFiles')} icon={<ArrowLeft size={15} />} onClick={onBack} />
         <div className="cd-pane-summary cd-diff-title" title={file.path}>
           <StatusChip s={file.status} />
           <span className="nb-truncate">{file.path}</span>
         </div>
         <Segmented
           size="sm"
-          aria-label="Diff layout"
+          aria-label={t('code.changes.diffLayoutAria')}
           value={split ? 'split' : 'unified'}
           onChange={(v) => onSplit(v === 'split')}
-          options={[{ value: 'unified', icon: <Rows2 size={14} />, title: 'Unified' }, { value: 'split', icon: <Columns2 size={14} />, title: 'Split' }]}
+          options={[{ value: 'unified', icon: <Rows2 size={14} />, title: t('code.changes.unified') }, { value: 'split', icon: <Columns2 size={14} />, title: t('code.changes.split') }]}
         />
-        <IconButton label="Refresh" icon={<RefreshCw size={14} />} onClick={() => void load()} />
+        <IconButton label={t('code.changes.refresh')} icon={<RefreshCw size={14} />} onClick={() => void load()} />
       </div>
       <div className="cd-pane-scroll is-diff">
         {!files && <div className="cd-pane-loading"><Spinner /></div>}
-        {err && <EmptyState compact title="Could not load diff" description={err} />}
-        {files && !err && (!d || d.lines.length === 0) && <EmptyState compact title="No textual changes" description={d?.binary ? 'Binary file.' : 'Nothing to show for this file.'} />}
+        {err && <EmptyState compact title={t('code.changes.diffLoadFailed')} description={err} />}
+        {files && !err && (!d || d.lines.length === 0) && <EmptyState compact title={t('code.changes.noTextualChanges')} description={d?.binary ? t('code.changes.binaryFile') : t('code.changes.nothingToShow')} />}
         {total > 0 && (
           <div className="cd-dc-bar">
-            <span>{total} review comment{total === 1 ? '' : 's'}</span>
-            <button type="button" onClick={() => sync({})}>Clear</button>
-            <button type="button" className="is-primary" onClick={() => { window.dispatchEvent(new CustomEvent('nimbus:review-comments', { detail: { text: formatComments(Object.values(notes)) } })); sync({}) }}>Send to agent</button>
+            <span>{total === 1 ? t('code.changes.reviewCommentOne', { count: total }) : t('code.changes.reviewComments', { count: total })}</span>
+            <button type="button" onClick={() => sync({})}>{t('code.changes.clear')}</button>
+            <button type="button" className="is-primary" onClick={() => { window.dispatchEvent(new CustomEvent('nimbus:review-comments', { detail: { text: formatComments(Object.values(notes)) } })); sync({}) }}>{t('code.changes.sendToAgent')}</button>
           </div>
         )}
         {d && d.lines.length > 0 && <DiffLines lines={d.lines} split={split} max={1500} className="is-pane" comments={comments} />}

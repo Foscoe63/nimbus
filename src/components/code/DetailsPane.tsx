@@ -8,6 +8,7 @@ import { PrChip } from './Transcript'
 import { TaskList } from './Cards'
 import { applyCowork, getAutoCompact, setAutoCompact, type LiveState } from './useAgentRun'
 import { basename, connectorsLabel, contextBreakdown, fmtTokens, lastUserText, shortPath, sessionEnv } from './util'
+import { useT } from '../../lib/i18n/useT'
 
 function Section({ title, children, action }: { title: string; children: React.ReactNode; action?: React.ReactNode }) {
   return (
@@ -40,6 +41,7 @@ export function DetailsPane(p: {
   onOpenChanges(): void
   onPrCreated(url: string): void
 }) {
+  const t = useT()
   const { session, config, messages, cwd } = p
   const { status, refresh } = useGitStatus(cwd, p.tick)
   const [mcp, setMcp] = useState<McpServerState[] | null>(null)
@@ -62,44 +64,44 @@ export function DetailsPane(p: {
     setPr({ busy: true })
     const lastAssistant = [...messages].reverse().find((m) => m.role === 'assistant' && m.content)?.content || ''
     const body = (lastAssistant ? lastAssistant.slice(0, 1500) + '\n\n' : '') + '## Files changed\n' + uniq.map((f) => '- ' + f.path).join('\n') + '\n\n_Created with Nimbus._'
-    const title = session.title && session.title !== 'New session' ? session.title : lastUserText(messages).slice(0, 70) || 'Changes from Nimbus'
+    const title = session.title && session.title !== 'New session' ? session.title : lastUserText(messages).slice(0, 70) || t('code.details.changesFromNimbus')
     try {
       const r = await api.createPullRequest(cwd, title, body, config.code.prAsDraft)
       if (r.url) { setPr({ busy: false, url: r.url }); p.onPrCreated(r.url) }
-      else setPr({ busy: false, error: r.error || 'Could not create the pull request.' })
+      else setPr({ busy: false, error: r.error || t('code.details.createPrFailed') })
     } catch (e) { setPr({ busy: false, error: String((e as Error)?.message || e) }) }
     refresh()
   }
 
   return (
     <div className="cd-details">
-      <Section title="Environment">
-        <DRow icon={<Laptop size={15} />} trailing={<Settings2 size={14} />} onClick={() => p.onOpenSettings('code')} title="Code settings">{sessionEnv(session)}</DRow>
-        <DRow icon={<FolderOpen size={15} />} onClick={() => cwd && void api.revealPath(cwd)} title={cwd ? 'Reveal ' + cwd + ' in Finder' : undefined}>
-          {basename(cwd) || 'No folder'} <span className="cd-muted">· {shortPath(cwd, 26)}</span>
+      <Section title={t('code.details.environment')}>
+        <DRow icon={<Laptop size={15} />} trailing={<Settings2 size={14} />} onClick={() => p.onOpenSettings('code')} title={t('code.details.codeSettings')}>{sessionEnv(session)}</DRow>
+        <DRow icon={<FolderOpen size={15} />} onClick={() => cwd && void api.revealPath(cwd)} title={cwd ? t('code.details.revealInFinder', { path: cwd }) : undefined}>
+          {basename(cwd) || t('code.details.noFolder')} <span className="cd-muted">· {shortPath(cwd, 26)}</span>
         </DRow>
-        <DRow icon={<Box size={15} />} trailing={session.sandboxed ? 'Sandbox (Cowork)' : <span className="cd-muted">{cwd ? 'Folder' : '—'}</span>} title={session.sandboxed ? 'Isolated sandbox workspace' : cwd}>Workspace</DRow>
+        <DRow icon={<Box size={15} />} trailing={session.sandboxed ? t('code.details.sandboxCowork') : <span className="cd-muted">{cwd ? t('code.details.folder') : '—'}</span>} title={session.sandboxed ? t('code.details.isolatedSandbox') : cwd}>{t('code.details.workspace')}</DRow>
         {session.sandboxed && (
           <>
-            <DRow icon={<FolderOpen size={15} />} title={session.coworkDir}>{session.coworkDir ? <span className="cd-mono-sm">{session.coworkDir}</span> : 'Sandbox folder not set'}</DRow>
-            <div className="cd-apply-row"><Button size="sm" variant="primary" disabled={p.live.running || !!p.live.prepping || session.coworkApplied} onClick={() => void applyCowork(session)}>{session.coworkApplied ? 'Changes applied' : 'Apply changes'}</Button></div>
+            <DRow icon={<FolderOpen size={15} />} title={session.coworkDir}>{session.coworkDir ? <span className="cd-mono-sm">{session.coworkDir}</span> : t('code.details.sandboxFolderNotSet')}</DRow>
+            <div className="cd-apply-row"><Button size="sm" variant="primary" disabled={p.live.running || !!p.live.prepping || session.coworkApplied} onClick={() => void applyCowork(session)}>{session.coworkApplied ? t('code.details.changesApplied') : t('code.details.applyChanges')}</Button></div>
           </>
         )}
         {session.worktree && session.worktreePath && (
-          <DRow icon={<GitBranch size={15} />} title={session.worktreePath}>Worktree <span className="cd-muted">· {basename(session.worktreePath)}</span></DRow>
+          <DRow icon={<GitBranch size={15} />} title={session.worktreePath}>{t('code.details.worktree')} <span className="cd-muted">· {basename(session.worktreePath)}</span></DRow>
         )}
-        <DRow icon={<GitBranch size={15} />}>{branch || <span className="cd-muted">No branch</span>}</DRow>
-        <DRow icon={<ChevronRight size={15} />} onClick={() => p.onOpenSettings('your-nimbus')} title="Edit your instructions">Instructions {config.yourNimbus.instructions.trim() ? '' : <span className="cd-muted">· none</span>}</DRow>
-        <DRow icon={<Brain size={15} />} onClick={() => p.onOpenSettings('your-nimbus')} trailing={config.yourNimbus.memory.useMemory ? config.yourNimbus.memory.items.length : 'Off'}>Memory</DRow>
+        <DRow icon={<GitBranch size={15} />}>{branch || <span className="cd-muted">{t('code.details.noBranch')}</span>}</DRow>
+        <DRow icon={<ChevronRight size={15} />} onClick={() => p.onOpenSettings('your-nimbus')} title={t('code.details.editInstructions')}>{t('code.details.instructions')} {config.yourNimbus.instructions.trim() ? '' : <span className="cd-muted">{t('code.details.none')}</span>}</DRow>
+        <DRow icon={<Brain size={15} />} onClick={() => p.onOpenSettings('your-nimbus')} trailing={config.yourNimbus.memory.useMemory ? config.yourNimbus.memory.items.length : t('code.details.off')}>{t('code.details.memory')}</DRow>
       </Section>
 
       {(p.live.todos.length > 0 || p.live.tasks.length > 0) && (
-        <Section title="Tasks"><TaskList todos={p.live.todos} tasks={p.live.tasks} defaultOpen /></Section>
+        <Section title={t('code.details.tasks')}><TaskList todos={p.live.todos} tasks={p.live.tasks} defaultOpen /></Section>
       )}
 
-      <Section title="Context">
-        <div className="cd-ctx-head"><strong>{Math.round((parts.used / windowSize) * 100)}% used</strong><span className="cd-muted">≈ {fmtTokens(parts.used)} / {fmtTokens(windowSize)}</span></div>
-        <div className="cd-stack" role="img" aria-label={'Context use: ' + Math.round((parts.used / windowSize) * 100) + '% used'}>
+      <Section title={t('code.details.context')}>
+        <div className="cd-ctx-head"><strong>{t('code.details.pctUsed', { pct: Math.round((parts.used / windowSize) * 100) })}</strong><span className="cd-muted">≈ {fmtTokens(parts.used)} / {fmtTokens(windowSize)}</span></div>
+        <div className="cd-stack" role="img" aria-label={t('code.details.contextUseAria', { pct: Math.round((parts.used / windowSize) * 100) })}>
           {parts.list.map((x) => <span key={x.key} style={{ width: Math.max(0.5, (x.tokens / windowSize) * 100) + '%', background: x.color }} title={x.label} />)}
         </div>
         {(() => {
@@ -110,48 +112,48 @@ export function DetailsPane(p: {
           const created = u.cacheCreationTokens || 0
           const pctIn = u.inputTokens > 0 ? Math.round((cacheRead / u.inputTokens) * 100) : 0
           return (
-            <p className="cd-hint cd-cache-line" title={pctIn + '% of input served from the prompt cache' + (created > 0 ? ' · ' + fmtTokens(created) + ' tokens written to cache' : '')}>
-              {fmtTokens(cacheRead)} cached · {fmtTokens(fresh)} new
+            <p className="cd-hint cd-cache-line" title={t('code.details.cacheTitle', { pct: pctIn }) + (created > 0 ? t('code.details.cacheWritten', { tokens: fmtTokens(created) }) : '')}>
+              {t('code.details.cachedNew', { cached: fmtTokens(cacheRead), fresh: fmtTokens(fresh) })}
             </p>
           )
         })()}
         <div className="cd-auto">
-          <span>Auto-compact at</span>
+          <span>{t('code.details.autoCompactAt')}</span>
           <Select
             variant="plain"
             size="sm"
-            aria-label="Auto-compact"
+            aria-label={t('code.details.autoCompactAria')}
             value={auto ? 'auto' : 'off'}
-            options={[{ value: 'auto', label: 'Auto' }, { value: 'off', label: 'Off' }]}
+            options={[{ value: 'auto', label: t('code.details.auto') }, { value: 'off', label: t('code.details.off') }]}
             onChange={(v) => { setAuto(v === 'auto'); setAutoCompact(v === 'auto') }}
           />
         </div>
-        <p className="cd-hint">{auto ? 'When the conversation passes ' + (config.desktop.compactionThreshold ?? 80) + '% of the context window, older messages are summarized before the next run.' : 'Older messages are kept until you compact them yourself.'}</p>
+        <p className="cd-hint">{auto ? t('code.details.autoHint', { threshold: config.desktop.compactionThreshold ?? 80 }) : t('code.details.manualHint')}</p>
         <ul className="cd-legend">
           {parts.list.map((x) => (
             <li key={x.key}><i style={{ background: x.color }} /><span>{x.label}</span><em>{fmtTokens(x.tokens)}</em><b>{pct(x.tokens)}</b></li>
           ))}
-          <li><i className="is-free" /><span>Free space</span><em>{fmtTokens(parts.free)}</em><b>{pct(parts.free)}</b></li>
+          <li><i className="is-free" /><span>{t('code.details.freeSpace')}</span><em>{fmtTokens(parts.free)}</em><b>{pct(parts.free)}</b></li>
         </ul>
-        <p className="cd-hint">Token counts are estimates (about 4 characters per token).</p>
+        <p className="cd-hint">{t('code.details.estimateHint')}</p>
       </Section>
 
-      <Section title="Connectors">
+      <Section title={t('code.details.connectors')}>
         <DRow icon={<Plug size={15} />} onClick={() => p.onOpenSettings('plugins')} trailing={mcp == null ? <Spinner size={12} /> : connectorsLabel(mcp)}>
-          Connectors
+          {t('code.details.connectors')}
         </DRow>
       </Section>
 
       <Section
-        title="Changes"
-        action={status?.isRepo ? <Button size="sm" icon={<GitPullRequest size={13} />} loading={pr.busy} onClick={() => void createPr()} disabled={!status?.isRepo} title={config.code.prAsDraft ? 'Opens a draft pull request with gh' : 'Opens a pull request with gh'}>Create PR</Button> : undefined}
+        title={t('code.details.changes')}
+        action={status?.isRepo ? <Button size="sm" icon={<GitPullRequest size={13} />} loading={pr.busy} onClick={() => void createPr()} disabled={!status?.isRepo} title={config.code.prAsDraft ? t('code.details.draftPrTitle') : t('code.details.prTitle')}>{t('code.details.createPr')}</Button> : undefined}
       >
         {pr.url && <div className="cd-pr-line"><PrChip url={pr.url} /></div>}
         {pr.error && <div className="cd-pr-err" role="alert">{pr.error}</div>}
-        {!status?.isRepo && <div className="cd-hint">{status ? 'This folder is not a git repository.' : 'Loading…'}</div>}
-        {status?.isRepo && uniq.length === 0 && <div className="cd-hint">No uncommitted changes.</div>}
+        {!status?.isRepo && <div className="cd-hint">{status ? t('code.details.notRepo') : t('code.details.loading')}</div>}
+        {status?.isRepo && uniq.length === 0 && <div className="cd-hint">{t('code.details.noChanges')}</div>}
         {uniq.slice(0, 8).map((f) => <FileRow key={f.path} f={f} onClick={p.onOpenChanges} />)}
-        {uniq.length > 8 && <button type="button" className="cd-linkbtn" onClick={p.onOpenChanges}>View all {uniq.length} changes</button>}
+        {uniq.length > 8 && <button type="button" className="cd-linkbtn" onClick={p.onOpenChanges}>{t('code.details.viewAllChanges', { count: uniq.length })}</button>}
       </Section>
     </div>
   )

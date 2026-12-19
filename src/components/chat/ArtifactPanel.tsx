@@ -7,6 +7,8 @@ import { Markdown } from '../../lib/markdown'
 import { extensionForArtifact, previewKind, slugifyTitle, type ArtifactEntry } from '../../lib/antArtifact'
 import { injectArtifactBridge, kvIdForEntry, useArtifactBridge } from '../../lib/artifactBridge'
 import { copyText } from './util'
+import { getT } from '../../lib/i18n'
+import { useT } from '../../lib/i18n/useT'
 
 /** Shared chat-artifact state: ChatView owns the registry + open pane; messages render chips. */
 export interface ChatArtifactsCtx {
@@ -34,11 +36,11 @@ export function artifactTypeLabel(type: string): string {
     case 'text/html': return 'HTML'
     case 'text/markdown': return 'Markdown'
     case 'image/svg+xml': return 'SVG'
-    case 'application/vnd.ant.mermaid': return 'Diagram'
+    case 'application/vnd.ant.mermaid': return getT()('chat.artifact.typeDiagram')
     case 'application/vnd.ant.react': return 'React'
-    case 'application/vnd.ant.code': return 'Code'
-    case 'application/vnd.ant.recipe': return 'Recipe'
-    default: return 'Text'
+    case 'application/vnd.ant.code': return getT()('chat.artifact.typeCode')
+    case 'application/vnd.ant.recipe': return getT()('chat.artifact.typeRecipe')
+    default: return getT()('chat.artifact.typeText')
   }
 }
 
@@ -48,14 +50,15 @@ export function ArtifactChip({ entry, versionIdx, creating, onOpen }: {
   creating: boolean
   onOpen(): void
 }) {
+  const t = useT()
   const Icon = artifactTypeIcon(entry.type)
   return (
-    <button type="button" className="ch-artifact-chip" onClick={onOpen} title={'Open ' + entry.title}>
+    <button type="button" className="ch-artifact-chip" onClick={onOpen} title={t('chat.artifact.open', { title: entry.title })}>
       <span className="ch-artifact-chip-icon"><Icon size={16} /></span>
       <span className="ch-artifact-chip-main">
         <span className="ch-artifact-chip-title nb-truncate">{entry.title}</span>
         <span className="ch-artifact-chip-meta">
-          {creating ? 'Creating…' : artifactTypeLabel(entry.type) + (entry.versions.length > 1 ? ' · v' + (versionIdx + 1) : '')}
+          {creating ? t('chat.artifact.creatingEllipsis') : artifactTypeLabel(entry.type) + (entry.versions.length > 1 ? ' · v' + (versionIdx + 1) : '')}
         </span>
       </span>
       {creating ? <Loader2 size={15} className="nb-spin" /> : <ChevronRight size={15} className="ch-artifact-chip-go" />}
@@ -77,7 +80,7 @@ function ArtifactBody({ entry, content, mode, kvId }: { entry: ArtifactEntry; co
   if (mode === 'preview') {
     const kind = previewKind(entry.type)
     if (kind === 'html') {
-      return <iframe ref={iframeRef} className="ch-artifact-frame" title={entry.title} sandbox="allow-scripts allow-modals" srcDoc={injectArtifactBridge(content)} />
+      return <iframe ref={iframeRef} className="ch-artifact-frame" title={entry.title} sandbox="allow-scripts allow-modals allow-downloads" srcDoc={injectArtifactBridge(content)} />
     }
     if (kind === 'markdown') {
       return <div className="ch-artifact-md ch-prose"><Markdown content={content} /></div>
@@ -101,6 +104,7 @@ export function ArtifactPanel({ entry, versionIdx, onVersion, onClose, canDownlo
   canDownload: boolean
   entryPath?: string
 }) {
+  const t = useT()
   const kvId = kvIdForEntry(entryPath) || 'chat-' + entry.id
   const version = entry.versions[Math.min(versionIdx, entry.versions.length - 1)]
   const idx = Math.min(versionIdx, entry.versions.length - 1)
@@ -118,7 +122,7 @@ export function ArtifactPanel({ entry, versionIdx, onVersion, onClose, canDownlo
   }, [copied])
 
   const Icon = artifactTypeIcon(entry.type)
-  const versionOptions = entry.versions.map((_, i) => ({ value: String(i), label: 'Version ' + (i + 1) }))
+  const versionOptions = entry.versions.map((_, i) => ({ value: String(i), label: t('chat.artifact.version', { n: i + 1 }) }))
 
   const doCopy = async (): Promise<void> => {
     if (await copyText(content)) setCopied(true)
@@ -131,39 +135,39 @@ export function ArtifactPanel({ entry, versionIdx, onVersion, onClose, canDownlo
   const headerActions = (
     <>
       {previewable && (
-        <Tabs size="sm" value={tab} onChange={setTab} tabs={[{ id: 'preview', label: 'Preview' }, { id: 'code', label: 'Code' }]} aria-label="Artifact view" />
+        <Tabs size="sm" value={tab} onChange={setTab} tabs={[{ id: 'preview', label: t('chat.artifact.tabPreview') }, { id: 'code', label: t('chat.artifact.tabCode') }]} aria-label={t('chat.artifact.viewAria')} />
       )}
-      <IconButton label={copied ? 'Copied' : 'Copy'} icon={copied ? <Check size={15} /> : <Copy size={15} />} onClick={() => void doCopy()} />
+      <IconButton label={copied ? t('chat.artifact.copied') : t('chat.artifact.copy')} icon={copied ? <Check size={15} /> : <Copy size={15} />} onClick={() => void doCopy()} />
       {entryPath && (
         <IconButton
-          label="Open in Browser"
+          label={t('chat.artifact.openInBrowser')}
           icon={<Globe size={15} />}
           onClick={() => window.dispatchEvent(new CustomEvent('nimbus:open-browser-url', { detail: { url: 'file://' + entryPath } }))}
         />
       )}
-      {canDownload && <IconButton label="Download file" icon={<Download size={15} />} onClick={() => void doDownload()} />}
-      <IconButton label="Present full screen" icon={<Maximize2 size={15} />} onClick={() => setPresent(true)} />
+      {canDownload && <IconButton label={t('chat.artifact.downloadFile')} icon={<Download size={15} />} onClick={() => void doDownload()} />}
+      <IconButton label={t('chat.artifact.presentFullScreen')} icon={<Maximize2 size={15} />} onClick={() => setPresent(true)} />
     </>
   )
 
   const body: ReactNode = <ArtifactBody entry={entry} content={content} mode={tab} kvId={kvId} />
 
   return (
-    <aside className="ch-artifact-pane" aria-label={'Artifact: ' + entry.title}>
+    <aside className="ch-artifact-pane" aria-label={t('chat.artifact.paneAria', { title: entry.title })}>
       <div className="ch-artifact-head">
         <span className="ch-artifact-head-icon"><Icon size={16} /></span>
         <span className="ch-artifact-head-title nb-truncate" title={entry.title}>{entry.title}</span>
-        {version && !version.closed && <span className="ch-artifact-live"><Loader2 size={12} className="nb-spin" /> Creating</span>}
+        {version && !version.closed && <span className="ch-artifact-live"><Loader2 size={12} className="nb-spin" /> {t('chat.artifact.creating')}</span>}
         {entry.versions.length > 1 && (
           <span className="ch-artifact-versions">
-            <IconButton label="Previous version" icon={<ChevronLeft size={14} />} disabled={idx === 0} onClick={() => onVersion(idx - 1)} />
-            <Select size="sm" width={106} value={String(idx)} aria-label="Artifact version" options={versionOptions} onChange={(v) => onVersion(Number(v))} />
-            <IconButton label="Next version" icon={<ChevronRight size={14} />} disabled={idx >= entry.versions.length - 1} onClick={() => onVersion(idx + 1)} />
+            <IconButton label={t('chat.artifact.previousVersion')} icon={<ChevronLeft size={14} />} disabled={idx === 0} onClick={() => onVersion(idx - 1)} />
+            <Select size="sm" width={106} value={String(idx)} aria-label={t('chat.artifact.versionAria')} options={versionOptions} onChange={(v) => onVersion(Number(v))} />
+            <IconButton label={t('chat.artifact.nextVersion')} icon={<ChevronRight size={14} />} disabled={idx >= entry.versions.length - 1} onClick={() => onVersion(idx + 1)} />
           </span>
         )}
         <span className="nb-spacer" />
         {headerActions}
-        <IconButton label="Close artifact" icon={<X size={16} />} onClick={onClose} />
+        <IconButton label={t('chat.artifact.close')} icon={<X size={16} />} onClick={onClose} />
       </div>
       <div className="ch-artifact-body">{body}</div>
       <Modal open={present} onClose={() => setPresent(false)} title={entry.title} width={1180} height={780} headerActions={headerActions}>
@@ -178,6 +182,7 @@ export function EmptyChatArtifact({ convTitle, hasAssistant }: { convTitle: stri
   const artCtx = useContext(ChatArtifactsContext)
   const [match, setMatch] = useState<ArtifactInfo | null>(null)
   const [src, setSrc] = useState<string | null>(null)
+  const t = useT()
   const iframeRef = useRef<HTMLIFrameElement | null>(null)
   useArtifactBridge(iframeRef, match ? kvIdForEntry(match.entry) : undefined)
   useEffect(() => {
@@ -199,7 +204,7 @@ export function EmptyChatArtifact({ convTitle, hasAssistant }: { convTitle: stri
     return () => { live = false }
   }, [convTitle])
 
-  if (!match) return hasAssistant ? null : <div className="ch-empty-artifact">No messages yet — say hello below.</div>
+  if (!match) return hasAssistant ? null : <div className="ch-empty-artifact">{t('chat.artifact.noMessages')}</div>
   // Already shown as an inline chip in this thread? Don't duplicate it.
   const libIds = [match.id, match.id.replace(/^chat-/, '')]
   if (artCtx && libIds.some((id) => artCtx.registry.has(id))) return null
@@ -215,12 +220,12 @@ export function EmptyChatArtifact({ convTitle, hasAssistant }: { convTitle: stri
           icon={<Globe size={14} />}
           onClick={() => window.dispatchEvent(new CustomEvent('nimbus:open-browser-url', { detail: { url: 'file://' + match.entry } }))}
         >
-          Open in Browser
+          {t('chat.artifact.openInBrowser')}
         </Button>
       </div>
       {src
-        ? <iframe ref={iframeRef} className="ch-empty-artifact-frame" title={match.title} sandbox="allow-scripts allow-modals" src={src} />
-        : <div className="ch-empty-chat">Loading preview…</div>}
+        ? <iframe ref={iframeRef} className="ch-empty-artifact-frame" title={match.title} sandbox="allow-scripts allow-modals allow-downloads" src={src} />
+        : <div className="ch-empty-chat">{t('chat.artifact.loadingPreview')}</div>}
     </div>
   )
 }

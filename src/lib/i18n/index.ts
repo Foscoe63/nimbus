@@ -1,5 +1,6 @@
 // Renderer i18n (dependency-free). Components that already receive cfg build
-// their translator as makeT(resolveLocale(cfg.desktop.locale)).
+// their translator as makeT(resolveLocale(cfg.desktop.locale)), while anything
+// else can use the active-locale runtime via getT() / useT().
 // '' in config means "follow system" (navigator.language in the renderer).
 import { catalogs, type LocaleCode } from './catalogs'
 
@@ -8,7 +9,7 @@ export type { LocaleCode } from './catalogs'
 
 export type TFunction = (key: string, params?: Record<string, string | number>) => string
 
-export const SUPPORTED_LOCALES: LocaleCode[] = ['en', 'de', 'es', 'fr', 'ja', 'zh']
+export const SUPPORTED_LOCALES: LocaleCode[] = ['en', 'de', 'es', 'fr', 'ja', 'zh', 'it', 'pt', 'ko', 'ru']
 
 /** Base language subtag if supported ('es-419' -> 'es', 'zh-Hans' -> 'zh'), else null. */
 function normalize(raw?: string | null): LocaleCode | null {
@@ -42,4 +43,50 @@ export function makeT(locale: LocaleCode): TFunction {
       params[name] !== undefined ? String(params[name]) : m
     )
   }
+}
+
+// ---------------------------------------------------------------- active locale
+
+let activeCfgLocale = ''
+let activeSystemLocale: string | undefined
+const localeListeners = new Set<() => void>()
+let cachedLocale: LocaleCode | null = null
+let cachedT: TFunction | null = null
+
+/** Current effective locale for the app UI. Defaults to the system language. */
+export function getActiveLocale(): LocaleCode {
+  if (cachedLocale) return cachedLocale
+  cachedLocale = resolveLocale(activeCfgLocale, activeSystemLocale)
+  return cachedLocale
+}
+
+/** Translator bound to the active locale (stable until the locale changes). */
+export function getT(): TFunction {
+  const loc = getActiveLocale()
+  if (!cachedT) cachedT = makeT(loc)
+  return cachedT
+}
+
+/**
+ * Set the active locale from config. A non-empty supported cfgLocale wins;
+ * empty follows the system locale (optionally passed in for tests).
+ * Notifies subscribers when the effective locale actually changes.
+ */
+export function setActiveLocale(cfgLocale: string, systemLocale?: string): void {
+  const prev = getActiveLocale()
+  activeCfgLocale = cfgLocale ?? ''
+  activeSystemLocale = systemLocale === '' ? undefined : systemLocale
+  const changed = cachedLocale !== null || cachedT !== null
+  cachedLocale = null
+  cachedT = null
+  const next = getActiveLocale()
+  if (changed && next !== prev) {
+    for (const l of localeListeners) l()
+  }
+}
+
+/** Subscribe to effective locale changes (for React useSyncExternalStore). */
+export function subscribeLocale(listener: () => void): () => void {
+  localeListeners.add(listener)
+  return () => { localeListeners.delete(listener) }
 }

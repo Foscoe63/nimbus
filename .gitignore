@@ -11,3 +11,8 @@ google-tokens.json
 .env
 .env.*
 !.env.example
+
+build/helpers/
+build/connectors/
+build/artifact-libs/
+build/workers/

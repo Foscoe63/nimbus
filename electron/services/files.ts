@@ -148,8 +148,11 @@ export function storageUsage(): { bytes: number; path: string } {
   const dir = dataDir()
   let bytes = 0
   try {
-    for (const f of fs.readdirSync(dir)) if (/^nimbus-.*\.json$/.test(f)) bytes += fs.statSync(path.join(dir, f)).size
+    for (const f of fs.readdirSync(dir)) {
+      if (/^nimbus-.*\.json$/.test(f) || f === 'conversations-index.json') bytes += fs.statSync(path.join(dir, f)).size
+    }
   } catch { /* ignore */ }
+  bytes += dirSize(path.join(dir, 'conversations'))
   const ud = app.getPath('userData')
   for (const f of ['nimbus-config.json', 'nimbus-schedules.json']) {
     try { if (path.join(ud, f) !== path.join(dir, f)) bytes += fs.statSync(path.join(ud, f)).size } catch { /* ignore */ }
@@ -188,8 +191,9 @@ export function wipeAppData(): void {
   for (const d of dirs) {
     try {
       for (const f of fs.readdirSync(d)) {
-        if (/^nimbus-.*\.json$/.test(f) || f === 'window-state.json') { try { fs.unlinkSync(path.join(d, f)) } catch { /* ignore */ } }
+        if (/^nimbus-.*\.json$/.test(f) || f === 'conversations-index.json' || f === 'window-state.json') { try { fs.unlinkSync(path.join(d, f)) } catch { /* ignore */ } }
       }
     } catch { /* ignore */ }
+    try { fs.rmSync(path.join(d, 'conversations'), { recursive: true, force: true }) } catch { /* ignore */ }
   }
 }

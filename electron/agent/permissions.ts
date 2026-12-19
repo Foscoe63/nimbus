@@ -4,7 +4,7 @@ import path from 'path'
 import type { PermissionMode, PermissionRequest } from '../../shared/types'
 import { expandHome } from './env'
 
-type Kind = PermissionRequest['kind']
+type Kind = PermissionRequest['kind'] | 'android'
 
 /** Summaries that must never be classifier-approved (still ask or deny per policy). */
 export function classifierBlocked(summary: string): boolean {
@@ -37,7 +37,7 @@ export interface PolicyOptions {
 export type Verdict =
   | { decision: 'allow' }
   | { decision: 'deny'; reason: string }
-  | { decision: 'ask'; kind: Kind; summary: string; memo: Memo }
+  | { decision: 'ask'; kind: PermissionRequest['kind']; summary: string; memo: Memo }
 
 /** What "Always allow" remembers for the rest of the run. */
 export interface Memo {
@@ -443,9 +443,39 @@ export class PermissionPolicy {
 
     if (tool.startsWith('simulator_') && tool !== 'simulator_list') {
       if (bypass) return { decision: 'allow' }
-      const dev = String(input.udid || 'device')
+      const rawDev = input.udid ?? input.device ?? input.name ?? ''
+      const dev = (typeof rawDev === 'string' && rawDev.trim() ? rawDev.trim() : 'device').slice(0, 100)
       if (this.isRemembered('simulator', dev)) return { decision: 'allow' }
-      return { decision: 'ask', kind: 'simulator', summary: tool === 'simulator_screenshot' ? 'Screenshot simulator ' + dev : 'Use iOS Simulator device ' + dev + ' (' + tool + ')', memo: { kind: 'simulator', keys: [dev], risky: false } }
+      const label = tool === 'simulator_screenshot' ? 'Screenshot simulator ' + dev
+        : tool === 'simulator_ui' ? 'Inspect simulator UI ' + dev
+          : tool === 'simulator_build' || tool === 'simulator_build_run' ? 'Build iOS app for simulator ' + dev + ' (' + tool + ')'
+            : 'Use iOS Simulator device ' + dev + ' (' + tool + ')'
+      return { decision: 'ask', kind: 'simulator', summary: label, memo: { kind: 'simulator', keys: [dev], risky: false } }
+    }
+
+    if (tool === 'android_list' || tool === 'android_avd_images') {
+      if (bypass) return { decision: 'allow' }
+      if (this.isRemembered('android', 'android:list')) return { decision: 'allow' }
+      return { decision: 'ask', kind: 'android' as PermissionRequest['kind'], summary: tool === 'android_list' ? 'List Android emulators and adb devices' : 'List installed Android system images', memo: { kind: 'android', keys: ['android:list'], risky: false } }
+    }
+
+    if (tool.startsWith('android_')) {
+      if (bypass) return { decision: 'allow' }
+      const rawTarget = input.serial ?? input.avd ?? input.cwd ?? input.project_path ?? ''
+      const target = (typeof rawTarget === 'string' && rawTarget.trim() ? rawTarget.trim() : 'default').slice(0, 120)
+      if (tool === 'android_avd_create' || tool === 'android_avd_delete') {
+        const summary = tool === 'android_avd_create'
+          ? 'Create Android AVD "' + trunc(String(input.name || ''), 64) + '" from image ' + trunc(String(input.image || input.image_id || ''), 120)
+          : 'Delete Android AVD "' + trunc(String(input.name || ''), 64) + '"'
+        return { decision: 'ask', kind: 'android' as PermissionRequest['kind'], summary, memo: { kind: 'android', keys: [], risky: true } }
+      }
+      const readOnly = tool === 'android_ui' || tool === 'android_screenshot' || tool === 'android_apps' || tool === 'android_current_focus'
+      const key = readOnly ? 'ro:' + target : tool + ':' + target
+      if (this.isRemembered('android', key)) return { decision: 'allow' }
+      const summary = tool === 'android_build' || tool === 'android_build_run'
+        ? 'Build Android app in ' + target + ' (' + tool + ')'
+        : (readOnly ? 'Inspect Android device ' : 'Use Android device ') + target + ' (' + tool + ')'
+      return { decision: 'ask', kind: 'android' as PermissionRequest['kind'], summary, memo: { kind: 'android', keys: [key], risky: false } }
     }
 
     if (tool.startsWith('computer_')) {
@@ -471,6 +501,23 @@ export class PermissionPolicy {
     if (tool === 'WebSearch') {
       if (auto || this.isRemembered('network', 'web-search')) return { decision: 'allow' }
       return { decision: 'ask', kind: 'network', summary: 'Web search: ' + trunc(String(input.query || ''), 200), memo: { kind: 'network', keys: ['web-search'], risky: false } }
+    }
+
+    if (tool.startsWith('chrome_')) {
+      // Real-Chrome control is host-scoped. Every action asks unless the host/read scope was remembered;
+      // arbitrary page JS (chrome_eval) is treated as risky and is never auto-remembered.
+      if (tool === 'chrome_eval') {
+        return { decision: 'ask', kind: 'network', summary: 'Evaluate JavaScript in a real Chrome tab: ' + trunc(String(input.code || ''), 240), memo: { kind: 'network', keys: [], risky: true } }
+      }
+      if (tool === 'chrome_navigate') {
+        const url = String(input.url || '')
+        const host = hostOf(url)
+        if (host && auto && siteAllowed(url, this.opts.allowedSites())) return { decision: 'allow' }
+        if (host && this.isRemembered('network', host)) return { decision: 'allow' }
+        return { decision: 'ask', kind: 'network', summary: 'Navigate real Chrome to: ' + trunc(url, 400), memo: { kind: 'network', keys: host ? [host] : [], risky: !host } }
+      }
+      if (this.isRemembered('network', 'chrome:read')) return { decision: 'allow' }
+      return { decision: 'ask', kind: 'network', summary: 'Use the real Chrome bridge (' + tool.replace('chrome_', '') + ')', memo: { kind: 'network', keys: ['chrome:read'], risky: false } }
     }
 
     if (tool.startsWith('mcp__') || tool === 'ListMcpResources' || tool === 'ReadMcpResource') {

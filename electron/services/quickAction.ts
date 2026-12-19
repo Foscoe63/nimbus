@@ -1,22 +1,74 @@
-// Finder Quick Action ("Send to Nimbus" in right-click → Quick Actions).
-// Writes a self-contained Automator service bundle into ~/Library/Services and asks pbs to refresh.
+// Finder Quick Actions / macOS Services:
+//  1. New Nimbus Code Session Here (folder)
+//  2. Send to Nimbus (files/folders, attached as real file/folder parameters)
+//  3. Ask Nimbus (selected text)
+// Writes self-contained Automator service bundles into ~/Library/Services and asks pbs to refresh.
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { execFile } from 'child_process'
 
-const SERVICE_NAME = 'Nimbus Quick Chat'
+const LEGACY_SERVICE = 'Nimbus Quick Chat'
+const ENCODE_JS = `ObjC.import("Foundation"); encodeURIComponent($.getenv("NIMBUS_VALUE"))`
 
-function xmlEscape(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+type ServiceDef = {
+  id: string
+  title: string
+  finderOnly: boolean
+  inputMethod: number // 1 = pass arguments, 0 = stdin
+  inputType: string
+  sendTypes: string
+  script: string
 }
 
-const SHELL_SCRIPT = [
-  'enc=$(NIMBUS_FILES="$*" /usr/bin/osascript -l JavaScript -e \'ObjC.import("Foundation"); encodeURIComponent("Help me with these files: " + ObjC.unwrap($.NSProcessInfo.processInfo.environment.objectForKey("NIMBUS_FILES")))\' 2>/dev/null)',
-  'if [ -n "$enc" ]; then open "nimbus://chat/new?prompt=$enc"; fi'
-].join('\n')
+function encodeSnippet(): string {
+  return "/usr/bin/osascript -l JavaScript -e '" + ENCODE_JS.replace(/'/g, "'\\''") + "'"
+}
 
-function infoPlist(): string {
+function serviceDefs(): ServiceDef[] {
+  const enc = encodeSnippet()
+  return [
+    {
+      id: 'code-here',
+      title: 'New Nimbus Code Session Here',
+      finderOnly: true,
+      inputMethod: 1,
+      inputType: 'fileSystemObject.folder',
+      sendTypes: '<key>NSSendFileTypes</key><array><string>public.folder</string></array>',
+      script: 'u=$(NIMBUS_VALUE="$1" ' + enc + '); open "nimbus://code/new?cwd=$u&source=services"'
+    },
+    {
+      id: 'send',
+      title: 'Send to Nimbus',
+      finderOnly: false,
+      inputMethod: 1,
+      inputType: 'fileSystemObject',
+      sendTypes: '<key>NSSendFileTypes</key><array><string>public.item</string></array>',
+      script: 'q=""; for f in "${@:1:32}"; do u=$(NIMBUS_VALUE="$f" ' + enc + '); if [ -d "$f" ]; then q="$q&folder=$u"; else q="$q&file=$u"; fi; done; open "nimbus://chat/new?source=services$q"'
+    },
+    {
+      id: 'ask',
+      title: 'Ask Nimbus',
+      finderOnly: false,
+      inputMethod: 0,
+      inputType: 'text',
+      sendTypes: '<key>NSSendTypes</key><array><string>public.utf8-plain-text</string></array>',
+      script: 'u=$(head -c 16384 | iconv -c -f UTF-8 -t UTF-8 | NIMBUS_VALUE="$(cat)" ' + enc + '); open "nimbus://chat/new?prompt=$u&source=services"'
+    }
+  ]
+}
+
+function xmlEscape(s: string): string {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+}
+
+function serviceName(def: ServiceDef): string { return 'Nimbus - ' + def.title }
+function serviceDir(def: ServiceDef): string { return path.join(os.homedir(), 'Library', 'Services', serviceName(def) + '.workflow') }
+
+function infoPlist(def: ServiceDef): string {
+  const finderScope = def.finderOnly
+    ? '<key>NSRequiredContext</key><dict><key>NSApplicationIdentifier</key><string>com.apple.finder</string></dict>\n'
+    : ''
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -25,12 +77,9 @@ function infoPlist(): string {
   <array>
     <dict>
       <key>NSMenuItem</key>
-      <dict><key>default</key><string>Send to Nimbus</string></dict>
+      <dict><key>default</key><string>${xmlEscape(def.title)}</string></dict>
       <key>NSMessage</key><string>runWorkflowAsService</string>
-      <key>NSRequiredContext</key>
-      <dict><key>NSApplicationIdentifier</key><string>com.apple.finder</string></dict>
-      <key>NSSendFileTypes</key>
-      <array><string>public.item</string></array>
+      ${finderScope}${def.sendTypes}
     </dict>
   </array>
 </dict>
@@ -38,7 +87,8 @@ function infoPlist(): string {
 `
 }
 
-function workflow(): string {
+function workflow(def: ServiceDef): string {
+  const uuid = (n: string): string => '7A1B2C3D-' + def.id + '-' + n
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -69,9 +119,9 @@ function workflow(): string {
         <key>ActionName</key><string>Run Shell Script</string>
         <key>ActionParameters</key>
         <dict>
-          <key>COMMAND_STRING</key><string>${xmlEscape(SHELL_SCRIPT)}</string>
+          <key>COMMAND_STRING</key><string>${xmlEscape(def.script)}</string>
           <key>CheckedForUserDefaultShell</key><true/>
-          <key>inputMethod</key><integer>1</integer>
+          <key>inputMethod</key><integer>${def.inputMethod}</integer>
           <key>shell</key><string>/bin/sh</string>
           <key>source</key><string></string>
         </dict>
@@ -81,10 +131,10 @@ function workflow(): string {
         <key>CanShowWhenRun</key><true/>
         <key>Category</key><array><string>AMCategoryUtilities</string></array>
         <key>Class Name</key><string>RunShellScriptAction</string>
-        <key>InputUUID</key><string>7A1B2C3D-0001-4E5F-9A0B-111111111111</string>
+        <key>InputUUID</key><string>${uuid('01')}</string>
         <key>Keywords</key><array><string>Shell</string><string>Script</string><string>Command</string></array>
-        <key>OutputUUID</key><string>7A1B2C3D-0002-4E5F-9A0B-222222222222</string>
-        <key>UUID</key><string>7A1B2C3D-0003-4E5F-9A0B-333333333333</string>
+        <key>OutputUUID</key><string>${uuid('02')}</string>
+        <key>UUID</key><string>${uuid('03')}</string>
         <key>UnlocalizedApplications</key><array><string>Automator</string></array>
         <key>arguments</key><dict/>
         <key>isViewVisible</key><integer>1</integer>
@@ -98,10 +148,10 @@ function workflow(): string {
   <key>workflowMeta</key>
   <dict>
     <key>documentTypeString</key><string>&lt;nil&gt;</string>
-    <key>name</key><string>${SERVICE_NAME}</string>
-    <key>serviceApplicationBundleID</key><string></string>
-    <key>serviceApplicationPath</key><string></string>
-    <key>serviceInputTypeIdentifier</key><string>com.apple.Automator.fileSystemObject</string>
+    <key>name</key><string>${xmlEscape(serviceName(def))}</string>
+    <key>serviceApplicationBundleID</key><string>${def.finderOnly ? 'com.apple.finder' : ''}</string>
+    <key>serviceApplicationPath</key><string>${def.finderOnly ? '/System/Library/CoreServices/Finder.app' : ''}</string>
+    <key>serviceInputTypeIdentifier</key><string>com.apple.Automator.${def.inputType}</string>
     <key>serviceOutputTypeIdentifier</key><string>com.apple.Automator.nothing</string>
     <key>serviceProcessesInput</key><integer>0</integer>
     <key>workflowTypeIdentifier</key><string>com.apple.Automator.servicesMenu</string>
@@ -111,25 +161,41 @@ function workflow(): string {
 `
 }
 
-function serviceDir(): string {
-  return path.join(os.homedir(), 'Library', 'Services', SERVICE_NAME + '.workflow')
+function installedAll(): boolean {
+  return serviceDefs().every((d) => fs.existsSync(path.join(serviceDir(d), 'Contents', 'document.wflow')))
 }
 
-export function quickActionStatus(): { installed: boolean; path: string } {
-  const dir = serviceDir()
-  const p = path.join(dir, 'Contents', 'document.wflow')
-  return { installed: fs.existsSync(p), path: dir }
+export function quickActionStatus(): { installed: boolean; path: string; services: string[] } {
+  const defs = serviceDefs()
+  return { installed: installedAll(), path: serviceDir(defs[0]), services: defs.map(serviceName) }
 }
 
-export function installQuickAction(): { installed: boolean; path: string; error?: string } {
-  const dir = serviceDir()
+export function installQuickAction(): { installed: boolean; path: string; services: string[]; error?: string } {
+  const defs = serviceDefs()
   try {
-    fs.mkdirSync(path.join(dir, 'Contents'), { recursive: true })
-    fs.writeFileSync(path.join(dir, 'Contents', 'Info.plist'), infoPlist(), 'utf8')
-    fs.writeFileSync(path.join(dir, 'Contents', 'document.wflow'), workflow(), 'utf8')
+    fs.rmSync(path.join(os.homedir(), 'Library', 'Services', LEGACY_SERVICE + '.workflow'), { recursive: true, force: true })
+    for (const def of defs) {
+      const dir = serviceDir(def)
+      fs.mkdirSync(path.join(dir, 'Contents'), { recursive: true })
+      fs.writeFileSync(path.join(dir, 'Contents', 'Info.plist'), infoPlist(def), 'utf8')
+      fs.writeFileSync(path.join(dir, 'Contents', 'document.wflow'), workflow(def), 'utf8')
+    }
     execFile('/System/Library/CoreServices/pbs', ['-update'], () => { /* refresh failures are harmless */ })
-    return quickActionStatus()
+    return { ...quickActionStatus() }
   } catch (e) {
-    return { installed: false, path: dir, error: e instanceof Error ? e.message : String(e) }
+    return { installed: false, path: serviceDir(defs[0]), services: defs.map(serviceName), error: e instanceof Error ? e.message : String(e) }
   }
+}
+
+/** Idempotent startup sync: refreshes the three services when missing or stale (e.g. after an app update). */
+export function syncQuickActions(): void {
+  try {
+    const defs = serviceDefs()
+    let stale = false
+    for (const def of defs) {
+      const wf = path.join(serviceDir(def), 'Contents', 'document.wflow')
+      try { if (fs.readFileSync(wf, 'utf8') !== workflow(def)) { stale = true; break } } catch { stale = true; break }
+    }
+    if (stale) installQuickAction()
+  } catch { /* best effort */ }
 }

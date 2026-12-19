@@ -1,4 +1,4 @@
-// macOS Seatbelt sandbox profiles for Bash execution (sandbox-exec). Pure string building, electron-free.
+// macOS Seatbelt sandbox profiles for Bash + RunCode (sandbox-exec). Pure string building, electron-free.
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -14,14 +14,25 @@ function sbplEscape(p: string): string {
   return p.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
 }
 
-/** Seatbelt profile: allow default; deny writes outside writable roots; strict also denies network. */
 function regexEscape(p: string): string {
   return p.replace(/[\\^$.|?*+()\[\]{}]/g, '\\$&')
 }
 
+/** Credential/private stores a sandboxed shell should not read unless cwd explicitly lives there. */
+const PROTECTED_READ_DIRS = [
+  path.join(os.homedir(), '.ssh'), path.join(os.homedir(), '.aws'), path.join(os.homedir(), '.gnupg'),
+  path.join(os.homedir(), '.kube'), path.join(os.homedir(), '.docker'), path.join(os.homedir(), '.config', 'gh'),
+  path.join(os.homedir(), '.netrc'), path.join(os.homedir(), '.npmrc'), path.join(os.homedir(), '.pypirc'),
+  path.join(os.homedir(), 'Library', 'Keychains'), path.join(os.homedir(), 'Library', 'Cookies'),
+  path.join(os.homedir(), 'Library', 'Application Support', 'Google', 'Chrome'),
+  path.join(os.homedir(), 'Library', 'Application Support', 'Firefox'),
+  '/Library/Keychains'
+]
+
+/** Seatbelt profile: allow default; deny writes outside writable roots; block credential stores; strict denies all network. */
 export function buildSandboxProfile(cwd: string, mode: SandboxMode, tmpdir: string = os.tmpdir()): string {
   const roots = new Set<string>()
-  const add = (p: string): void => { if (p) { roots.add(path.resolve(p)); try { roots.add(fs.realpathSync(p)) } catch { /* unresolved */ } } }
+  const add = (p: string) => { if (p) { roots.add(path.resolve(p)); try { roots.add(fs.realpathSync(p)) } catch { /* unresolved */ } } }
   add(cwd)
   add(tmpdir)
   add('/tmp')
@@ -35,6 +46,12 @@ export function buildSandboxProfile(cwd: string, mode: SandboxMode, tmpdir: stri
     '    (require-not (regex #"' + pattern + '"))',
     ')'
   ]
+  const cwdAbs = path.resolve(cwd)
+  for (const dir of PROTECTED_READ_DIRS) {
+    const abs = path.resolve(dir)
+    if (cwdAbs === abs || cwdAbs.startsWith(abs + path.sep)) continue
+    lines.push('(deny file-read* (subpath "' + sbplEscape(abs) + '"))')
+  }
   if (mode === 'strict') lines.push('(deny network*)')
   return lines.join('\n')
 }
@@ -46,6 +63,24 @@ export function sandboxWrap(command: string, cwd: string, mode: SandboxMode, dan
   if (!bin) return null
   const profile = buildSandboxProfile(cwd, mode)
   return { bin, args: ['-p', profile, '/bin/zsh', '-lc', command], profile }
+}
+
+/** Restricted Seatbelt profile for the RunCode / browser_repl guest.
+ *  Electron's Node mode needs some default services (deny-default SIGTRAPs), so we allow default and then deny
+ *  network, filesystem writes, credential stores, shared temp dirs and the whole home directory except the
+ *  Electron runtime bundle. An escaped vm guest therefore cannot reach user files or the network. */
+export function buildCodeModeProfile(node: string, script: string, roots: string[]): string {
+  void node; void script
+  const exclusions = roots.map((_, i) => ' (require-not (subpath (param "ROOT' + i + '")))').join('')
+  return [
+    '(version 1)',
+    '(allow default)',
+    '(deny network*)',
+    '(deny file-write*)',
+    '(allow file-write* (literal "/dev/null"))',
+    '(deny file-read* (require-all (subpath "/Users")' + exclusions + '))',
+    '(deny file-read* (subpath "/private/tmp") (subpath "/tmp") (subpath "/Library/Keychains"))'
+  ].join('\n')
 }
 
 export function sandboxAvailable(): boolean {

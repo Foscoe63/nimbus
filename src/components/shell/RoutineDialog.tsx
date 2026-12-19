@@ -5,6 +5,8 @@ import { api } from '../../lib/api'
 import type { RoutineInfo, RoutineSchedule } from '../../lib/types'
 import { PROVIDERS_INFO } from '../../lib/providers'
 import { WEEKDAY_SHORT, type RoutineTemplate } from './routineTemplates'
+import { getT } from '../../lib/i18n'
+import { useT } from '../../lib/i18n/useT'
 
 export type RoutineCreateInput = Omit<RoutineInfo, 'id' | 'createdAt' | 'lastRunAt' | 'lastStatus' | 'lastConversationId'>
 
@@ -30,7 +32,7 @@ function scheduleParts(s: RoutineSchedule): { type: TriggerType; time: string; d
 
 function WeekdayChips(p: { days: number[]; onToggle(d: number): void; single?: boolean; selected?: number }) {
   return (
-    <div className="rt-chips" role="group" aria-label="Days">
+    <div className="rt-chips" role="group" aria-label={getT()('routine.daysAria')}>
       {WEEKDAY_SHORT.map((label, d) => {
         const on = p.single ? p.selected === d : p.days.includes(d)
         return (
@@ -51,6 +53,7 @@ function WeekdayChips(p: { days: number[]; onToggle(d: number): void; single?: b
 }
 
 export function RoutineDialog(p: RoutineDialogProps) {
+  const t = useT()
   const [name, setName] = useState('')
   const [instructions, setInstructions] = useState('')
   const [modelKey, setModelKey] = useState('')
@@ -88,7 +91,7 @@ export function RoutineDialog(p: RoutineDialogProps) {
   }, [p.open, p.routine, p.preset, p.defaultProviderId])
 
   const modelOptions = [
-    { value: '', label: 'Default' },
+    { value: '', label: t('routine.default') },
     ...PROVIDERS_INFO.flatMap((prov) =>
       (p.models[prov.id] || []).map((m) => ({ value: prov.id + '::' + m, label: m + ' (' + prov.name + ')' }))
     )
@@ -134,17 +137,17 @@ export function RoutineDialog(p: RoutineDialogProps) {
   }
 
   return (
-    <Modal open={p.open} onClose={p.onClose} title={p.routine ? 'Edit routine' : 'New scheduled task'} width={580}>
+    <Modal open={p.open} onClose={p.onClose} title={p.routine ? t('routine.editTitle') : t('routine.newTitle')} width={580}>
       <form
         className="np rt-form"
         onSubmit={(e) => { e.preventDefault(); void save() }}
       >
         <div className="rt-scroll">
-          <div className="rt-section"><h3 className="rt-section-title">Routine</h3>
-            <TextField label="Name" data-autofocus value={name} onValueChange={setName} placeholder="e.g. Morning briefing" maxLength={120} />
-            <TextArea label="Instructions" hint="Nimbus runs this prompt on schedule and leaves the result here." rows={5} value={instructions} onValueChange={setInstructions} placeholder="What should Nimbus do each time this runs?" />
+          <div className="rt-section"><h3 className="rt-section-title">{t('routine.section')}</h3>
+            <TextField label={t('routine.name')} data-autofocus value={name} onValueChange={setName} placeholder={t('routine.namePlaceholder')} maxLength={120} />
+            <TextArea label={t('routine.instructions')} hint={t('routine.instructionsHint')} rows={5} value={instructions} onValueChange={setInstructions} placeholder={t('routine.instructionsPlaceholder')} />
             <div className="rt-field">
-              <span className="rt-field-label">Model</span>
+              <span className="rt-field-label">{t('routine.model')}</span>
               <Select
                 variant="field"
                 width="100%"
@@ -154,78 +157,78 @@ export function RoutineDialog(p: RoutineDialogProps) {
                   setModelKey(v)
                   if (v) setProviderId(v.slice(0, v.indexOf('::')))
                 }}
-                aria-label="Model"
+                aria-label={t('routine.model')}
               />
             </div>
           </div>
 
-          <div className="rt-section"><h3 className="rt-section-title">Trigger</h3>
+          <div className="rt-section"><h3 className="rt-section-title">{t('routine.trigger')}</h3>
             <Segmented<TriggerType>
               value={trigger}
               onChange={setTrigger}
-              aria-label="Trigger type"
+              aria-label={t('routine.triggerAria')}
               options={[
-                { value: 'daily', label: 'Daily' },
-                { value: 'weekly', label: 'Weekly' },
-                { value: 'interval', label: 'Interval' },
-                { value: 'cron', label: 'Cron' }
+                { value: 'daily', label: t('routine.daily') },
+                { value: 'weekly', label: t('routine.weekly') },
+                { value: 'interval', label: t('routine.interval') },
+                { value: 'cron', label: t('routine.cron') }
               ]}
             />
             <div className="rt-trigger-fields">
               {(trigger === 'daily' || trigger === 'weekly') && (
                 <>
                   <label className="rt-time">
-                    <span className="rt-field-label">Time</span>
-                    <input type="time" className="rt-time-input" value={time} aria-label="Run time" onChange={(e) => setTime(e.target.value)} />
+                    <span className="rt-field-label">{t('routine.time')}</span>
+                    <input type="time" className="rt-time-input" value={time} aria-label={t('routine.runTimeAria')} onChange={(e) => setTime(e.target.value)} />
                   </label>
                   <div className="rt-field">
-                    <span className="rt-field-label">{trigger === 'weekly' ? 'Day' : 'Days'}</span>
+                    <span className="rt-field-label">{trigger === 'weekly' ? t('routine.day') : t('routine.days')}</span>
                     <WeekdayChips days={days} selected={weekday} single={trigger === 'weekly'} onToggle={toggleDay} />
                   </div>
                 </>
               )}
               {trigger === 'interval' && (
-                <TextField label="Every (minutes)" type="number" min={1} value={minutes} onValueChange={setMinutes} aria-label="Interval minutes" />
+                <TextField label={t('routine.everyMinutes')} type="number" min={1} value={minutes} onValueChange={setMinutes} aria-label={t('routine.intervalMinutesAria')} />
               )}
               {trigger === 'cron' && (
-                <TextField label="Cron expression" mono value={expr} onValueChange={setExpr} placeholder="0 9 * * 1-5" aria-label="Cron expression" />
+                <TextField label={t('routine.cronExpression')} mono value={expr} onValueChange={setExpr} placeholder="0 9 * * 1-5" aria-label={t('routine.cronExpressionAria')} />
               )}
             </div>
           </div>
 
-          <div className="rt-section"><h3 className="rt-section-title">Repository</h3>
+          <div className="rt-section"><h3 className="rt-section-title">{t('routine.repository')}</h3>
             <div className="np-folder-row">
-              <span className="np-folder-path nb-truncate">{repoPath || 'None'}</span>
+              <span className="np-folder-path nb-truncate">{repoPath || t('routine.none')}</span>
               <Button type="button" size="sm" icon={<FolderOpen size={14} />} onClick={async () => { const d = await api.pickFolder(); if (d) setRepoPath(d) }}>
-                Choose…
+                {t('routine.choose')}
               </Button>
-              {repoPath && <Button type="button" size="sm" variant="ghost" icon={<X size={14} />} onClick={() => setRepoPath('')} aria-label="Clear repository" />}
+              {repoPath && <Button type="button" size="sm" variant="ghost" icon={<X size={14} />} onClick={() => setRepoPath('')} aria-label={t('routine.clearRepository')} />}
             </div>
           </div>
 
-          <div className="rt-section"><h3 className="rt-section-title">Advanced</h3>
+          <div className="rt-section"><h3 className="rt-section-title">{t('routine.advanced')}</h3>
             <div className="rt-field">
-              <span className="rt-field-label">Provider</span>
+              <span className="rt-field-label">{t('routine.provider')}</span>
               <Select
                 variant="field"
                 width="100%"
                 value={providerId}
                 options={PROVIDERS_INFO.map((pr) => ({ value: pr.id, label: pr.name }))}
                 onChange={setProviderId}
-                aria-label="Provider"
+                aria-label={t('routine.providerAria')}
               />
             </div>
             <div className="rt-enabled-row">
-              <span className="rt-field-label">Enabled</span>
-              <Toggle checked={enabled} onChange={setEnabled} label="Enabled" />
+              <span className="rt-field-label">{t('routine.enabled')}</span>
+              <Toggle checked={enabled} onChange={setEnabled} label={t('routine.enabled')} />
             </div>
           </div>
         </div>
 
         <div className="np-actions">
-          <Button type="button" variant="ghost" onClick={p.onClose}>Cancel</Button>
+          <Button type="button" variant="ghost" onClick={p.onClose}>{t('routine.cancel')}</Button>
           <Button type="submit" variant="primary" disabled={!valid || saving} loading={saving}>
-            {p.routine ? 'Save changes' : 'Create routine'}
+            {p.routine ? t('routine.saveChanges') : t('routine.create')}
           </Button>
         </div>
       </form>

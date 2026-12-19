@@ -1,0 +1,161 @@
+/* Rich previews for FileViewer (images, PDF, office cards). Uses design tokens only. */
+
+.cd-viewer .cd-pane-scroll.cd-fp-scroll {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 12px;
+  padding: 16px;
+}
+
+.cd-fp-image-wrap {
+  position: relative;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  min-height: 96px;
+  justify-content: center;
+}
+
+.cd-fp-image {
+  display: block;
+  max-width: 100%;
+  max-height: calc(100vh - 200px);
+  object-fit: contain;
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-row);
+  background: var(--c-surface-2);
+  box-shadow: var(--shadow-sm);
+  transition: opacity var(--dur-fast) var(--ease);
+}
+
+.cd-fp-image-wrap.is-loading .cd-fp-image {
+  opacity: 0;
+}
+
+.cd-fp-spinner {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--c-muted);
+  pointer-events: none;
+}
+
+.cd-fp-spinner.is-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+}
+
+.cd-fp-caption {
+  max-width: 100%;
+  font-size: var(--fs-xs);
+  color: var(--c-muted);
+  text-align: center;
+}
+
+.cd-viewer .cd-pane-scroll.cd-fp-pdf {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+
+.cd-fp-pdf .cd-fp-spinner.is-overlay {
+  align-items: flex-start;
+  padding-top: 40px;
+}
+
+.cd-fp-pdf-frame {
+  flex: 1;
+  width: 100%;
+  min-height: 420px;
+  border: 0;
+  background: #fff;
+  color-scheme: light;
+}
+
+.cd-fp-note {
+  flex: none;
+  margin: 0;
+  padding: 8px 12px;
+  border-top: 1px solid var(--c-border);
+  color: var(--c-muted);
+  font-size: var(--fs-xs);
+  line-height: 1.45;
+  background: var(--c-bg);
+}
+
+.cd-viewer .cd-pane-scroll.cd-fp-pdf > .nb-empty {
+  margin: auto;
+}
+
+.cd-fp-card {
+  display: flex;
+  gap: 14px;
+  width: 100%;
+  max-width: 420px;
+  margin: auto;
+  padding: 20px;
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-card);
+  background: var(--c-card);
+  box-shadow: var(--shadow-sm);
+}
+
+.cd-fp-card-icon {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--r-row);
+  background: var(--c-accent-weak);
+  color: var(--c-accent-text);
+}
+
+.cd-fp-card-body {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.cd-fp-card-title {
+  font-size: var(--fs-base);
+  font-weight: 600;
+  color: var(--c-text);
+}
+
+.cd-fp-card-kind {
+  font-size: var(--fs-xs);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--c-muted);
+}
+
+.cd-fp-card-text {
+  margin: 6px 0 0;
+  font-size: var(--fs-md);
+  line-height: 1.5;
+  color: var(--c-text-2);
+}
+
+.cd-fp-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cd-fp-image { transition: none; }
+}

@@ -1,13 +1,15 @@
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react'
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ArrowUp, FileText, FolderPlus, Brain, Paperclip, Plus, Square, X } from 'lucide-react'
-import { IconButton, Menu, toast, type MenuItem } from '../common'
-import { runModCommand, useModsInfo } from '../mods/store'
+import { IconButton, Menu, type MenuItem } from '../common'
+import { useModsInfo } from '../mods/store'
 import { api } from '../../lib/api'
-import type { AppConfig, Attachment } from '../../lib/types'
+import type { AppConfig, Attachment, SkillInfo } from '../../lib/types'
 import { fileToAttachment } from './util'
+import { CHAT_SLASH_COMMANDS, slashQuery } from './slash'
 import { MicButton } from './MicButton'
 import { SkillPresetPicker } from './SkillPresetPicker'
 import { appendDictation } from '../../lib/voice'
+import { useT } from '../../lib/i18n/useT'
 
 export interface ComposerHandle {
   focus(): void
@@ -16,10 +18,21 @@ export interface ComposerHandle {
   pickFiles(): Promise<void>
 }
 
+interface SlashChoice {
+  key: string
+  name: string
+  description: string
+  argumentHint: string
+  plugin: string
+  builtin: boolean
+  skill: boolean
+}
+
 export interface ComposerProps {
   variant: 'home' | 'dock'
   placeholder: string
   streaming?: boolean
+  skills?: SkillInfo[]
   config: AppConfig
   /** When `seedKey` changes the text box is replaced with `seedText`. */
   seedText?: string
@@ -36,6 +49,7 @@ export interface ComposerProps {
 }
 
 export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Composer(p, ref) {
+  const t = useT()
   const [text, setText] = useState(p.seedText || '')
   const [files, setFiles] = useState<Attachment[]>([])
   const [dragging, setDragging] = useState(false)
@@ -66,7 +80,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     try {
       addAttachments(await api.pickFiles())
     } catch (e) {
-      propsRef.current.onWarn((e as Error).message || 'Could not add files.')
+      propsRef.current.onWarn((e as Error).message || t('chat.composer.addFilesFailed'))
     }
     area.current?.focus()
   }, [addAttachments])
@@ -127,19 +141,53 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
 
   const canSend = !!text.trim() || files.length > 0
   const submit = async (): Promise<void> => {
-    if (!canSend || p.streaming) return
+    if (!canSend) return
+    // Slash commands are dispatched by the host; it decides whether they can run during a streaming reply.
+    if (p.streaming && !/^\s*\//.test(text)) return
     const res = await p.onSend(text.trim(), files)
     if (res === false) return
     setText('')
     setFiles([])
   }
 
-  // ---- mod slash menu (enabled mods' commands, e.g. /mods, /shape) ----
+  // ---- slash menu (built-in Chat commands + enabled mods' commands, e.g. /clear, /mods, /shape) ----
   const modInfo = useModsInfo()
   const [menuIdx, setMenuIdx] = useState(0)
   const [slashClosed, setSlashClosed] = useState(false)
-  const slashQ = /^\/([\w-]*)$/.exec(text)?.[1]
-  const slashMatches = slashQ === undefined ? [] : modInfo.commands.filter((cd) => {
+  const slashChoices = useMemo<SlashChoice[]>(() => {
+    const builtins = CHAT_SLASH_COMMANDS.map((c) => ({
+      key: 'chat:' + c.name,
+      name: c.name,
+      description: c.name === 'clear' ? t('chat.slash.clearDescription') : c.description,
+      argumentHint: c.arg || '',
+      plugin: '',
+      builtin: true,
+      skill: false
+    }))
+    const builtinNames = new Set(CHAT_SLASH_COMMANDS.map((c) => c.name.toLowerCase()))
+    const mods = modInfo.commands.filter((m) => !builtinNames.has(m.name.toLowerCase())).map((m) => ({
+      key: 'mod:' + m.plugin + ':' + m.name,
+      name: m.name,
+      description: m.description,
+      argumentHint: m.argumentHint,
+      plugin: m.plugin,
+      builtin: false,
+      skill: false
+    }))
+    const taken = new Set([...builtins.map((c) => c.name.toLowerCase()), ...mods.map((c) => c.name.toLowerCase())])
+    const skills = (p.skills || []).filter((s) => s.enabled && !taken.has(s.name.toLowerCase())).map((s) => ({
+      key: 'skill:' + s.name,
+      name: s.name,
+      description: s.description || t('chat.composer.runSkill'),
+      argumentHint: t('chat.composer.arguments'),
+      plugin: '',
+      builtin: false,
+      skill: true
+    }))
+    return [...builtins, ...mods, ...skills]
+  }, [modInfo.commands, p.skills, t])
+  const slashQ = slashQuery(text)
+  const slashMatches = slashQ === undefined ? [] : slashChoices.filter((cd) => {
     const q = slashQ.toLowerCase()
     return cd.name.toLowerCase().startsWith(q) || cd.name.toLowerCase().includes(q) || (cd.description || '').toLowerCase().includes(q)
   })
@@ -149,18 +197,25 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     if (!slashOpen) return
     document.querySelector('.cm-slash-item.is-active')?.scrollIntoView({ block: 'nearest' })
   }, [menuIdx, slashOpen])
-  const runModSlash = (cd: { plugin: string; name: string }, args: string): void => {
+  const runSlash = (name: string): void => {
+    const atts = files
     setText('')
-    void runModCommand(cd.plugin, cd.name, args).then((r) => {
-      if (r.text.trim()) toast({ title: '/' + cd.name, body: r.text, kind: 'info', duration: 8000 })
-    })
+    setSlashClosed(true)
+    const restore = (): void => {
+      setText('/' + name)
+      requestAnimationFrame(() => area.current?.focus())
+    }
+    void Promise.resolve(propsRef.current.onSend('/' + name, atts)).then((res) => {
+      if (res === false) restore()
+      else setFiles([])
+    }).catch(restore)
   }
-  const pickModSlash = (cd: { plugin: string; name: string; argumentHint: string }): void => {
+  const pickSlash = (cd: SlashChoice): void => {
     if (cd.argumentHint) {
       setText('/' + cd.name + ' ')
       setSlashClosed(true)
       requestAnimationFrame(() => area.current?.focus())
-    } else runModSlash(cd, '')
+    } else runSlash(cd.name)
   }
 
   // Mods handing text back: fill puts it in the box, send submits it as the next message.
@@ -223,7 +278,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       if (e.key === 'Tab' || (e.key === 'Enter' && !(p.config.desktop.enterSendsMessage && e.shiftKey))) {
         e.preventDefault()
         const cd = slashMatches[menuIdx] || slashMatches[0]
-        if (cd) pickModSlash(cd)
+        if (cd) pickSlash(cd)
         return
       }
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setSlashClosed(true); return }
@@ -247,28 +302,28 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
 
   const memoryOn = p.config.yourNimbus.memory.useMemory
   const plus: MenuItem[] = [
-    { id: 'upload', label: 'Upload or add files', icon: <Paperclip size={16} />, shortcut: 'CommandOrControl+U', onSelect: () => void pickFiles() }
+    { id: 'upload', label: t('chat.composer.uploadOrAddFiles'), icon: <Paperclip size={16} />, shortcut: 'CommandOrControl+U', onSelect: () => void pickFiles() }
   ]
-  if (p.onAddFolder) plus.push({ id: 'folder', label: 'Add folder', icon: <FolderPlus size={16} />, onSelect: p.onAddFolder })
+  if (p.onAddFolder) plus.push({ id: 'folder', label: t('chat.composer.addFolder'), icon: <FolderPlus size={16} />, onSelect: p.onAddFolder })
   plus.push({ id: 'sep', type: 'separator' })
-  plus.push({ id: 'memory', label: 'Memory', icon: <Brain size={16} />, checked: memoryOn, keepOpen: true, onSelect: () => p.onToggleMemory(!memoryOn) })
+  plus.push({ id: 'memory', label: t('chat.composer.memory'), icon: <Brain size={16} />, checked: memoryOn, keepOpen: true, onSelect: () => p.onToggleMemory(!memoryOn) })
 
   return (
     <div className={'cm cm-' + p.variant + (dragging ? ' is-dragging' : '')}>
       {slashOpen && (
-        <div className="cm-slash" role="listbox" aria-label="Mod commands">
+        <div className="cm-slash" role="listbox" aria-label={t('chat.composer.slashCommands')}>
           {slashMatches.map((cd, i) => (
             <button
-              key={cd.plugin + ':' + cd.name}
+              key={cd.key}
               type="button"
               role="option"
               aria-selected={i === menuIdx}
               className={'cm-slash-item' + (i === menuIdx ? ' is-active' : '')}
               onMouseEnter={() => setMenuIdx(i)}
-              onMouseDown={(e) => { e.preventDefault(); pickModSlash(cd) }}
+              onMouseDown={(e) => { e.preventDefault(); pickSlash(cd) }}
             >
               <span className="cm-slash-name">/{cd.name}</span>
-              <span className="cm-slash-tag">mod</span>
+              {!cd.builtin && <span className="cm-slash-tag">{cd.skill ? t('chat.composer.tagSkill') : t('chat.composer.tagMod')}</span>}
               <span className="cm-slash-desc">{cd.description}</span>
               {cd.argumentHint ? <span className="cm-slash-arg">{cd.argumentHint}</span> : null}
             </button>
@@ -281,7 +336,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             <span className="cm-chip" key={f.name + i} title={f.name}>
               {f.kind === 'image' ? <img src={f.data} alt="" /> : <FileText size={15} />}
               <span className="nb-truncate">{f.name}</span>
-              <button type="button" aria-label={'Remove ' + f.name} onClick={() => setFiles((cur) => cur.filter((_, j) => j !== i))}>
+              <button type="button" aria-label={t('chat.composer.removeAttachment', { name: f.name })} onClick={() => setFiles((cur) => cur.filter((_, j) => j !== i))}>
                 <X size={13} />
               </button>
             </span>
@@ -296,7 +351,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         rows={p.variant === 'home' ? 2 : 1}
         placeholder={suggestText && !text ? suggestText : p.placeholder}
         spellCheck
-        aria-label="Message"
+        aria-label={t('chat.composer.messageAria')}
         onChange={(e) => setText(e.target.value)}
         onSelect={() => { const ta = area.current; if (ta) window.dispatchEvent(new CustomEvent('nimbus:prompt-box', { detail: { text: ta.value, cursor: ta.selectionStart ?? ta.value.length, mounted: true } })) }}
         onKeyDown={onKeyDown}
@@ -307,24 +362,24 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           placement="bottom-start"
           minWidth={250}
           items={plus}
-          trigger={(t) => (
-            <IconButton label="Add" icon={<Plus size={18} />} tooltip={false} className="cm-plus" {...(t as object)} />
+          trigger={(tp) => (
+            <IconButton label={t('chat.composer.add')} icon={<Plus size={18} />} tooltip={false} className="cm-plus" {...(tp as object)} />
           )}
         />
         <span className="nb-spacer" />
         <MicButton cfg={p.config.capabilities.voice} onText={(t) => { setText((cur) => appendDictation(cur, t)); requestAnimationFrame(() => area.current?.focus()) }} />
         <SkillPresetPicker />
         {p.streaming ? (
-          <button type="button" className="cm-send is-stop" onClick={p.onStop} aria-label="Stop response" title="Stop response (Esc)">
+          <button type="button" className="cm-send is-stop" onClick={p.onStop} aria-label={t('chat.composer.stopResponse')} title={t('chat.composer.stopResponseTitle')}>
             <Square size={13} fill="currentColor" />
           </button>
         ) : (
-          <button type="button" className="cm-send" onClick={() => void submit()} disabled={!canSend} aria-label="Send message" title={p.config.desktop.enterSendsMessage ? 'Send (Enter)' : 'Send (⌘Enter)'}>
+          <button type="button" className="cm-send" onClick={() => void submit()} disabled={!canSend} aria-label={t('chat.composer.sendMessage')} title={p.config.desktop.enterSendsMessage ? t('chat.composer.sendEnter') : t('chat.composer.sendModEnter')}>
             <ArrowUp size={17} strokeWidth={2.4} />
           </button>
         )}
       </div>
-      {dragging && <div className="cm-drop">Drop files to attach</div>}
+      {dragging && <div className="cm-drop">{t('chat.composer.dropFiles')}</div>}
     </div>
   )
 })

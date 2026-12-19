@@ -7,6 +7,7 @@ import type { McpServerConfig, McpServerState } from '../../shared/types'
 import type { McpEventRecord, McpHost, McpTaskInfo, ToolDef } from './types'
 import { CalendarClient, DocsClient, DriveClient, GmailClient, SheetsClient, credentialOf, type GoogleCreds, type GoogleEndpoints, type GoogleKind, type GoogleTokenStore } from './google'
 import { childEnv } from './env'
+import { resolveConnectorConfig } from '../services/connectors'
 
 const PROTOCOL = '2024-11-05'
 const EVENT_BUFFER_MAX = 200
@@ -34,7 +35,10 @@ export class StdioTransport implements McpTransport {
   constructor(private cfg: McpServerConfig) {}
   start(): void {
     const argv = this.cfg.args.length === 0 && /\s/.test(this.cfg.command.trim()) ? ['-lc', this.cfg.command] : ['-lc', 'exec "$0" "$@"', this.cfg.command, ...this.cfg.args]
-    const proc = spawn('/bin/zsh', argv, { cwd: this.cfg.cwd || os.homedir(), env: childEnv(this.cfg.env || {}), stdio: ['pipe', 'pipe', 'pipe'], detached: true })
+    const env = childEnv(this.cfg.env || {})
+    // childEnv strips ELECTRON_RUN_AS_NODE; restore it when a bundled connector explicitly sets it so process.execPath runs as Node.
+    if (this.cfg.env && this.cfg.env.ELECTRON_RUN_AS_NODE) env.ELECTRON_RUN_AS_NODE = this.cfg.env.ELECTRON_RUN_AS_NODE
+    const proc = spawn('/bin/zsh', argv, { cwd: this.cfg.cwd || os.homedir(), env, stdio: ['pipe', 'pipe', 'pipe'], detached: true })
     this.proc = proc
     proc.stdout?.on('data', (d: Buffer) => this.onData(d.toString('utf8')))
     proc.stderr?.on('data', (d: Buffer) => { this.tail = (this.tail + d.toString('utf8')).slice(-2000) })
@@ -201,7 +205,7 @@ export class McpClient {
   private pending = new Map<number, { resolve(v: any): void; reject(e: Error): void; timer: ReturnType<typeof setTimeout> }>()
   private stopping = false
 
-  constructor(public cfg: McpServerConfig, private onChange: () => void) {}
+  constructor(public cfg: McpServerConfig, private onChange: () => void, private resolveConnector?: (cfg: McpServerConfig) => McpServerConfig) {}
 
   get state(): McpServerState {
     return { ...this.cfg, status: this.status, error: this.error, tools: this.rawTools.map((t) => ({ name: t.name, description: t.description })) }
@@ -213,7 +217,9 @@ export class McpClient {
     const mode = this.cfg.transport || (this.cfg.url ? 'http' : 'stdio')
     if (this.cfg.url && mode === 'sse') return new HttpTransport(this.cfg.url, this.cfg.headers || {}, true)
     if (this.cfg.url) return new HttpTransport(this.cfg.url, this.cfg.headers || {}, false)
-    return new StdioTransport(this.cfg)
+    let spawnCfg = this.cfg
+    if (/^\s*nimbus:/i.test(this.cfg.command || '')) spawnCfg = (this.resolveConnector || resolveConnectorConfig)(this.cfg)
+    return new StdioTransport(spawnCfg)
   }
 
   async start(): Promise<void> {
@@ -224,7 +230,8 @@ export class McpClient {
     const mode = this.cfg.transport || (this.cfg.url ? 'http' : 'stdio')
     if (mode === 'stdio' && !(this.cfg.command || '').trim()) { this.set('error', 'No command configured'); return }
     if (this.cfg.url && !/^https?:\/\//i.test(this.cfg.url)) { this.set('error', 'Invalid server URL: ' + this.cfg.url); return }
-    const transport = this.makeTransport()
+    let transport: McpTransport
+    try { transport = this.makeTransport() } catch (e) { this.set('error', e instanceof Error ? e.message : String(e)); return }
     this.transport = transport
     transport.onMessage = (msg) => this.onMessage(msg)
     transport.onExit = (why) => this.onExit(why)
@@ -440,6 +447,8 @@ export class McpManager implements McpHost {
   samplingHandler?: McpHost['samplingHandler']
   onTaskNotice?: (message: string) => void
   googleProvider?: GoogleProvider | null
+  /** Optional override for resolving nimbus:<connector> commands (defaults to resolveConnectorConfig). */
+  connectorResolver?: (cfg: McpServerConfig) => McpServerConfig
   private changed = (): void => { this.onChange?.() }
 
   list(): McpServerState[] { return Array.from(this.clients.values()).map((c) => c.state) }
@@ -459,7 +468,7 @@ export class McpManager implements McpHost {
       const cur = this.clients.get(cfg.id)
       if (cur && sig(cur.cfg) === sig(cfg)) { if (cfg.enabled && (cur.status === 'error' || cur.status === 'stopped')) starting.push(cur.start()); continue }
       if (cur) cur.stop()
-      const client = new McpClient(cfg, this.changed)
+      const client = new McpClient(cfg, this.changed, this.connectorResolver)
       client.elicitationHandler = (params) => this.elicitationHandler ? this.elicitationHandler(cfg.name, params) : Promise.resolve({ action: 'cancel' })
       client.samplingHandler = (params) => this.samplingHandler ? this.samplingHandler(cfg.name, params) : Promise.reject(new Error('Sampling is not available in this client'))
       client.samplingCapable = () => Boolean(this.samplingHandler)

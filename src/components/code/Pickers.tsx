@@ -4,6 +4,8 @@ import { CollapsibleModelPicker, Menu, type MenuItem } from '../common'
 import type { AppConfig, Effort, PermissionMode } from '../../lib/types'
 import { providerInfo, providerEnabled } from '../../lib/providers'
 import { clip } from './util'
+import { getT } from '../../lib/i18n'
+import { useT } from '../../lib/i18n/useT'
 
 export const EFFORT_LABEL: Record<Effort, string> = { low: 'Low', medium: 'Medium', high: 'High' }
 export const PERMISSION_INFO: Record<PermissionMode, { label: string; description: string }> = {
@@ -14,7 +16,7 @@ export const PERMISSION_INFO: Record<PermissionMode, { label: string; descriptio
 }
 
 export function shortModel(id: string): string {
-  if (!id) return 'Choose model'
+  if (!id) return getT()('code.picker.chooseModel')
   const base = id.split('/').pop() || id
   return clip(base, 26)
 }
@@ -34,6 +36,7 @@ export interface ModelPickerProps {
 }
 
 export function ModelPicker(p: ModelPickerProps) {
+  const t = useT()
   const groups = useMemo(() => {
     const ids = Object.keys(p.config.providers)
     const order = [p.providerId, ...ids.filter((i) => i !== p.providerId)]
@@ -54,35 +57,37 @@ export function ModelPicker(p: ModelPickerProps) {
     <CollapsibleModelPicker
       placement="top-end"
       triggerClassName="cd-pill"
-      triggerTitle="Model and effort"
+      triggerTitle={t('code.picker.modelAndEffort')}
       triggerContent={(
         <>
           <span className="cd-pill-main">{shortModel(p.model)}</span>
-          <span className="cd-pill-sub">{EFFORT_LABEL[p.effort]}</span>
+          <span className="cd-pill-sub">{t('code.effort.' + p.effort)}</span>
         </>
       )}
       groups={groups}
       selectedProviderId={p.providerId}
       selectedModel={p.model}
       effort={p.effort}
-      effortLabel={(e) => EFFORT_LABEL[e]}
+      effortLabel={(e) => t('code.effort.' + e)}
       onPick={(pid, m) => p.onChange(pid, m)}
       onEffort={p.onEffort}
       open={p.open}
       onOpenChange={p.onOpenChange}
       disabled={p.disabled}
       minWidth={260}
-      searchPlaceholder="Search models"
+      searchPlaceholder={t('code.picker.searchModels')}
       onFirstOpen={() => Object.keys(p.config.providers).filter((pid) => providerEnabled(p.config, pid)).forEach((pid) => { if (!(p.models[pid] || []).length) p.onRequestModels(pid) })}
     />
   )
 }
 
 export function PermissionPicker({ value, onChange, open, onOpenChange }: { value: PermissionMode; onChange(v: PermissionMode): void; open?: boolean; onOpenChange?(o: boolean): void }) {
+  const tr = useT()
+  const labelOf = (m: PermissionMode): string => tr('code.perm.' + m + '.label')
   const items: MenuItem[] = [
-    { id: 'h', type: 'header', label: 'Permission mode' },
+    { id: 'h', type: 'header', label: tr('code.picker.permissionMode') },
     ...(['manual', 'auto', 'acceptEdits', 'dontAsk'] as PermissionMode[]).map((m) => ({
-      id: m, label: PERMISSION_INFO[m].label, description: PERMISSION_INFO[m].description, checked: value === m, onSelect: () => onChange(m),
+      id: m, label: labelOf(m), description: tr('code.perm.' + m + '.desc'), checked: value === m, onSelect: () => onChange(m),
       icon: m === 'manual' ? <Hand size={15} /> : m === 'auto' ? <Zap size={15} /> : m === 'acceptEdits' ? <PencilLine size={15} /> : <Ban size={15} />
     }))
   ]
@@ -93,9 +98,9 @@ export function PermissionPicker({ value, onChange, open, onOpenChange }: { valu
       placement="top-end"
       minWidth={300}
       items={items}
-      trigger={(t) => (
-        <button type="button" className="cd-pill" {...t} title="Permission mode">
-          <span className="cd-pill-main">{(PERMISSION_INFO[value] ?? PERMISSION_INFO.manual).label}</span>
+      trigger={(tp) => (
+        <button type="button" className="cd-pill" {...tp} title={tr('code.picker.permissionMode')}>
+          <span className="cd-pill-main">{labelOf(value ?? 'manual')}</span>
           <ChevronDown size={12} className="cd-pill-chev" />
         </button>
       )}

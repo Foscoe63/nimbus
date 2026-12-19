@@ -130,12 +130,14 @@ export function CapabilitiesPage({ ctx }: { ctx: PageCtx }) {
   const engineText = !vStatus
     ? 'Checking for a local Whisper engine…'
     : vStatus.engine === 'none'
-      ? 'No local Whisper engine found. Install whisper.cpp (`brew install whisper-cpp`) with a ggml model, or MLX Whisper (`uv tool install mlx-whisper`). First MLX use downloads the model.'
-      : vStatus.engine === 'whisper-cli'
-        ? 'whisper.cpp' + (vStatus.ggmlModel ? ' · ' + vStatus.ggmlModel.split('/').pop() : ' · no ggml model found — add one to ~/.cache/whisper.cpp')
-        : vStatus.engine === 'mlx-whisper'
-          ? 'MLX Whisper (Apple Silicon, runs locally)'
-          : 'OpenAI Whisper (Python, runs locally)'
+      ? 'No local speech engine found. Nimbus uses macOS on-device Speech when available; for higher accuracy install whisper.cpp (`brew install whisper-cpp`) with a ggml model, or MLX Whisper (`uv tool install mlx-whisper`).'
+      : vStatus.engine === 'macos-speech'
+        ? 'macOS Speech (on-device, built in — grant Speech Recognition when prompted)'
+        : vStatus.engine === 'whisper-cli'
+          ? 'whisper.cpp' + (vStatus.ggmlModel ? ' · ' + vStatus.ggmlModel.split('/').pop() : ' · no ggml model found — add one to ~/.cache/whisper.cpp')
+          : vStatus.engine === 'mlx-whisper'
+            ? 'MLX Whisper (Apple Silicon, runs locally)'
+            : 'OpenAI Whisper (Python, runs locally)'
   const micText = vStatus?.mic === 'denied'
     ? ' Microphone is blocked — allow Nimbus in System Settings › Privacy & Security › Microphone.'
     : vStatus?.mic === 'not-determined'
@@ -211,8 +213,13 @@ export function CapabilitiesPage({ ctx }: { ctx: PageCtx }) {
           disabled={!c.browserTools}
           title="Real Chrome bridge"
           kw="chrome extension native messaging browser bridge"
-          description="Load the generated unpacked extension from chrome://extensions (Developer mode → Load unpacked) to let Nimbus control tabs in your real Chrome. Reopen Chrome after first setup."
-          control={<Button disabled={!c.browserTools} onClick={() => { void api.chromeOpenExtension().then(() => toast({ title: 'Extension folder opened', body: 'Load it unpacked in chrome://extensions, then reopen Chrome.' })) }}>Open extension folder</Button>}
+          description="Off by default. When on, Nimbus registers a native-messaging host with Chrome and can control tabs in your real Chrome, asking before site actions. After enabling, load the generated unpacked extension from chrome://extensions (Developer mode → Load unpacked) and reopen Chrome."
+          control={
+            <span className="st-inline-gap">
+              <Toggle checked={Boolean(c.chromeBridge)} disabled={!c.browserTools} label="Enable Chrome bridge" onChange={(v) => ctx.patch('capabilities.chromeBridge', v)} />
+              <Button disabled={!c.browserTools || !c.chromeBridge} onClick={() => { void api.chromeOpenExtension().then(() => toast({ title: 'Extension folder opened', body: 'Load it unpacked in chrome://extensions, then reopen Chrome. Nimbus will ask before using it.' })) }}>Open extension folder</Button>
+            </span>
+          }
         />
         <SRow
           indent={1}
@@ -240,7 +247,7 @@ export function CapabilitiesPage({ ctx }: { ctx: PageCtx }) {
           <>
             <SRow title="Per-app always allow" kw="computer use allowed apps" description="Apps listed here can be controlled in computer-use sessions without asking for each new app; risky actions still follow permission mode." control={<Button size="sm" onClick={() => { void api.computerAllowFrontApp().then((l) => { setAllowedApps(l); toast({ title: 'Front app allowed' }) }).catch((e) => toast({ title: 'Could not identify front app', body: errMsg(e), kind: 'error' })) }}>Allow front app</Button>} />
             {allowedApps.map((x) => <SRow key={x.bundleId} title={x.name} description={x.bundleId} control={<Button size="sm" variant="ghost" onClick={() => { void api.computerRemoveAllowedApp(x.bundleId).then(setAllowedApps) }}>Remove</Button>} />)}
-            <SRow title="Record a skill" kw="watch record screen ocr teach" description={recording.recording ? 'Recording screen (' + recording.frames + ' frames) — click Stop to build a skill.' : 'Capture screen frames + OCR while you perform a task, then save the result as a reusable skill.'} control={<Button variant={recording.recording ? 'primary' : undefined} onClick={() => { if (recording.recording) { void api.watchStop().then((r) => { setRecording({ recording: false, frames: 0 }); toast({ title: r.file ? 'Skill created: ' + r.skill : 'Recording stopped', body: r.error || r.file || '', kind: r.error ? 'warning' : 'success', duration: 7000 }) }).catch((e) => toast({ title: 'Could not stop recording', body: errMsg(e), kind: 'error' })) } else { void api.watchStart().then((s) => { setRecording(s); toast({ title: 'Watching your screen', body: 'Perform the task, then return and click Stop.' }) }).catch((e) => toast({ title: 'Could not start recording', body: errMsg(e), kind: 'error' })) } }}>{recording.recording ? 'Stop & make skill' : 'Record a skill'}</Button>} />
+            <SRow title="Record a skill" kw="watch record screen ocr teach" description={recording.recording ? 'Recording screen (' + recording.frames + ' frames) — click Stop to build a skill.' : 'Capture screen frames + OCR while you perform a task, then save the result as a reusable skill.'} control={<Button variant={recording.recording ? 'primary' : undefined} onClick={() => { if (recording.recording) { void api.watchStop().then(async (r: any) => { setRecording({ recording: false, frames: 0 }); let g: any = null; if (!r.error && r.id) { try { g = await (window as any).nimbus.watchGenerateSkill(r.id) } catch (e) { r.error = errMsg(e) } } toast({ title: g ? 'Skill created: ' + g.skill : 'Recording stopped', body: r.error || (g && g.file) || '', kind: r.error ? 'warning' : 'success', duration: 7000 }) }).catch((e) => toast({ title: 'Could not stop recording', body: errMsg(e), kind: 'error' })) } else { void api.watchStart().then((s) => { setRecording(s); toast({ title: 'Watching your screen', body: 'Perform the task, then return and click Stop.' }) }).catch((e) => toast({ title: 'Could not start recording', body: errMsg(e), kind: 'error' })) } }}>{recording.recording ? 'Stop & make skill' : 'Record a skill'}</Button>} />
           </>
         )}
       </Section>

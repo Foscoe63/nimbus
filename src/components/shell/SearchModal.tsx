@@ -5,6 +5,7 @@ import { Kbd, Modal, Tabs, formatRelativeTime, useDebouncedValue } from '../comm
 import type { Conversation, Project } from '../../lib/types'
 import { searchAll, type Hit, type SearchTab } from './search'
 import { api } from '../../lib/api'
+import { useT } from '../../lib/i18n/useT'
 
 export interface SearchModalProps {
   open: boolean
@@ -29,11 +30,11 @@ type Row =
   | { key: string; type: 'hit'; hit: Hit }
   | { key: string; type: 'action'; id: 'ask' | 'new-chat' | 'new-code' | 'new-project'; label: string; icon: ReactNode }
 
-const TABS: { id: SearchTab; label: string }[] = [
-  { id: 'all', label: 'All' },
-  { id: 'chats', label: 'Chats' },
-  { id: 'code', label: 'Code' },
-  { id: 'projects', label: 'Projects' }
+const TABS: { id: SearchTab; label: string; labelKey: string }[] = [
+  { id: 'all', label: 'All', labelKey: 'search.tab.all' },
+  { id: 'chats', label: 'Chats', labelKey: 'search.tab.chats' },
+  { id: 'code', label: 'Code', labelKey: 'search.tab.code' },
+  { id: 'projects', label: 'Projects', labelKey: 'search.tab.projects' }
 ]
 
 function HitIcon({ kind }: { kind: Hit['kind'] }) {
@@ -43,11 +44,12 @@ function HitIcon({ kind }: { kind: Hit['kind'] }) {
 }
 
 function Preview({ hit, conv, project, pos }: { hit: Hit; conv?: Conversation; project?: Project; pos: { left: number; top: number } }) {
+  const t = useT()
   const lines: { role: string; text: string }[] = []
   if (conv) {
     const u = conv.messages.find((m) => m.role === 'user' && m.content.trim())
     const a = [...conv.messages].reverse().find((m) => m.role === 'assistant' && m.content.trim())
-    if (u) lines.push({ role: 'You', text: u.content })
+    if (u) lines.push({ role: t('search.preview.you'), text: u.content })
     if (a && a !== u) lines.push({ role: 'Nimbus', text: a.content.replace(/<think>[\s\S]*?<\/think>/g, '').trim() })
   }
   return createPortal(
@@ -55,7 +57,7 @@ function Preview({ hit, conv, project, pos }: { hit: Hit; conv?: Conversation; p
       <div className="sm-preview-body">
         <div className="sm-preview-title">{hit.title}</div>
         {project && (
-          <div className="sm-preview-text">{project.instructions.trim() || 'No instructions yet.'}</div>
+          <div className="sm-preview-text">{project.instructions.trim() || t('search.preview.noInstructions')}</div>
         )}
         {project?.path && <div className="sm-preview-meta">{project.path}</div>}
         {lines.map((l, i) => (
@@ -64,10 +66,10 @@ function Preview({ hit, conv, project, pos }: { hit: Hit; conv?: Conversation; p
             <p>{l.text.slice(0, 280)}</p>
           </div>
         ))}
-        {conv && !lines.length && <div className="sm-preview-text">No messages yet.</div>}
+        {conv && !lines.length && <div className="sm-preview-text">{t('search.preview.noMessages')}</div>}
       </div>
       <div className="sm-preview-foot">
-        <span>{hit.kind === 'code' ? 'Code' : hit.kind === 'project' ? 'Project' : 'Chat'}{hit.sub ? ' · ' + hit.sub : ''}</span>
+        <span>{hit.kind === 'code' ? t('search.tab.code') : hit.kind === 'project' ? t('search.preview.project') : t('search.preview.chat')}{hit.sub ? ' · ' + hit.sub : ''}</span>
         <span>{formatRelativeTime(hit.ts)}</span>
       </div>
     </div>,
@@ -77,6 +79,7 @@ function Preview({ hit, conv, project, pos }: { hit: Hit; conv?: Conversation; p
 
 /** ⌘K "Search or start a session" / ⇧⌘K "Search". */
 export function SearchModal(p: SearchModalProps) {
+  const t = useT()
   const [query, setQuery] = useState('')
   const [tab, setTab] = useState<SearchTab>('all')
   const [idx, setIdx] = useState(0)
@@ -100,7 +103,7 @@ export function SearchModal(p: SearchModalProps) {
         const mapped: Hit[] = rows.map((r) => {
           const c = p.conversations.find((x) => x.id === r.id)
           const kind: Hit['kind'] = c?.mode === 'code' ? 'code' : 'chat'
-          return { id: r.id, kind, title: c?.title || r.title || 'Chat', sub: '', ts: c?.updatedAt || 0, score: 9, snippet: r.snippet || undefined }
+          return { id: r.id, kind, title: c?.title || r.title || t('search.preview.chat'), sub: '', ts: c?.updatedAt || 0, score: 9, snippet: r.snippet || undefined }
         }).filter((h) => h.title)
         setFts(mapped)
       }).catch(() => { if (live) setFts([]) })
@@ -119,12 +122,12 @@ export function SearchModal(p: SearchModalProps) {
     const out: Row[] = hits.map((h) => ({ key: h.kind + h.id, type: 'hit', hit: h }))
     const actions: Row[] = []
     const typed = query.trim()
-    if (typed && p.variant === 'palette') actions.push({ key: 'a-ask', type: 'action', id: 'ask', label: 'Ask Nimbus: “' + (typed.length > 46 ? typed.slice(0, 44) + '…' : typed) + '”', icon: <MessageCirclePlus size={16} /> })
-    if (tab === 'all' || tab === 'chats') actions.push({ key: 'a-chat', type: 'action', id: 'new-chat', label: 'New chat', icon: <SquarePen size={16} /> })
-    if (tab === 'all' || tab === 'code') actions.push({ key: 'a-code', type: 'action', id: 'new-code', label: 'New Code session', icon: <Code2 size={16} /> })
-    if (tab === 'projects') actions.push({ key: 'a-proj', type: 'action', id: 'new-project', label: 'New project', icon: <Plus size={16} /> })
+    if (typed && p.variant === 'palette') actions.push({ key: 'a-ask', type: 'action', id: 'ask', label: t('search.action.ask', { query: typed.length > 46 ? typed.slice(0, 44) + '…' : typed }), icon: <MessageCirclePlus size={16} /> })
+    if (tab === 'all' || tab === 'chats') actions.push({ key: 'a-chat', type: 'action', id: 'new-chat', label: t('search.action.newChat'), icon: <SquarePen size={16} /> })
+    if (tab === 'all' || tab === 'code') actions.push({ key: 'a-code', type: 'action', id: 'new-code', label: t('search.action.newCode'), icon: <Code2 size={16} /> })
+    if (tab === 'projects') actions.push({ key: 'a-proj', type: 'action', id: 'new-project', label: t('search.action.newProject'), icon: <Plus size={16} /> })
     return [...out, ...actions]
-  }, [hits, tab, query, p.variant])
+  }, [hits, tab, query, p.variant, t])
 
   const active = rows[Math.min(idx, rows.length - 1)]
 
@@ -223,7 +226,7 @@ export function SearchModal(p: SearchModalProps) {
   }
 
   return (
-    <Modal open={p.open} onClose={p.onClose} placement="top" hideHeader width={672} ariaLabel={p.variant === 'palette' ? 'Search or start a session' : 'Search'}>
+    <Modal open={p.open} onClose={p.onClose} placement="top" hideHeader width={672} ariaLabel={p.variant === 'palette' ? t('search.paletteTitle') : t('search.title')}>
       <div className="sm" ref={root} onKeyDown={onKeyDown}>
         <div className="sm-top">
           <Search size={17} className="sm-top-icon" />
@@ -232,30 +235,30 @@ export function SearchModal(p: SearchModalProps) {
             className="sm-input"
             value={query}
             spellCheck={false}
-            placeholder={p.variant === 'palette' ? 'Search or start a session' : 'Search'}
-            aria-label="Search"
+            placeholder={p.variant === 'palette' ? t('search.paletteTitle') : t('search.title')}
+            aria-label={t('search.inputAria')}
             onChange={(e) => setQuery(e.target.value)}
           />
-          <button type="button" className="nb-modal-close" aria-label="Close" onClick={p.onClose}><X size={18} /></button>
+          <button type="button" className="nb-modal-close" aria-label={t('search.close')} onClick={p.onClose}><X size={18} /></button>
         </div>
         <div className="sm-tabs">
-          <Tabs<SearchTab> tabs={TABS} value={tab} onChange={setTab} aria-label="Search type" />
+          <Tabs<SearchTab> tabs={TABS.map((x) => ({ id: x.id, label: t(x.labelKey) }))} value={tab} onChange={setTab} aria-label={t('search.typeAria')} />
         </div>
         <div className="sm-list" ref={list} role="listbox">
-          {hitSection && <div className="sm-section">{query.trim() ? 'Results' : 'Recents'}</div>}
+          {hitSection && <div className="sm-section">{query.trim() ? t('search.results') : t('search.recents')}</div>}
           {hitRows.map(renderRow)}
-          {!hitSection && query.trim() && <div className="sm-empty">No results for “{query.trim()}”.</div>}
-          {!hitSection && !query.trim() && <div className="sm-empty">Nothing here yet. Start a chat to see it listed.</div>}
-          <div className="sm-section">Actions</div>
+          {!hitSection && query.trim() && <div className="sm-empty">{t('search.noResults', { query: query.trim() })}</div>}
+          {!hitSection && !query.trim() && <div className="sm-empty">{t('search.empty')}</div>}
+          <div className="sm-section">{t('search.actions')}</div>
           {actionRows.map(renderRow)}
         </div>
         <div className="sm-foot">
-          <span>Close <Kbd>Esc</Kbd></span>
-          <span>Change type <Kbd>←</Kbd><Kbd>→</Kbd></span>
-          <span>Open <Kbd>↵</Kbd></span>
-          <span>Pin <Kbd>⌥</Kbd><Kbd>↵</Kbd></span>
+          <span>{t('search.footer.close')} <Kbd>Esc</Kbd></span>
+          <span>{t('search.footer.changeType')} <Kbd>←</Kbd><Kbd>→</Kbd></span>
+          <span>{t('search.footer.open')} <Kbd>↵</Kbd></span>
+          <span>{t('search.footer.pin')} <Kbd>⌥</Kbd><Kbd>↵</Kbd></span>
           <span className="nb-spacer" />
-          <span>Compose <Kbd>Tab</Kbd></span>
+          <span>{t('search.footer.compose')} <Kbd>Tab</Kbd></span>
         </div>
       </div>
       {pos && activeHit && <Preview hit={activeHit} conv={previewConv} project={previewProject} pos={pos} />}

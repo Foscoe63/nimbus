@@ -7,6 +7,8 @@ import type { AppConfig, SkillInfo } from '../../../lib/types'
 import { allSkillPresets, computeDisabledForSet, detectSkillProfile, type AnySkillPreset } from '../../../lib/skillProfiles'
 import { DText, Link, SRow, errMsg, session, type PageCtx } from '../kit'
 import { TrustedFoldersModal } from '../managers'
+import { WatchTeachModal } from '../../shell/WatchTeachModal'
+import { watchApi } from '../../../lib/watchApi'
 
 type Desk = AppConfig['desktop']
 
@@ -38,6 +40,8 @@ export function DesktopPage({ ctx }: { ctx: PageCtx }) {
   const [dsDefault, setDsDefault] = useState('')
   const [migBusy, setMigBusy] = useState(false)
   const [clean, setClean] = useState<{ bytes: number; entries: { path: string; label: string; bytes: number }[] } | null>(null)
+  const [teachOpen, setTeachOpen] = useState(false)
+  const [teachRec, setTeachRec] = useState(false)
   const hwChanged = session.hw !== null && session.hw !== d.hardwareAcceleration
 
   const loadUsage = useCallback(() => {
@@ -159,6 +163,21 @@ export function DesktopPage({ ctx }: { ctx: PageCtx }) {
   const reveal = async (p: string) => {
     try { await api.revealPath(p) } catch { toast({ title: 'Folder not found', body: p, kind: 'warning' }) }
   }
+  const startTeach = async (): Promise<void> => {
+    try {
+      const st = await watchApi.start()
+      setTeachRec(st.recording)
+      setTeachOpen(true)
+      if (st.recording) toast({ title: 'Recording workflow', body: 'Perform the task, then return here to stop and review the timeline.', kind: 'success', duration: 4000 })
+      else toast({ title: 'Could not start recording', body: (st.errors && st.errors[0]) || 'Check Screen Recording permissions.', kind: 'error' })
+    } catch (e) {
+      toast({ title: 'Could not start recording', body: errMsg(e), kind: 'error' })
+    }
+  }
+  const openTeach = async (): Promise<void> => {
+    setTeachOpen(true)
+    try { const st = await watchApi.status(); setTeachRec(st.recording) } catch { /* modal shows its own error */ }
+  }
 
   return (
     <>
@@ -245,7 +264,8 @@ export function DesktopPage({ ctx }: { ctx: PageCtx }) {
             </>
           )}
         />
-        <SRow title="Check automatically" kw="automatic updates auto check" description="Check for updates a few seconds after Nimbus starts. Nothing downloads until you ask." control={<Toggle checked={d.autoCheckUpdates} label="Check for updates automatically" onChange={tg('autoCheckUpdates')} />} />
+        <SRow title="Check automatically" kw="automatic updates auto check" description="Check for updates a few seconds after Nimbus starts and every 6 hours while it runs." control={<Toggle checked={d.autoCheckUpdates} label="Check for updates automatically" onChange={tg('autoCheckUpdates')} />} />
+        <SRow indent={1} disabled={!d.autoCheckUpdates} title="Download automatically" kw="background update download auto" description="Download an available update in the background and install it when you quit. You still control when to restart." control={<Toggle checked={Boolean(d.autoDownloadUpdates)} disabled={!d.autoCheckUpdates} label="Download updates automatically" onChange={tg('autoDownloadUpdates')} />} />
         <SRow
           title="Update feed"
           kw="update server feed url github releases"
@@ -261,9 +281,21 @@ export function DesktopPage({ ctx }: { ctx: PageCtx }) {
           control={<Toggle checked={d.spotlightIndexing} label="Index chats in Spotlight" onChange={tg('spotlightIndexing')} />}
         />
         <SRow
+          title="Teach a workflow"
+          kw="watch record teach workflow skill recording timeline ocr"
+          description="Record your screen, clicks, typing and voice narration as you perform a task, then review and trim the timeline and turn it into a reusable skill. Everything stays on this Mac."
+          control={(
+            <>
+              {teachRec && <Badge variant="danger" size="md">Recording</Badge>}
+              <Button onClick={() => void startTeach()}>Start recording</Button>
+              <Button onClick={() => void openTeach()}>Review…</Button>
+            </>
+          )}
+        />
+        <SRow
           title="Finder Quick Action"
           kw="finder services quick action right click send to nimbus workflow"
-          description="Adds “Send to Nimbus” to Finder's right-click Quick Actions menu for selected files."
+          description="Adds three Finder services: New Nimbus Code Session Here (folders), Send to Nimbus (files/folders), and Ask Nimbus (selected text). Refreshed automatically on launch."
           control={qa?.installed ? <Badge size="md">Installed</Badge> : <Button onClick={() => void installQa()}>Install</Button>}
         />
       </Section>
@@ -338,6 +370,7 @@ export function DesktopPage({ ctx }: { ctx: PageCtx }) {
         <SRow title="Claude Code sessions" description="Import terminal Claude Code transcripts from ~/.claude/projects as Nimbus Code sessions." control={<Button disabled={migBusy} onClick={() => void importCli()}>Import CLI sessions</Button>} />
       </Section>
       <TrustedFoldersModal open={trusted} onClose={() => setTrusted(false)} ctx={ctx} />
+      <WatchTeachModal open={teachOpen} onClose={() => { setTeachOpen(false); void watchApi.status().then((st) => setTeachRec(st.recording)).catch(() => undefined) }} />
     </>
   )
 }

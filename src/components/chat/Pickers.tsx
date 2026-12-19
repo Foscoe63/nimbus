@@ -3,6 +3,7 @@ import { CollapsibleModelPicker, Menu, type MenuItem, type Placement } from '../
 import type { AppConfig, Effort, PermissionMode, Project } from '../../lib/types'
 import { PROVIDERS_INFO, providerEnabled } from '../../lib/providers'
 import { capitalize, shortModel } from './util'
+import { useT } from '../../lib/i18n/useT'
 
 export const EFFORTS: Effort[] = ['low', 'medium', 'high']
 
@@ -22,6 +23,7 @@ export interface ModelPickerProps {
 
 /** `Model Effort` button; popover lists models grouped by (collapsible) provider, with Effort + load/manage actions. */
 export function ModelPicker(p: ModelPickerProps) {
+  const t = useT()
   const groups = PROVIDERS_INFO.filter((prov) => providerEnabled(p.config, prov.id) || prov.id === p.providerId).map((prov) => {
     const list = (p.models[prov.id] || []).slice()
     if (prov.id === p.providerId && p.model && !list.includes(p.model)) list.unshift(p.model)
@@ -34,10 +36,10 @@ export function ModelPicker(p: ModelPickerProps) {
     <CollapsibleModelPicker
       placement={p.placement || 'bottom-end'}
       triggerClassName="cm-pill cm-model"
-      triggerTitle="Model and effort"
+      triggerTitle={t('chat.picker.modelAndEffort')}
       triggerContent={(
         <>
-          <span className="cm-model-name">{shortModel(p.model) || 'Choose model'}</span>
+          <span className="cm-model-name">{shortModel(p.model) || t('chat.picker.chooseModel')}</span>
           <span className="cm-model-effort">{capitalize(p.effort)}</span>
         </>
       )}
@@ -51,36 +53,37 @@ export function ModelPicker(p: ModelPickerProps) {
       loading={p.loading}
       onManageProviders={p.onManageProviders}
       minWidth={240}
-      searchPlaceholder="Search models"
+      searchPlaceholder={t('chat.picker.searchModels')}
     />
   )
 }
 
 export function PermissionPicker({ value, onChange, placement = 'bottom-end' }: { value: PermissionMode; onChange(v: PermissionMode): void; placement?: Placement }) {
+  const tr = useT()
   return (
     <Menu
-      title="Permission mode"
+      title={tr('chat.picker.permissionMode')}
       placement={placement}
       width={288}
       items={[
         {
           id: 'manual',
-          label: 'Manual',
-          description: 'Nimbus asks before using new tools or opening new sites.',
+          label: tr('chat.picker.manual'),
+          description: tr('chat.picker.manualDesc'),
           checked: value === 'manual',
           onSelect: () => onChange('manual')
         },
         {
           id: 'auto',
-          label: 'Auto',
-          description: 'Nimbus runs on its own and pauses to ask if anything looks unsafe.',
+          label: tr('chat.picker.auto'),
+          description: tr('chat.picker.autoDesc'),
           checked: value === 'auto',
           onSelect: () => onChange('auto')
         }
       ]}
-      trigger={(t) => (
-        <button type="button" className="cm-pill cm-perm" {...t} title="Permission mode">
-          {value === 'auto' ? 'Auto' : 'Manual'}
+      trigger={(tp) => (
+        <button type="button" className="cm-pill cm-perm" {...tp} title={tr('chat.picker.permissionMode')}>
+          {value === 'auto' ? tr('chat.picker.auto') : tr('chat.picker.manual')}
         </button>
       )}
     />
@@ -102,6 +105,7 @@ export function ProjectPicker({
   onAddFolder(): void
   placement?: Placement
 }) {
+  const tr = useT()
   const sel = projects.find((x) => x.id === selectedId)
   const items: MenuItem[] = projects.map((pr) => ({
     id: pr.id,
@@ -110,22 +114,22 @@ export function ProjectPicker({
     checked: pr.id === selectedId,
     onSelect: () => onSelect(pr.id === selectedId ? null : pr.id)
   }))
-  if (!projects.length) items.push({ id: 'empty', type: 'custom', render: () => <div className="nb-menu-empty">No projects yet.</div> })
+  if (!projects.length) items.push({ id: 'empty', type: 'custom', render: () => <div className="nb-menu-empty">{tr('chat.picker.noProjects')}</div> })
   items.push({ id: 'sep', type: 'separator' })
-  items.push({ id: 'new', label: 'New project', icon: <Plus size={16} />, alwaysShow: true, onSelect: onNewProject })
-  items.push({ id: 'folder', label: 'Add folder', icon: <FolderPlus size={16} />, alwaysShow: true, onSelect: onAddFolder })
+  items.push({ id: 'new', label: tr('chat.picker.newProject'), icon: <Plus size={16} />, alwaysShow: true, onSelect: onNewProject })
+  items.push({ id: 'folder', label: tr('chat.picker.addFolder'), icon: <FolderPlus size={16} />, alwaysShow: true, onSelect: onAddFolder })
   return (
     <Menu
       placement={placement}
       searchable
-      searchPlaceholder="Search projects"
-      emptyText="No projects yet."
+      searchPlaceholder={tr('chat.picker.searchProjects')}
+      emptyText={tr('chat.picker.noProjects')}
       minWidth={246}
       items={items}
       trigger={(t) => (
         <button type="button" className="cm-pill cm-project" {...t}>
           {sel ? <Folder size={14} /> : null}
-          <span className="nb-truncate">{sel ? sel.name : 'Project or folder'}</span>
+          <span className="nb-truncate">{sel ? sel.name : tr('chat.picker.projectOrFolder')}</span>
           <ChevronDown size={14} />
         </button>
       )}

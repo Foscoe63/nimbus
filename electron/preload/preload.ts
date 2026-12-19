@@ -1,6 +1,10 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 import type { NimbusApi } from '../../src/types/preload'
 import type { MenuAction } from '../../shared/shortcuts'
+import { layoutBridge } from './layout'
+import { devicesApi } from './devices'
+import { watchApi } from './watch'
+import { artifactLibsApi } from './artifactLibs'
 
 const uid = (): string => Date.now().toString(36) + Math.random().toString(36).slice(2, 8)
 const invoke = <T = unknown>(channel: string, ...args: unknown[]): Promise<T> => ipcRenderer.invoke(channel, ...args) as Promise<T>
@@ -20,7 +24,15 @@ ipcRenderer.on('menu:action', (_e, a: MenuAction) => {
   for (const l of Array.from(menuListeners)) l(a)
 })
 
+const extensionRequestListeners = new Set<(req: import('../../shared/types').ExtensionInstallRequest) => void>()
+const extensionRequestBuffer: import('../../shared/types').ExtensionInstallRequest[] = []
+ipcRenderer.on('extension:install-request', (_e, req) => {
+  if (extensionRequestListeners.size === 0) { extensionRequestBuffer.push(req); return }
+  for (const l of Array.from(extensionRequestListeners)) l(req)
+})
+
 const api: NimbusApi = {
+  ...artifactLibsApi,
   // ---- config / data ----
   getConfig: () => invoke('config:get'),
   saveConfig: (cfg) => invoke('config:set', cfg),
@@ -88,6 +100,7 @@ const api: NimbusApi = {
   pickFiles: (opts) => invoke('dialog:pick-files', opts),
   revealPath: (p) => invoke('fs:reveal', p),
   openExternal: (url) => invoke('shell:open-external', url),
+  onBrowserOpenUrl: (cb) => subscribe('browser:open-url', cb),
   listDir: (dir) => invoke('fs:list-dir', dir),
   readTextFile: (p, maxBytes) => invoke('fs:read-text', p, maxBytes),
   saveTextFile: (name, content) => invoke('fs:save-text', name, content),
@@ -109,9 +122,6 @@ const api: NimbusApi = {
   computerAllowedApps: () => invoke('computer:allowed-apps'),
   computerAllowFrontApp: () => invoke('computer:allow-front-app'),
   computerRemoveAllowedApp: (id) => invoke('computer:remove-allowed-app', id),
-  watchStart: () => invoke('watch:start'),
-  watchStop: () => invoke('watch:stop'),
-  watchStatus: () => invoke('watch:status'),
   outputStylesList: () => invoke('output-styles:list'),
   cleanupPreview: () => invoke('cleanup:preview'),
   cleanupRun: () => invoke('cleanup:run'),
@@ -213,6 +223,17 @@ const api: NimbusApi = {
   routineDelete: (id) => invoke('routine:delete', id),
   routineRunNow: (id) => invoke('routine:run-now', id),
   importClaudeConfig: () => invoke('claude:import'),
+  extensionPendingRequest: () => invoke('extension:pending-install'),
+  extensionConfirmInstall: (id, values) => invoke('extension:confirm-install', id, values),
+  extensionCancelInstall: (id) => invoke('extension:cancel-install', id),
+  onExtensionInstallRequest: (cb) => {
+    extensionRequestListeners.add(cb)
+    if (extensionRequestBuffer.length) {
+      const pending = extensionRequestBuffer.splice(0)
+      queueMicrotask(() => { for (const r of pending) cb(r) })
+    }
+    return () => { extensionRequestListeners.delete(cb) }
+  },
   artifactRename: (id, title) => invoke('artifact:rename', id, title),
   artifactDelete: (id) => invoke('artifact:delete', id),
   artifactSetPinned: (id, pinned) => invoke('artifact:set-pinned', id, pinned),
@@ -224,6 +245,24 @@ const api: NimbusApi = {
   artifactKvKeys: (id) => invoke('artifact:kv-keys', id),
   artifactReadExtra: (id, name) => invoke('artifact:read-extra', id, name),
   artifactWriteExtra: (id, name, content) => invoke('artifact:write-extra', id, name, content),
+  artifactDbList: (id, collection) => invoke('artifact:db-list', id, collection),
+  artifactDbGet: (id, collection, recordId) => invoke('artifact:db-get', id, collection, recordId),
+  artifactDbPut: (id, collection, recordId, value) => invoke('artifact:db-put', id, collection, recordId, value),
+  artifactDbAdd: (id, collection, value) => invoke('artifact:db-add', id, collection, value),
+  artifactDbDelete: (id, collection, recordId) => invoke('artifact:db-delete', id, collection, recordId),
+  artifactDbClear: (id, collection) => invoke('artifact:db-clear', id, collection),
+  artifactDbBatch: (id, ops) => invoke('artifact:db-batch', id, ops),
+  artifactDbHistory: (id, collection, recordId) => invoke('artifact:db-history', id, collection, recordId),
+  artifactDbRestore: (id, historyId) => invoke('artifact:db-restore', id, historyId),
+  artifactFileList: (id) => invoke('artifact:file-list', id),
+  artifactFileRead: (id, rel) => invoke('artifact:file-read', id, rel),
+  artifactFileWrite: (id, rel, content) => invoke('artifact:file-write', id, rel, content),
+  artifactFileDelete: (id, rel) => invoke('artifact:file-delete', id, rel),
+  artifactFileDir: (id) => invoke('artifact:file-dir', id),
+  artifactMessageAdd: (id, text, anchor) => invoke('artifact:message-add', id, text, anchor),
+  artifactMessagesList: (id, unreadOnly) => invoke('artifact:messages-list', id, unreadOnly),
+  artifactMessagesMarkRead: (id, ids) => invoke('artifact:messages-mark-read', id, ids),
+  artifactPermission: (id, capability) => invoke('artifact:permission', id, capability),
   artifactExportPdf: (id) => invoke('artifact:export-pdf', id),
   artifactExportPptx: (id, model) => invoke('artifact:export-pptx', id, model),
   artifactAppsList: () => invoke('artifact-app:list'),
@@ -243,6 +282,7 @@ const api: NimbusApi = {
   simInstall: (udid, appPath) => invoke('sim:install', udid, appPath),
   simLaunch: (udid, bundleId) => invoke('sim:launch', udid, bundleId),
   simOpenUrl: (udid, url) => invoke('sim:open-url', udid, url),
+  ...devicesApi,
   googleStatus: () => invoke('google:status'),
   googleConnect: (kind?: string) => invoke('google:connect', kind),
   googleDisconnect: () => invoke('google:disconnect'),
@@ -252,9 +292,11 @@ const api: NimbusApi = {
   updaterDownload: () => invoke('updater:download'),
   updaterQuitInstall: () => invoke('updater:quit-install'),
   updaterStatus: () => invoke('updater:status'),
-  onUpdaterStatus: (cb) => subscribe('updater:status', cb)
+  onUpdaterStatus: (cb) => subscribe('updater:status', cb),
+  ...watchApi
 }
 
+Object.assign(api, { layout: layoutBridge })
 contextBridge.exposeInMainWorld('nimbus', api)
 
 export type { NimbusApi }

@@ -8,6 +8,8 @@ import { api, uid } from '../../../lib/api'
 import { MCP_PRESETS, presetToConfig } from '../../../lib/mcpPresets'
 import type { AgentDef, Conversation, McpServerConfig, McpServerState, PluginInfo, SkillInfo } from '../../../lib/types'
 import { DText, Dot, Link, Mono, Notice, basename, errMsg, matches, type PageCtx } from '../kit'
+import { getT } from '../../../lib/i18n'
+import { useT } from '../../../lib/i18n/useT'
 
 type Kind = 'all' | 'connectors' | 'skills' | 'agents'
 type Sort = 'name' | 'name-desc' | 'status'
@@ -34,7 +36,7 @@ export function parseEnv(text: string): { env: Record<string, string>; error?: s
     const l = lines[i].trim()
     if (!l || l.startsWith('#')) continue
     const m = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/.exec(l)
-    if (!m) return { env, error: 'Line ' + (i + 1) + ': use KEY=VALUE' }
+    if (!m) return { env, error: getT()('plugins.validation.lineKV', { line: i + 1 }) }
     env[m[1]] = m[2]
   }
   return { env }
@@ -48,7 +50,7 @@ export function parseHeaders(text: string): { headers: Record<string, string>; e
     const l = lines[i].trim()
     if (!l || l.startsWith('#')) continue
     const m = /^([A-Za-z0-9][A-Za-z0-9_-]*)=(.*)$/.exec(l)
-    if (!m) return { headers, error: 'Line ' + (i + 1) + ': use KEY=VALUE' }
+    if (!m) return { headers, error: getT()('plugins.validation.lineKV', { line: i + 1 }) }
     headers[m[1]] = m[2].trim()
   }
   return { headers }
@@ -72,6 +74,7 @@ function McpModal({ open, initial, existing, onClose, onSave }: {
   onClose(): void
   onSave(s: McpServerConfig): void
 }) {
+  const tr = useT()
   type Transport = 'stdio' | 'http' | 'sse'
   const [name, setName] = useState('')
   const [transport, setTransport] = useState<Transport>('stdio')
@@ -103,21 +106,21 @@ function McpModal({ open, initial, existing, onClose, onSave }: {
   const validate = (): Record<string, string> => {
     const e: Record<string, string> = {}
     const n = name.trim()
-    if (!n) e.name = 'Give the server a name'
-    else if (existing.some((x) => x.id !== initial?.id && x.name.trim().toLowerCase() === n.toLowerCase())) e.name = 'A server with this name already exists'
+    if (!n) e.name = tr('plugins.mcp.nameRequired')
+    else if (existing.some((x) => x.id !== initial?.id && x.name.trim().toLowerCase() === n.toLowerCase())) e.name = tr('plugins.mcp.nameExists')
     if (transport === 'stdio') {
       const cmd = command.trim()
-      if (!cmd) e.command = 'Enter the command that starts the server'
-      else if (/[\r\n]/.test(cmd)) e.command = 'The command must be a single line. Put arguments below.'
+      if (!cmd) e.command = tr('plugins.mcp.commandRequired')
+      else if (/[\r\n]/.test(cmd)) e.command = tr('plugins.mcp.commandSingleLine')
       const pe = parseEnv(env)
       if (pe.error) e.env = pe.error
     } else {
       const u = url.trim()
-      if (!u) e.url = 'Enter the server URL'
+      if (!u) e.url = tr('plugins.mcp.urlRequired')
       else {
         let ok = false
         try { const parsed = new URL(u); ok = parsed.protocol === 'http:' || parsed.protocol === 'https:' } catch { ok = false }
-        if (!ok) e.url = 'Enter a valid URL starting with https:// (http:// works too)'
+        if (!ok) e.url = tr('plugins.mcp.urlInvalid')
       }
       const ph = parseHeaders(headersText)
       if (ph.error) e.headers = ph.error
@@ -155,47 +158,47 @@ function McpModal({ open, initial, existing, onClose, onSave }: {
   const parsedArgs = parseArgs(args)
   const remote = transport !== 'stdio'
   return (
-    <Modal open={open} onClose={onClose} title={editing ? 'Edit MCP server' : 'Add MCP server'} width={600} bodyScroll>
+    <Modal open={open} onClose={onClose} title={editing ? tr('plugins.mcp.editTitle') : tr('plugins.mcp.addTitle')} width={600} bodyScroll>
       <div className="st-form">
         {!initial && (
           <div className="st-examples">
-            <span className="st-faint">Start from an example:</span>
+            <span className="st-faint">{tr('plugins.mcp.startExample')}</span>
             {EXAMPLES.map((x) => (
               <button key={x.label} type="button" className="st-chip" onClick={() => { setName(x.name); setTransport('stdio'); setCommand(x.command); setArgs(x.args); setTried(false) }}>{x.label}</button>
             ))}
           </div>
         )}
-        <TextField data-autofocus label="Name" value={name} onValueChange={setName} placeholder="e.g. Filesystem" error={showErr('name')} onBlur={blur('name')} />
+        <TextField data-autofocus label={tr('plugins.mcp.name')} value={name} onValueChange={setName} placeholder="e.g. Filesystem" error={showErr('name')} onBlur={blur('name')} />
         <div>
-          <div className="nb-field-label" style={{ marginBottom: 6 }}>Transport</div>
-          <Segmented<Transport> aria-label="Transport" value={transport} onChange={(v) => { setTransport(v); setTried(false) }}
+          <div className="nb-field-label" style={{ marginBottom: 6 }}>{tr('plugins.mcp.transport')}</div>
+          <Segmented<Transport> aria-label={tr('plugins.mcp.transportAria')} value={transport} onChange={(v) => { setTransport(v); setTried(false) }}
             options={[{ value: 'stdio', label: 'Stdio' }, { value: 'http', label: 'HTTP' }, { value: 'sse', label: 'SSE' }]} />
         </div>
         {!remote ? (
           <>
-            <TextField label="Command" mono value={command} onValueChange={setCommand} placeholder="npx" error={showErr('command')} onBlur={blur('command')} hint="The program Nimbus runs. It talks to the server over stdin/stdout." />
-            <TextArea label="Arguments" mono rows={3} value={args} onValueChange={setArgs} placeholder={'-y\n@modelcontextprotocol/server-filesystem\n/Users/me/projects'} hint="One per line, or separated by spaces. Use quotes around an argument that contains spaces." />
-            <TextArea label="Environment variables" mono rows={3} value={env} onValueChange={setEnv} placeholder={'API_KEY=…\nDEBUG=1'} error={showErr('env')} hint="One KEY=VALUE per line. Stored on this Mac." />
+            <TextField label={tr('plugins.mcp.command')} mono value={command} onValueChange={setCommand} placeholder="npx" error={showErr('command')} onBlur={blur('command')} hint={tr('plugins.mcp.commandHint')} />
+            <TextArea label={tr('plugins.mcp.arguments')} mono rows={3} value={args} onValueChange={setArgs} placeholder={'-y\n@modelcontextprotocol/server-filesystem\n/Users/me/projects'} hint={tr('plugins.mcp.argumentsHint')} />
+            <TextArea label={tr('plugins.mcp.envVars')} mono rows={3} value={env} onValueChange={setEnv} placeholder={'API_KEY=…\nDEBUG=1'} error={showErr('env')} hint={tr('plugins.mcp.envHint')} />
             <div className="st-cwd">
-              <TextField label="Working folder (optional)" mono value={cwd} onValueChange={setCwd} placeholder="Defaults to your home folder" />
-              <Button onClick={async () => { try { const p = await api.pickFolder(); if (p) setCwd(p) } catch { /* cancelled */ } }}>Browse…</Button>
+              <TextField label={tr('plugins.mcp.workingFolder')} mono value={cwd} onValueChange={setCwd} placeholder={tr('plugins.mcp.workingFolderPlaceholder')} />
+              <Button onClick={async () => { try { const p = await api.pickFolder(); if (p) setCwd(p) } catch { /* cancelled */ } }}>{tr('plugins.mcp.browse')}</Button>
             </div>
             {command.trim() && (
-              <div className="st-preview"><span className="st-faint">Runs:</span> <Mono>{[command.trim(), ...parsedArgs.map((a) => (/\s/.test(a) ? JSON.stringify(a) : a))].join(' ')}</Mono></div>
+              <div className="st-preview"><span className="st-faint">{tr('plugins.mcp.runs')}</span> <Mono>{[command.trim(), ...parsedArgs.map((a) => (/\s/.test(a) ? JSON.stringify(a) : a))].join(' ')}</Mono></div>
             )}
           </>
         ) : (
           <>
-            <TextField label="URL" mono value={url} onValueChange={setUrl} placeholder={transport === 'sse' ? 'https://example.com/sse' : 'https://example.com/mcp'} error={showErr('url')} onBlur={blur('url')} hint={transport === 'sse' ? 'Legacy SSE endpoint of the MCP server.' : 'Streamable HTTP endpoint of the MCP server.'} />
-            <TextArea label="Headers" mono rows={3} value={headersText} onValueChange={setHeadersText} placeholder={'Authorization=Bearer …\nX-Api-Key=…'} error={showErr('headers')} hint="One KEY=VALUE per line. A bearer token goes in as Authorization: Bearer … — headers are stored on this Mac." />
+            <TextField label={tr('plugins.mcp.url')} mono value={url} onValueChange={setUrl} placeholder={transport === 'sse' ? 'https://example.com/sse' : 'https://example.com/mcp'} error={showErr('url')} onBlur={blur('url')} hint={transport === 'sse' ? tr('plugins.mcp.urlHintSse') : tr('plugins.mcp.urlHintHttp')} />
+            <TextArea label={tr('plugins.mcp.headers')} mono rows={3} value={headersText} onValueChange={setHeadersText} placeholder={'Authorization=Bearer …\nX-Api-Key=…'} error={showErr('headers')} hint={tr('plugins.mcp.headersHint')} />
             {url.trim() && (
-              <div className="st-preview"><span className="st-faint">Connects to</span> <Mono>{url.trim()}</Mono> <span className="st-faint">over {transport === 'http' ? 'streamable HTTP' : 'SSE'}</span></div>
+              <div className="st-preview"><span className="st-faint">{tr('plugins.mcp.connectsTo')}</span> <Mono>{url.trim()}</Mono> <span className="st-faint">{tr('plugins.mcp.over')} {transport === 'http' ? tr('plugins.mcp.streamableHttp') : tr('plugins.mcp.sse')}</span></div>
             )}
           </>
         )}
         <div className="st-mgr-foot">
-          <Button onClick={onClose}>Cancel</Button>
-          <Button variant="primary" disabled={!valid} onClick={submit}>{editing ? 'Save' : 'Add server'}</Button>
+          <Button onClick={onClose}>{tr('plugins.mcp.cancel')}</Button>
+          <Button variant="primary" disabled={!valid} onClick={submit}>{editing ? tr('plugins.mcp.save') : tr('plugins.mcp.addServer')}</Button>
         </div>
       </div>
     </Modal>
@@ -245,19 +248,19 @@ function KindBadge({ label, color }: { label: string; color: string }) {
 
 function pluginKind(path: string): { label: string; color: string } {
   const p = path.replace(/\\/g, '/')
-  if (p.includes('.claude/plugins')) return { label: 'Claude', color: '#b97a0f' }
-  if (p.includes('/.nimbus/plugins/')) return { label: 'Nimbus', color: C_PLUGIN }
-  return { label: 'Project', color: C_AGENT }
+  if (p.includes('.claude/plugins')) return { label: getT()('plugins.kind.claude'), color: '#b97a0f' }
+  if (p.includes('/.nimbus/plugins/')) return { label: getT()('plugins.kind.nimbus'), color: C_PLUGIN }
+  return { label: getT()('plugins.kind.project'), color: C_AGENT }
 }
 
 type GoogleKind = 'gmail' | 'calendar' | 'sheets' | 'docs' | 'drive'
 type GoogleStatus = Awaited<ReturnType<typeof api.googleStatus>>
-const GOOGLE_KINDS: { kind: GoogleKind; name: string; icon: ReactNode; color: string; blurb: string }[] = [
-  { kind: 'gmail', name: 'Gmail', icon: <Mail size={17} />, color: '#d93025', blurb: 'Read and send Gmail messages' },
-  { kind: 'calendar', name: 'Google Calendar', icon: <CalendarDays size={17} />, color: '#2f7fc1', blurb: 'Read and create calendar events' },
-  { kind: 'sheets', name: 'Google Sheets', icon: <Sheet size={17} />, color: '#188038', blurb: 'Read and append spreadsheet rows' },
-  { kind: 'docs', name: 'Google Docs', icon: <FileText size={17} />, color: '#1a73e8', blurb: 'Create and find documents' },
-  { kind: 'drive', name: 'Google Drive', icon: <HardDrive size={17} />, color: '#1d9e75', blurb: 'Browse, search and upload files' }
+const GOOGLE_KINDS: { kind: GoogleKind; name: string; icon: ReactNode; color: string; blurbKey: string }[] = [
+  { kind: 'gmail', name: 'Gmail', icon: <Mail size={17} />, color: '#d93025', blurbKey: 'plugins.google.blurb.gmail' },
+  { kind: 'calendar', name: 'Google Calendar', icon: <CalendarDays size={17} />, color: '#2f7fc1', blurbKey: 'plugins.google.blurb.calendar' },
+  { kind: 'sheets', name: 'Google Sheets', icon: <Sheet size={17} />, color: '#188038', blurbKey: 'plugins.google.blurb.sheets' },
+  { kind: 'docs', name: 'Google Docs', icon: <FileText size={17} />, color: '#1a73e8', blurbKey: 'plugins.google.blurb.docs' },
+  { kind: 'drive', name: 'Google Drive', icon: <HardDrive size={17} />, color: '#1d9e75', blurbKey: 'plugins.google.blurb.drive' }
 ]
 
 function PluginRow({ icon, name, badges, sub, active, onEnable, toggle, menu, onClick }: {
@@ -272,6 +275,7 @@ function PluginRow({ icon, name, badges, sub, active, onEnable, toggle, menu, on
   menu?: MenuItem[]
   onClick?: () => void
 }) {
+  const tr = useT()
   return (
     <div className={'st-plug' + (onClick ? ' is-clickable' : '')} onClick={onClick}>
       {icon}
@@ -280,10 +284,10 @@ function PluginRow({ icon, name, badges, sub, active, onEnable, toggle, menu, on
         <div className="st-plug-sub">{sub}</div>
       </div>
       <div className="st-plug-side" onClick={(e) => e.stopPropagation()}>
-        {toggle ? <Toggle checked={toggle.checked} label={toggle.label} onChange={toggle.onChange} /> : !active && <Badge>Disabled</Badge>}
-        {!toggle && !active && onEnable && <Button size="sm" onClick={onEnable}>Enable</Button>}
+        {toggle ? <Toggle checked={toggle.checked} label={toggle.label} onChange={toggle.onChange} /> : !active && <Badge>{tr('plugins.row.disabled')}</Badge>}
+        {!toggle && !active && onEnable && <Button size="sm" onClick={onEnable}>{tr('plugins.row.enable')}</Button>}
         {menu && menu.length > 0 && (
-          <Menu items={menu} placement="bottom-end" minWidth={180} trigger={(p) => <IconButton {...p} label="More actions" icon={<Ellipsis size={16} />} />} />
+          <Menu items={menu} placement="bottom-end" minWidth={180} trigger={(p) => <IconButton {...p} label={tr('plugins.row.moreActions')} icon={<Ellipsis size={16} />} />} />
         )}
       </div>
     </div>
@@ -308,11 +312,11 @@ function saveExpanded(key: string, set: Set<string>): void {
 }
 
 const statusRank: Record<McpServerState['status'], number> = { error: 0, starting: 1, ready: 2, stopped: 3 }
-const statusLabel: Record<McpServerState['status'], string> = { ready: 'Ready', starting: 'Starting…', error: 'Error', stopped: 'Stopped' }
+const statusLabelKey: Record<McpServerState['status'], string> = { ready: 'plugins.status.ready', starting: 'plugins.status.starting', error: 'plugins.status.error', stopped: 'plugins.status.stopped' }
 
 function toolsSummary(a: AgentDef): string {
-  if (a.tools === 'all') return 'All tools'
-  if (!a.tools.length) return 'No tools'
+  if (a.tools === 'all') return getT()('plugins.tools.all')
+  if (!a.tools.length) return getT()('plugins.tools.none')
   return a.tools.length <= 4 ? a.tools.join(', ') : a.tools.slice(0, 4).join(', ') + ' +' + (a.tools.length - 4)
 }
 
@@ -333,6 +337,7 @@ function SkillCreateModal({ open, busy, onClose, onCreate }: {
   onClose(): void
   onCreate(input: { name: string; description: string; body: string }): Promise<boolean> | boolean
 }) {
+  const tr = useT()
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
   const [body, setBody] = useState('')
@@ -349,24 +354,24 @@ function SkillCreateModal({ open, busy, onClose, onCreate }: {
   const submit = async () => {
     const e: Record<string, string> = {}
     const n = name.trim()
-    if (!n) e.name = 'Give the skill a name'
-    else if (/[\\/]/.test(n)) e.name = 'The name can’t contain slashes'
-    if (!body.trim()) e.body = 'Write the instructions Nimbus should follow'
+    if (!n) e.name = tr('plugins.skill.nameRequired')
+    else if (/[\\/]/.test(n)) e.name = tr('plugins.skill.nameNoSlashes')
+    if (!body.trim()) e.body = tr('plugins.skill.bodyRequired')
     if (Object.keys(e).length) { setErrors(e); return }
     const ok = await onCreate({ name: n, description: description.trim(), body: body.trim() })
     if (ok) onClose()
   }
 
   return (
-    <Modal open={open} onClose={onClose} title="Create skill" width={620} bodyScroll>
+    <Modal open={open} onClose={onClose} title={tr('plugins.skill.createTitle')} width={620} bodyScroll>
       <div className="st-form">
-        <TextField data-autofocus label="Name" value={name} onValueChange={setName} placeholder="e.g. pdf-forms" error={errors.name} hint="Used as the skill name. Saved in your skills folder." />
-        <TextField label="Description" value={description} onValueChange={setDescription} placeholder="One line shown in the skill list" />
-        <TextArea label="Instructions" rows={9} value={body} onValueChange={(v) => { setBody(v); setErrors((x) => ({ ...x, body: '' })) }} error={errors.body}
+        <TextField data-autofocus label={tr('plugins.skill.name')} value={name} onValueChange={setName} placeholder="e.g. pdf-forms" error={errors.name} hint={tr('plugins.skill.nameHint')} />
+        <TextField label={tr('plugins.skill.description')} value={description} onValueChange={setDescription} placeholder={tr('plugins.skill.descriptionPlaceholder')} />
+        <TextArea label={tr('plugins.skill.instructions')} rows={9} value={body} onValueChange={(v) => { setBody(v); setErrors((x) => ({ ...x, body: '' })) }} error={errors.body}
           placeholder={'# pdf-forms\n\nWhen the user asks to fill a form:\n1. Read the form fields first\n2. …'} />
         <div className="st-mgr-foot">
-          <Button onClick={onClose} disabled={busy}>Cancel</Button>
-          <Button variant="primary" loading={busy} onClick={() => void submit()}>Create skill</Button>
+          <Button onClick={onClose} disabled={busy}>{tr('plugins.skill.cancel')}</Button>
+          <Button variant="primary" loading={busy} onClick={() => void submit()}>{tr('plugins.skill.create')}</Button>
         </div>
       </div>
     </Modal>
@@ -374,16 +379,18 @@ function SkillCreateModal({ open, busy, onClose, onCreate }: {
 }
 
 function skillSourceNote(s: SkillInfo): string {
+  const t = getT()
   const src = s.source as string
-  if (src === 'builtin') return 'Built-in skills can’t be deleted.'
-  if (src === 'mcp') return 'This prompt comes from an MCP server. Manage it in Connectors above.'
-  if (src === 'plugin') return 'Plugin skills are managed by disabling the plugin.'
-  return 'Only your own skills can be deleted.'
+  if (src === 'builtin') return t('plugins.skill.srcBuiltin')
+  if (src === 'mcp') return t('plugins.skill.srcMcp')
+  if (src === 'plugin') return t('plugins.skill.srcPlugin')
+  return t('plugins.skill.srcUser')
 }
 
 /* ------------------------------------ page --------------------------------- */
 
 export function PluginsPage({ ctx }: { ctx: PageCtx }) {
+  const tr = useT()
   const { config } = ctx
   const [filter, setFilter] = useState('')
   const [kind, setKind] = useState<Kind>(ctx.sub === 'connectors' || ctx.sub === 'skills' || ctx.sub === 'agents' ? (ctx.sub as Kind) : 'all')
@@ -479,7 +486,7 @@ export function PluginsPage({ ctx }: { ctx: PageCtx }) {
 
   const applyServers = async (next: McpServerConfig[]) => {
     ctx.patch('capabilities.mcpServers', next)
-    try { setMcp(await api.mcpApply(next.map(clean))); setMcpErr('') } catch (e) { setMcpErr(errMsg(e)); toast({ title: 'Couldn’t update MCP servers', body: errMsg(e), kind: 'error' }) }
+    try { setMcp(await api.mcpApply(next.map(clean))); setMcpErr('') } catch (e) { setMcpErr(errMsg(e)); toast({ title: tr('plugins.toast.mcpUpdateFailed'), body: errMsg(e), kind: 'error' }) }
   }
   const defs = (): McpServerConfig[] => servers.map(clean)
   const setEnabled = (id: string, enabled: boolean) => void applyServers(defs().map((s) => (s.id === id ? { ...s, enabled } : s)))
@@ -488,15 +495,15 @@ export function PluginsPage({ ctx }: { ctx: PageCtx }) {
     try {
       await api.mcpApply(base.map((s) => (s.id === id ? { ...s, enabled: false } : s)))
       setMcp(await api.mcpApply(base.map((s) => (s.id === id ? { ...s, enabled: true } : s))))
-      toast({ title: 'Server restarted' })
-    } catch (e) { toast({ title: 'Couldn’t restart', body: errMsg(e), kind: 'error' }) }
+      toast({ title: tr('plugins.toast.restarted') })
+    } catch (e) { toast({ title: tr('plugins.toast.restartFailed'), body: errMsg(e), kind: 'error' }) }
   }
   const saveServer = (s: McpServerConfig) => {
     const base = defs()
     const exists = base.some((x) => x.id === s.id)
     void applyServers(exists ? base.map((x) => (x.id === s.id ? s : x)) : [...base, s])
     setEditor({ open: false, server: null })
-    toast({ title: exists ? 'Server updated' : 'Server added', body: s.name, kind: 'success' })
+    toast({ title: exists ? tr('plugins.toast.serverUpdated') : tr('plugins.toast.serverAdded'), body: s.name, kind: 'success' })
   }
   const togglePlugin = async (p: PluginInfo, on: boolean) => {
     const base = plugins ?? []
@@ -506,12 +513,12 @@ export function PluginsPage({ ctx }: { ctx: PageCtx }) {
       setPlugins(next)
       ctx.patch('capabilities.disabledPlugins', next.filter((x) => !x.enabled).map((x) => x.id))
     } catch (e) {
-      toast({ title: 'Couldn’t update plugin', body: errMsg(e), kind: 'error' })
+      toast({ title: tr('plugins.toast.pluginUpdateFailed'), body: errMsg(e), kind: 'error' })
       void loadPlugins()
     }
   }
   const openPluginsFolder = async () => {
-    try { await api.openPluginsFolder() } catch (e) { toast({ title: 'Couldn’t open the plugins folder', body: errMsg(e), kind: 'error' }); return }
+    try { await api.openPluginsFolder() } catch (e) { toast({ title: tr('plugins.toast.pluginsFolderFailed'), body: errMsg(e), kind: 'error' }); return }
     void loadPlugins()
   }
   const loadGoogle = useCallback(async () => {
@@ -523,14 +530,14 @@ export function PluginsPage({ ctx }: { ctx: PageCtx }) {
     try {
       const r = await api.googleConnect()
       if (r.ok) {
-        toast({ title: 'Signed in to Google', body: r.email, kind: 'success' })
+        toast({ title: tr('plugins.toast.googleSignedIn'), body: r.email, kind: 'success' })
         await loadGoogle()
         void loadMcp()
       } else {
-        toast({ title: 'Couldn’t connect', body: r.error || 'Sign-in didn’t finish. Check your Client ID and secret, then try again.', kind: 'error' })
+        toast({ title: tr('plugins.toast.connectFailed'), body: r.error || tr('plugins.toast.googleSignInIncomplete'), kind: 'error' })
       }
     } catch (e) {
-      toast({ title: 'Couldn’t connect', body: errMsg(e), kind: 'error' })
+      toast({ title: tr('plugins.toast.connectFailed'), body: errMsg(e), kind: 'error' })
     } finally {
       setGBusy(false)
     }
@@ -541,11 +548,11 @@ export function PluginsPage({ ctx }: { ctx: PageCtx }) {
     setGBusy(true)
     try {
       await api.googleDisconnect()
-      toast({ title: 'Disconnected', kind: 'success' })
+      toast({ title: tr('plugins.toast.disconnected'), kind: 'success' })
       await loadGoogle()
       void loadMcp()
     } catch (e) {
-      toast({ title: 'Couldn’t disconnect', body: errMsg(e), kind: 'error' })
+      toast({ title: tr('plugins.toast.disconnectFailed'), body: errMsg(e), kind: 'error' })
     } finally {
       setGBusy(false)
     }
@@ -568,9 +575,9 @@ export function PluginsPage({ ctx }: { ctx: PageCtx }) {
       }
       if (skillDetail?.id === sk.id) setSkillDetail(null)
       setDeletingSkill(null)
-      toast({ title: 'Skill deleted', body: sk.name, kind: 'success' })
+      toast({ title: tr('plugins.toast.skillDeleted'), body: sk.name, kind: 'success' })
     } catch (e) {
-      toast({ title: 'Couldn’t delete skill', body: errMsg(e), kind: 'error' })
+      toast({ title: tr('plugins.toast.skillDeleteFailed'), body: errMsg(e), kind: 'error' })
       setDeletingSkill(null)
     } finally {
       setSkillBusy(false)
@@ -582,10 +589,10 @@ export function PluginsPage({ ctx }: { ctx: PageCtx }) {
       const next = await api.createSkill(input)
       setSkills(next)
       setSkillsErr('')
-      toast({ title: 'Skill created', body: input.name, kind: 'success' })
+      toast({ title: tr('plugins.toast.skillCreated'), body: input.name, kind: 'success' })
       return true
     } catch (e) {
-      toast({ title: 'Couldn’t create skill', body: errMsg(e), kind: 'error' })
+      toast({ title: tr('plugins.toast.skillCreateFailed'), body: errMsg(e), kind: 'error' })
       return false
     } finally {
       setSkillBusy(false)
@@ -597,13 +604,13 @@ export function PluginsPage({ ctx }: { ctx: PageCtx }) {
       const before = (skills ?? []).length
       setSkills(next)
       setSkillsErr('')
-      if (next.length > before) toast({ title: 'Skill imported', kind: 'success' })
+      if (next.length > before) toast({ title: tr('plugins.toast.skillImported'), kind: 'success' })
     } catch (e) {
-      toast({ title: 'Import failed', body: errMsg(e), kind: 'error' })
+      toast({ title: tr('plugins.toast.importFailed'), body: errMsg(e), kind: 'error' })
     }
   }
   const openSkillsFolder = async () => {
-    try { await api.openSkillsFolder() } catch (e) { toast({ title: 'Couldn’t open the skills folder', body: errMsg(e), kind: 'error' }) }
+    try { await api.openSkillsFolder() } catch (e) { toast({ title: tr('plugins.toast.skillsFolderFailed'), body: errMsg(e), kind: 'error' }) }
   }
 
   const agentsDir = home ? home + '/.nimbus/agents' : ''
@@ -612,12 +619,12 @@ export function PluginsPage({ ctx }: { ctx: PageCtx }) {
       if (!agentsDir) throw new Error('no home')
       await api.revealPath(agentsDir)
     } catch {
-      toast({ title: 'Agents folder doesn’t exist yet', body: 'Create it with: mkdir -p ~/.nimbus/agents', kind: 'warning' })
+      toast({ title: tr('plugins.toast.agentsFolderMissing'), body: tr('plugins.toast.agentsFolderHint'), kind: 'warning' })
     }
   }
   const copyExample = async () => {
-    try { await navigator.clipboard.writeText(AGENT_EXAMPLE); toast({ title: 'Example agent copied', body: 'Save it as ~/.nimbus/agents/code-reviewer.md', kind: 'success' }) }
-    catch { toast({ title: 'Couldn’t copy', kind: 'error' }) }
+    try { await navigator.clipboard.writeText(AGENT_EXAMPLE); toast({ title: tr('plugins.toast.exampleCopied'), body: tr('plugins.toast.exampleSaved'), kind: 'success' }) }
+    catch { toast({ title: tr('plugins.toast.copyFailed'), kind: 'error' }) }
   }
 
   /* ---- filtering / sorting ---- */
@@ -665,11 +672,11 @@ export function PluginsPage({ ctx }: { ctx: PageCtx }) {
 
   const serverRow = (s: McpServerState) => {
     const menu: MenuItem[] = [
-      { id: 'edit', label: 'Edit', icon: <Pencil size={14} />, onSelect: () => setEditor({ open: true, server: clean(s) }) },
-      ...(s.enabled ? [{ id: 'restart', label: 'Restart', icon: <RotateCw size={14} />, onSelect: () => void restart(s.id) }] : []),
-      { id: 'toggle', label: s.enabled ? 'Disable' : 'Enable', icon: <Power size={14} />, onSelect: () => setEnabled(s.id, !s.enabled) },
+      { id: 'edit', label: tr('plugins.mcp.edit'), icon: <Pencil size={14} />, onSelect: () => setEditor({ open: true, server: clean(s) }) },
+      ...(s.enabled ? [{ id: 'restart', label: tr('plugins.mcp.restart'), icon: <RotateCw size={14} />, onSelect: () => void restart(s.id) }] : []),
+      { id: 'toggle', label: s.enabled ? tr('plugins.mcp.disable') : tr('plugins.mcp.enable'), icon: <Power size={14} />, onSelect: () => setEnabled(s.id, !s.enabled) },
       { id: 'sep', type: 'separator' },
-      { id: 'remove', label: 'Remove', icon: <Trash2 size={14} />, danger: true, onSelect: () => setRemoving(clean(s)) }
+      { id: 'remove', label: tr('plugins.mcp.remove'), icon: <Trash2 size={14} />, danger: true, onSelect: () => setRemoving(clean(s)) }
     ]
     const st = s.enabled ? s.status : 'stopped'
     const remoteT: 'http' | 'sse' | null = s.transport === 'http' || s.transport === 'sse' ? s.transport : s.transport === 'stdio' ? null : s.url ? 'http' : null
@@ -681,7 +688,7 @@ export function PluginsPage({ ctx }: { ctx: PageCtx }) {
     const readTools = tools.filter((t) => !isWriteTool(t))
     const writeTools = tools.filter((t) => isWriteTool(t))
     const pluginName = s.id.includes(':') ? s.id.split(':')[0] : s.id.includes('__') ? s.id.split('__')[0] : null
-    const stateText = !s.enabled ? 'Disabled' : statusLabel[st]
+    const stateText = !s.enabled ? tr('plugins.status.disabled') : tr(statusLabelKey[st])
     const dotTone = !s.enabled ? 'idle' : st === 'ready' ? 'ok' : st === 'starting' ? 'warn' : st === 'error' ? 'error' : 'idle'
 
     const toolGroup = (title: string, list: McpServerState['tools']) => (
@@ -694,12 +701,12 @@ export function PluginsPage({ ctx }: { ctx: PageCtx }) {
             <Select<ToolPolicy>
               width={178}
               value={pols[t.name] ?? 'ask'}
-              aria-label={t.name + ' permission'}
+              aria-label={tr('plugins.mcp.toolPermissionAria', { name: t.name })}
               onChange={(v) => setToolPolicy(s.id, t.name, v)}
               options={[
-                { value: 'ask', label: 'Needs approval' },
-                { value: 'allow', label: 'Always allowed' },
-                { value: 'deny', label: 'Blocked' }
+                { value: 'ask', label: tr('plugins.mcp.permAsk') },
+                { value: 'allow', label: tr('plugins.mcp.permAllow') },
+                { value: 'deny', label: tr('plugins.mcp.permDeny') }
               ]}
             />
           </div>
@@ -715,7 +722,7 @@ export function PluginsPage({ ctx }: { ctx: PageCtx }) {
             <div className="st-plug-name">
               <Dot tone={dotTone} />
               <span className="st-mono-name" title={s.name}>{s.name}</span>
-              <Badge>{remoteT ? 'Remote MCP server' : 'Local MCP server'}</Badge>
+              <Badge>{remoteT ? tr('plugins.mcp.remoteServer') : tr('plugins.mcp.localServer')}</Badge>
               {remoteT && <KindBadge label={remoteT === 'http' ? 'HTTP' : 'SSE'} color={remoteT === 'http' ? C_CONN : '#8b5cf6'} />}
               {pluginName && pluginName !== s.name && <Badge>{pluginName}</Badge>}
             </div>
@@ -726,9 +733,9 @@ export function PluginsPage({ ctx }: { ctx: PageCtx }) {
           <div className="st-plug-side">
             <span className="st-mcp-state">{stateText}</span>
             <Toggle checked={s.enabled} label={s.name} onChange={(v) => setEnabled(s.id, v)} />
-            <Menu items={menu} placement="bottom-end" minWidth={180} trigger={(p) => <IconButton {...p} label="More actions" icon={<Ellipsis size={16} />} />} />
+            <Menu items={menu} placement="bottom-end" minWidth={180} trigger={(p) => <IconButton {...p} label={tr('plugins.row.moreActions')} icon={<Ellipsis size={16} />} />} />
             <IconButton
-              label={expanded ? 'Collapse tools' : 'Expand tools'}
+              label={expanded ? tr('plugins.mcp.collapseTools') : tr('plugins.mcp.expandTools')}
               icon={<ChevronDown size={16} className={'st-chev' + (expanded ? ' is-open' : '')} />}
               active={expanded}
               onClick={() => toggleExpanded(expandedServers, setExpandedServers, s.id, 'nimbus.settings.mcpExpanded')}
@@ -739,22 +746,22 @@ export function PluginsPage({ ctx }: { ctx: PageCtx }) {
           <div className="st-mcp-tools">
             {tools.length === 0 ? (
               <div className="st-mcp-empty">
-                Connect the server to see its tools.
+                {tr('plugins.mcp.connectToSeeTools')}
                 {s.enabled && st === 'error' && s.error && <span className="st-err"> {s.error}</span>}
-                {!s.enabled && <span className="st-faint"> Enable the server above to connect.</span>}
+                {!s.enabled && <span className="st-faint">{tr('plugins.mcp.enableToConnect')}</span>}
               </div>
             ) : (
               <>
                 <div className="st-mcp-summary">
-                  <span>Tools ({tools.length}) · {allowN} always allowed · {denyN} blocked</span>
+                  <span>{tr('plugins.mcp.toolsSummary', { count: tools.length, allow: allowN, deny: denyN })}</span>
                   <span className="st-inline-gap">
-                    <Button size="sm" variant="ghost" onClick={() => setAllToolPolicies(s.id, tools, 'allow')}>Allow all</Button>
-                    <Button size="sm" variant="ghost" onClick={() => setAllToolPolicies(s.id, tools, 'ask')}>Ask for all</Button>
-                    <Button size="sm" variant="ghost" onClick={() => setAllToolPolicies(s.id, tools, 'deny')}>Block all</Button>
+                    <Button size="sm" variant="ghost" onClick={() => setAllToolPolicies(s.id, tools, 'allow')}>{tr('plugins.mcp.allowAll')}</Button>
+                    <Button size="sm" variant="ghost" onClick={() => setAllToolPolicies(s.id, tools, 'ask')}>{tr('plugins.mcp.askAll')}</Button>
+                    <Button size="sm" variant="ghost" onClick={() => setAllToolPolicies(s.id, tools, 'deny')}>{tr('plugins.mcp.blockAll')}</Button>
                   </span>
                 </div>
-                {readTools.length > 0 && toolGroup('Read-only tools', readTools)}
-                {writeTools.length > 0 && toolGroup('Write/delete tools', writeTools)}
+                {readTools.length > 0 && toolGroup(tr('plugins.mcp.readOnlyTools'), readTools)}
+                {writeTools.length > 0 && toolGroup(tr('plugins.mcp.writeTools'), writeTools)}
               </>
             )}
           </div>
@@ -774,15 +781,15 @@ export function PluginsPage({ ctx }: { ctx: PageCtx }) {
         active={on}
         onClick={() => setSkillDetail(s)}
         onEnable={() => toggleSkill(s.id, true)}
-        badges={<><Badge>Skill</Badge><Badge>{src === 'builtin' ? 'Built in' : src === 'mcp' ? 'MCP prompt' : 'Installed locally'}</Badge></>}
-        sub={<span className="st-clamp" title={s.description}>{s.description || 'No description'}</span>}
+        badges={<><Badge>{tr('plugins.skill.badgeSkill')}</Badge><Badge>{src === 'builtin' ? tr('plugins.skill.badgeBuiltin') : src === 'mcp' ? tr('plugins.skill.badgeMcp') : tr('plugins.skill.badgeLocal')}</Badge></>}
+        sub={<span className="st-clamp" title={s.description}>{s.description || tr('plugins.skill.noDescription')}</span>}
         menu={[
-          { id: 'view', label: 'View details', icon: <Sparkles size={14} />, onSelect: () => setSkillDetail(s) },
-          { id: 'toggle', label: on ? 'Disable' : 'Enable', icon: <Power size={14} />, onSelect: () => toggleSkill(s.id, !on) },
-          ...(s.path ? [{ id: 'reveal', label: 'Show in Finder', icon: <FolderOpen size={14} />, onSelect: () => void api.revealPath(s.path).catch(() => toast({ title: 'File not found', kind: 'warning' })) }] : []),
+          { id: 'view', label: tr('plugins.skill.viewDetails'), icon: <Sparkles size={14} />, onSelect: () => setSkillDetail(s) },
+          { id: 'toggle', label: on ? tr('plugins.mcp.disable') : tr('plugins.mcp.enable'), icon: <Power size={14} />, onSelect: () => toggleSkill(s.id, !on) },
+          ...(s.path ? [{ id: 'reveal', label: tr('plugins.skill.showInFinder'), icon: <FolderOpen size={14} />, onSelect: () => void api.revealPath(s.path).catch(() => toast({ title: tr('plugins.skill.fileNotFound'), kind: 'warning' })) }] : []),
           ...(deletableSkill(s) ? [
             { id: 'sep-del', type: 'separator' as const },
-            { id: 'delete', label: 'Delete skill', icon: <Trash2 size={14} />, danger: true, onSelect: () => setDeletingSkill(s) }
+            { id: 'delete', label: tr('plugins.skill.deleteSkill'), icon: <Trash2 size={14} />, danger: true, onSelect: () => setDeletingSkill(s) }
           ] : [])
         ]}
       />
@@ -798,14 +805,14 @@ export function PluginsPage({ ctx }: { ctx: PageCtx }) {
       onClick={() => setDetail(a)}
       badges={
         <>
-          <Badge variant={a.source === 'builtin' ? 'neutral' : 'accent'}>{a.source === 'builtin' ? 'Built in' : a.source === 'user' ? 'User' : 'Project'}</Badge>
-          {a.readOnly && <Badge>Read-only</Badge>}
+          <Badge variant={a.source === 'builtin' ? 'neutral' : 'accent'}>{a.source === 'builtin' ? tr('plugins.skill.badgeBuiltin') : a.source === 'user' ? tr('plugins.agent.badgeUser') : tr('plugins.agent.badgeProject')}</Badge>
+          {a.readOnly && <Badge>{tr('plugins.agent.badgeReadOnly')}</Badge>}
         </>
       }
       sub={<><span className="st-clamp" title={a.description}>{a.description}</span><span className="st-faint">{toolsSummary(a)}{a.model ? ' · ' + a.model : ''}</span></>}
       menu={[
-        { id: 'view', label: 'View details', onSelect: () => setDetail(a) },
-        ...(a.path ? [{ id: 'reveal', label: 'Show in Finder', icon: <FolderOpen size={14} />, onSelect: () => void api.revealPath(a.path!).catch(() => undefined) }] : [])
+        { id: 'view', label: tr('plugins.skill.viewDetails'), onSelect: () => setDetail(a) },
+        ...(a.path ? [{ id: 'reveal', label: tr('plugins.plugin.showInFinder'), icon: <FolderOpen size={14} />, onSelect: () => void api.revealPath(a.path!).catch(() => undefined) }] : [])
       ]}
     />
   )
@@ -841,49 +848,49 @@ export function PluginsPage({ ctx }: { ctx: PageCtx }) {
             <>
               {p.description ? <span className="st-clamp" title={p.description}>{p.description}</span> : null}
               <span className="st-plug-meta">
-                {p.skills > 0 && <span className="st-count-chip" style={chip('#d97706')}><Sparkles size={11} />{p.skills} skill{p.skills === 1 ? '' : 's'}</span>}
-                {p.agents > 0 && <span className="st-count-chip" style={chip('#0e9384')}><Bot size={11} />{p.agents} agent{p.agents === 1 ? '' : 's'}</span>}
-                {p.mcpServers > 0 && <span className="st-count-chip" style={chip(C_CONN)}><Plug size={11} />{p.mcpServers} server{p.mcpServers === 1 ? '' : 's'}</span>}
+                {p.skills > 0 && <span className="st-count-chip" style={chip('#d97706')}><Sparkles size={11} />{p.skills === 1 ? tr('plugins.plugin.skillOne', { count: p.skills }) : tr('plugins.plugin.skillsMany', { count: p.skills })}</span>}
+                {p.agents > 0 && <span className="st-count-chip" style={chip('#0e9384')}><Bot size={11} />{p.agents === 1 ? tr('plugins.plugin.agentOne', { count: p.agents }) : tr('plugins.plugin.agentsMany', { count: p.agents })}</span>}
+                {p.mcpServers > 0 && <span className="st-count-chip" style={chip(C_CONN)}><Plug size={11} />{p.mcpServers === 1 ? tr('plugins.plugin.serverOne', { count: p.mcpServers }) : tr('plugins.plugin.serversMany', { count: p.mcpServers })}</span>}
                 <span className="st-plug-pathmono" title={p.path}><Mono>{p.path}</Mono></span>
               </span>
             </>
           }
           menu={[
-            { id: 'folder', label: 'Show in Finder', icon: <FolderOpen size={14} />, onSelect: () => void api.revealPath(p.path).catch(() => toast({ title: 'Folder not found', body: p.path, kind: 'warning' })) },
-            { id: 'toggle', label: p.enabled ? 'Disable' : 'Enable', icon: <Power size={14} />, onSelect: () => void togglePlugin(p, !p.enabled) }
+            { id: 'folder', label: tr('plugins.plugin.showInFinder'), icon: <FolderOpen size={14} />, onSelect: () => void api.revealPath(p.path).catch(() => toast({ title: tr('plugins.plugin.folderNotFound'), body: p.path, kind: 'warning' })) },
+            { id: 'toggle', label: p.enabled ? tr('plugins.mcp.disable') : tr('plugins.mcp.enable'), icon: <Power size={14} />, onSelect: () => void togglePlugin(p, !p.enabled) }
           ]}
         />
         {expanded && (
           <div className="st-plug-detail">
             {pSkills.length > 0 && (
               <>
-                <SectionHead inline icon={<Sparkles size={13} />} color={C_SKILL} label="Skills" count={pSkills.length} />
+                <SectionHead inline icon={<Sparkles size={13} />} color={C_SKILL} label={tr('plugins.plugin.skills')} count={pSkills.length} />
                 {pSkills.map((sk) => detailRow('sk:' + sk.id, <Sparkles size={14} />, '#d97706', sk.name, sk.description || '', { checked: !disabledSkills.has(sk.id), label: sk.name, onChange: (v) => toggleSkill(sk.id, v) }))}
               </>
             )}
             {pAgents.length > 0 && (
               <>
-                <SectionHead inline icon={<Bot size={13} />} color={C_AGENT} label="Agents" count={pAgents.length} />
+                <SectionHead inline icon={<Bot size={13} />} color={C_AGENT} label={tr('plugins.plugin.agents')} count={pAgents.length} />
                 {pAgents.map((ag) => detailRow('ag:' + ag.name, <Bot size={14} />, '#0e9384', ag.name, ag.description || '', { checked: !disabledAgents.has(ag.name), label: ag.name, onChange: (v) => toggleAgent(ag.name, v) }))}
               </>
             )}
             {pServers.length > 0 && (
               <>
-                <SectionHead inline icon={<Plug size={13} />} color={C_CONN} label="MCP servers" count={pServers.length} />
+                <SectionHead inline icon={<Plug size={13} />} color={C_CONN} label={tr('plugins.plugin.mcpServers')} count={pServers.length} />
                 {pServers.map((sv) => (
                   <div key={sv.id} className="st-plug-detail-row">
                     <Tile glyph={<Plug size={14} />} color={C_CONN} sm />
                     <div className="st-mgr-text">
                       <div className="st-mgr-name st-mono-name">{sv.name}</div>
-                      <div className="st-mgr-sub">{sv.enabled ? sv.status : 'disabled'}{sv.tools.length ? ' · ' + sv.tools.length + ' tools' : ''}</div>
+                      <div className="st-mgr-sub">{sv.enabled ? sv.status : tr('plugins.plugin.statusDisabled')}{sv.tools.length ? tr('plugins.plugin.toolsCount', { count: sv.tools.length }) : ''}</div>
                     </div>
                   </div>
                 ))}
-                <div className="st-faint st-plug-detail-hint">Per-tool permissions for these servers are managed on their cards below.</div>
+                <div className="st-faint st-plug-detail-hint">{tr('plugins.plugin.permissionsHint')}</div>
               </>
             )}
             {pSkills.length === 0 && pAgents.length === 0 && pServers.length === 0 && (
-              <div className="st-faint">No skills, agents or MCP servers found in this plugin folder yet.</div>
+              <div className="st-faint">{tr('plugins.plugin.emptyDetail')}</div>
             )}
           </div>
         )}
@@ -905,88 +912,88 @@ export function PluginsPage({ ctx }: { ctx: PageCtx }) {
   const skBodyShown = skBodyText.length > 2500 ? skBodyText.slice(0, 2500) + '\n…' : skBodyText
 
   const addMenu: MenuItem[] = [
-    { id: 'mcp', label: 'Add MCP server…', icon: <Plug size={14} />, onSelect: () => setEditor({ open: true, server: null }) },
-    { id: 'skills', label: 'Open skills folder', icon: <FolderOpen size={14} />, onSelect: () => void openSkillsFolder() },
-    { id: 'skill-new', label: 'Create skill…', icon: <Sparkles size={14} />, onSelect: () => setCreatingSkill(true) },
-    { id: 'skill-import', label: 'Import skill…', icon: <Upload size={14} />, onSelect: () => void importSkillFlow() },
-    { id: 'agents', label: 'Show agents folder', icon: <FolderOpen size={14} />, onSelect: () => void revealAgents() },
-    { id: 'plugins', label: 'Open plugins folder', icon: <FolderOpen size={14} />, onSelect: () => void openPluginsFolder() }
+    { id: 'mcp', label: tr('plugins.menu.addMcp'), icon: <Plug size={14} />, onSelect: () => setEditor({ open: true, server: null }) },
+    { id: 'skills', label: tr('plugins.menu.openSkillsFolder'), icon: <FolderOpen size={14} />, onSelect: () => void openSkillsFolder() },
+    { id: 'skill-new', label: tr('plugins.menu.createSkill'), icon: <Sparkles size={14} />, onSelect: () => setCreatingSkill(true) },
+    { id: 'skill-import', label: tr('plugins.menu.importSkill'), icon: <Upload size={14} />, onSelect: () => void importSkillFlow() },
+    { id: 'agents', label: tr('plugins.menu.showAgentsFolder'), icon: <FolderOpen size={14} />, onSelect: () => void revealAgents() },
+    { id: 'plugins', label: tr('plugins.menu.openPluginsFolder'), icon: <FolderOpen size={14} />, onSelect: () => void openPluginsFolder() }
   ]
   const sortMenu: MenuItem[] = [
-    { id: 'name', label: 'Name (A–Z)', checked: sort === 'name', onSelect: () => setSort('name') },
-    { id: 'name-desc', label: 'Name (Z–A)', checked: sort === 'name-desc', onSelect: () => setSort('name-desc') },
-    { id: 'status', label: 'Needs attention first', checked: sort === 'status', onSelect: () => setSort('status') }
+    { id: 'name', label: tr('plugins.sort.nameAsc'), checked: sort === 'name', onSelect: () => setSort('name') },
+    { id: 'name-desc', label: tr('plugins.sort.nameDesc'), checked: sort === 'name-desc', onSelect: () => setSort('name-desc') },
+    { id: 'status', label: tr('plugins.sort.attentionFirst'), checked: sort === 'status', onSelect: () => setSort('status') }
   ]
 
   return (
     <div className="st-plugins">
       <div className="st-plug-bar">
-        <SearchInput variant="outlined" value={filter} onChange={setFilter} placeholder="Filter your plugins" />
-        <Segmented<Kind> size="md" aria-label="Plugin type" value={kind} onChange={setKind}
-          options={[{ value: 'all', label: 'All', icon: <LayoutGrid size={14} /> }, { value: 'connectors', label: 'Connectors', icon: <Plug size={14} /> }, { value: 'skills', label: 'Skills', icon: <Sparkles size={14} /> }, { value: 'agents', label: 'Agents', icon: <Bot size={14} /> }]} />
-        <Menu items={sortMenu} placement="bottom-end" minWidth={190} trigger={(p) => <IconButton {...p} size="md" label="Sort" icon={<ListFilter size={17} />} />} />
-        <Menu items={addMenu} placement="bottom-end" minWidth={200} trigger={(p) => <Button {...p} variant="primary" icon={<Plus size={14} />}>Add</Button>} />
+        <SearchInput variant="outlined" value={filter} onChange={setFilter} placeholder={tr('plugins.filter.placeholder')} />
+        <Segmented<Kind> size="md" aria-label={tr('plugins.typeAria')} value={kind} onChange={setKind}
+          options={[{ value: 'all', label: tr('plugins.kind.all'), icon: <LayoutGrid size={14} /> }, { value: 'connectors', label: tr('plugins.kind.connectors'), icon: <Plug size={14} /> }, { value: 'skills', label: tr('plugins.kind.skills'), icon: <Sparkles size={14} /> }, { value: 'agents', label: tr('plugins.kind.agents'), icon: <Bot size={14} /> }]} />
+        <Menu items={sortMenu} placement="bottom-end" minWidth={190} trigger={(p) => <IconButton {...p} size="md" label={tr('plugins.sort.label')} icon={<ListFilter size={17} />} />} />
+        <Menu items={addMenu} placement="bottom-end" minWidth={200} trigger={(p) => <Button {...p} variant="primary" icon={<Plus size={14} />}>{tr('plugins.add')}</Button>} />
       </div>
 
       {mcpErr && showC && (
-        <Notice tone="warn" actions={<Button size="sm" onClick={() => void loadMcp()}>Try again</Button>}>Couldn’t reach the MCP service ({mcpErr}). Your saved servers are shown, but their status is unknown.</Notice>
+        <Notice tone="warn" actions={<Button size="sm" onClick={() => void loadMcp()}>{tr('plugins.tryAgain')}</Button>}>{tr('plugins.notice.mcpUnreachable', { error: mcpErr })}</Notice>
       )}
-      {skillsErr && showS && <Notice tone="warn" actions={<Button size="sm" onClick={() => void loadSkills()}>Try again</Button>}>Couldn’t read skills: {skillsErr}</Notice>}
-      {agentsErr && showA && <Notice tone="warn" actions={<Button size="sm" onClick={() => void loadAgents(projectDir)}>Try again</Button>}>Couldn’t read agents: {agentsErr}</Notice>}
+      {skillsErr && showS && <Notice tone="warn" actions={<Button size="sm" onClick={() => void loadSkills()}>{tr('plugins.tryAgain')}</Button>}>{tr('plugins.notice.skillsReadFailed', { error: skillsErr })}</Notice>}
+      {agentsErr && showA && <Notice tone="warn" actions={<Button size="sm" onClick={() => void loadAgents(projectDir)}>{tr('plugins.tryAgain')}</Button>}>{tr('plugins.notice.agentsReadFailed', { error: agentsErr })}</Notice>}
 
-      {loading && <div className="st-loading"><Spinner size={16} /> Loading plugins…</div>}
+      {loading && <div className="st-loading"><Spinner size={16} /> {tr('plugins.loading')}</div>}
 
       {showP && (
         <section className="st-plug-section">
           <div className="st-plug-head">
             <span className="st-inline-gap">
               <span className="st-sec-chip st-sec-chip-lg" style={{ background: 'color-mix(in srgb, ' + C_PLUGIN + ' 18%, transparent)', color: C_PLUGIN }} aria-hidden><Puzzle size={15} /></span>
-              <h3 className="nb-section-title">Local plugins</h3>
+              <h3 className="nb-section-title">{tr('plugins.local.title')}</h3>
             </span>
-            <Button size="sm" icon={<FolderOpen size={13} />} onClick={openPluginsFolder}>Open plugins folder</Button>
+            <Button size="sm" icon={<FolderOpen size={13} />} onClick={openPluginsFolder}>{tr('plugins.local.openFolder')}</Button>
           </div>
-          <p className="st-plug-hint">Claude plugin folders in ~/.claude/plugins are discovered automatically.</p>
-          {pluginsErr && <Notice tone="warn" actions={<Button size="sm" onClick={() => void loadPlugins()}>Try again</Button>}>Couldn’t read local plugins: {pluginsErr}</Notice>}
+          <p className="st-plug-hint">{tr('plugins.local.hint')}</p>
+          {pluginsErr && <Notice tone="warn" actions={<Button size="sm" onClick={() => void loadPlugins()}>{tr('plugins.tryAgain')}</Button>}>{tr('plugins.local.readFailed', { error: pluginsErr })}</Notice>}
           {plugins === null && !pluginsErr ? (
-            <div className="st-loading"><Spinner size={16} /> Loading local plugins…</div>
+            <div className="st-loading"><Spinner size={16} /> {tr('plugins.local.loading')}</div>
           ) : fPlugins.length ? (
             fPlugins.map(pluginRow)
           ) : (
-            <EmptyState compact icon={<Puzzle size={22} />} title={filter ? 'No plugins match “' + filter + '”' : 'No local plugins yet'} description={filter ? undefined : 'Plugins bundle skills, agents and MCP servers. Open the plugins folder to add one.'} action={!filter ? <Button size="sm" icon={<FolderOpen size={13} />} onClick={openPluginsFolder}>Open plugins folder</Button> : undefined} />
+            <EmptyState compact icon={<Puzzle size={22} />} title={filter ? tr('plugins.local.noMatch', { filter }) : tr('plugins.local.none')} description={filter ? undefined : tr('plugins.local.noneDesc')} action={!filter ? <Button size="sm" icon={<FolderOpen size={13} />} onClick={openPluginsFolder}>{tr('plugins.local.openFolder')}</Button> : undefined} />
           )}
         </section>
       )}
 
       {showC && (
         <section className="st-plug-section">
-          <SectionHead icon={<Globe size={13} />} color={C_GOOGLE} label="Google connectors" />
+          <SectionHead icon={<Globe size={13} />} color={C_GOOGLE} label={tr('plugins.google.section')} />
           <div className="st-google-creds">
             <DText
-              label="Client ID"
+              label={tr('plugins.google.clientId')}
               mono
               value={config.capabilities.googleConnectors.clientId}
               placeholder="… .apps.googleusercontent.com"
-              aria-label="Google Client ID"
+              aria-label={tr('plugins.google.clientIdAria')}
               onCommit={(v) => ctx.patch('capabilities.googleConnectors.clientId', v.trim())}
             />
             <DText
-              label="Client Secret"
+              label={tr('plugins.google.clientSecret')}
               mono
               type="password"
               autoComplete="off"
               value={config.capabilities.googleConnectors.clientSecret}
               placeholder="GOCSPX-…"
-              aria-label="Google Client Secret"
+              aria-label={tr('plugins.google.clientSecretAria')}
               onCommit={(v) => ctx.patch('capabilities.googleConnectors.clientSecret', v.trim())}
             />
           </div>
           <p className="st-hint">
-            One sign-in unlocks Gmail, Calendar, Sheets, Docs and Drive. Create an OAuth &ldquo;Desktop app&rdquo; client in Google Cloud Console, enable those five APIs, and add this exact redirect URI (no trailing slash) under Authorized redirect URIs:{' '}
+            {tr('plugins.google.hintBefore')}
             <Mono>http://127.0.0.1:8765</Mono>{' '}
-            <Link onClick={() => { void navigator.clipboard?.writeText('http://127.0.0.1:8765').catch(() => undefined); toast({ title: 'Redirect URI copied' }) }}>Copy</Link>{' · '}
-            <Link onClick={() => void api.openExternal('https://console.cloud.google.com/apis/credentials')}>Open Google Cloud Console <ArrowUpRight size={12} className="st-inline-icon" /></Link>
+            <Link onClick={() => { void navigator.clipboard?.writeText('http://127.0.0.1:8765').catch(() => undefined); toast({ title: tr('plugins.google.redirectCopied') }) }}>{tr('plugins.google.copy')}</Link>{' · '}
+            <Link onClick={() => void api.openExternal('https://console.cloud.google.com/apis/credentials')}>{tr('plugins.google.openConsole')} <ArrowUpRight size={12} className="st-inline-icon" /></Link>
           </p>
-          {gErr && <Notice tone="warn">Couldn’t read Google connection status: {gErr}</Notice>}
+          {gErr && <Notice tone="warn">{tr('plugins.google.statusReadFailed', { error: gErr })}</Notice>}
           {(() => {
             const credsMissing = !config.capabilities.googleConnectors.clientId.trim() || !config.capabilities.googleConnectors.clientSecret.trim()
             const anyConnected = GOOGLE_KINDS.some((g) => gStatus?.[g.kind]?.connected)
@@ -994,12 +1001,12 @@ export function PluginsPage({ ctx }: { ctx: PageCtx }) {
             return (
               <div className="st-google-actions">
                 {!allConnected && (
-                  <Button variant="primary" loading={gBusy} disabled={credsMissing || gBusy} title={credsMissing ? 'Enter your Client ID and Client Secret above first' : undefined} onClick={() => void googleConnectFlow()}>Sign in with Google</Button>
+                  <Button variant="primary" loading={gBusy} disabled={credsMissing || gBusy} title={credsMissing ? tr('plugins.google.credentialsNeeded') : undefined} onClick={() => void googleConnectFlow()}>{tr('plugins.google.signIn')}</Button>
                 )}
                 {anyConnected && (
-                  <Button variant="danger" disabled={gBusy} onClick={() => setGDisconnect(true)}>Disconnect Google</Button>
+                  <Button variant="danger" disabled={gBusy} onClick={() => setGDisconnect(true)}>{tr('plugins.google.disconnect')}</Button>
                 )}
-                {anyConnected && !allConnected && <span className="st-faint">Some services are missing from this sign-in — sign in again to grant them all.</span>}
+                {anyConnected && !allConnected && <span className="st-faint">{tr('plugins.google.someMissing')}</span>}
               </div>
             )
           })()}
@@ -1010,23 +1017,23 @@ export function PluginsPage({ ctx }: { ctx: PageCtx }) {
               <div key={g.kind} className="st-plug">
                 <Tile glyph={g.icon} color={g.color} />
                 <div className="st-plug-main">
-                  <div className="st-plug-name"><span title={g.name}>{g.name}</span>{connected && <KindBadge label="Connected" color="#1d9e75" />}</div>
+                  <div className="st-plug-name"><span title={g.name}>{g.name}</span>{connected && <KindBadge label={tr('plugins.google.connected')} color="#1d9e75" />}</div>
                   <div className="st-plug-sub">
-                    <span className="st-inline"><Dot tone={connected ? 'ok' : 'idle'} />{st ? connected ? 'Connected as ' + (st.email || 'your Google account') : 'Not connected' : 'Checking…'}</span>
-                    <span className="st-faint"> · {g.blurb}</span>
+                    <span className="st-inline"><Dot tone={connected ? 'ok' : 'idle'} />{st ? connected ? tr('plugins.google.connectedAs', { email: st.email || tr('plugins.google.yourAccount') }) : tr('plugins.google.notConnected') : tr('plugins.google.checking')}</span>
+                    <span className="st-faint"> · {tr(g.blurbKey)}</span>
                   </div>
                 </div>
               </div>
             )
           })}
-          <p className="st-google-note">Tools appear under Connectors below once connected — manage per-tool permissions there.</p>
+          <p className="st-google-note">{tr('plugins.google.note')}</p>
         </section>
       )}
 
       {showC && (
         <section className="st-plug-section">
-          <SectionHead icon={<Plug size={13} />} color={C_CONN} label="Presets" count={MCP_PRESETS.length} />
-          <p className="st-plug-hint">Start from a preset — it opens in the MCP editor, ready to finish and enable.</p>
+          <SectionHead icon={<Plug size={13} />} color={C_CONN} label={tr('plugins.presets.section')} count={MCP_PRESETS.length} />
+          <p className="st-plug-hint">{tr('plugins.presets.hint')}</p>
           {MCP_PRESETS.map((preset) => (
             <div key={preset.id} className="st-plug">
               <Tile glyph={<Plug size={17} />} color={C_CONN} />
@@ -1035,7 +1042,7 @@ export function PluginsPage({ ctx }: { ctx: PageCtx }) {
                 <div className="st-plug-sub">{preset.blurb}</div>
               </div>
               <div className="st-plug-side">
-                <Button size="sm" icon={<Plus size={13} />} onClick={() => setEditor({ open: true, server: presetToConfig(preset) })}>Add</Button>
+                <Button size="sm" icon={<Plus size={13} />} onClick={() => setEditor({ open: true, server: presetToConfig(preset) })}>{tr('plugins.add')}</Button>
               </div>
             </div>
           ))}
@@ -1043,16 +1050,16 @@ export function PluginsPage({ ctx }: { ctx: PageCtx }) {
       )}
 
       <section className="st-plug-section">
-        <h3 className="nb-section-title">Active</h3>
-        {showC && activeServers.length > 0 && <><SectionHead icon={<Plug size={13} />} color={C_CONN} label="Connectors" count={activeServers.length} />{activeServers.map(serverRow)}</>}
+        <h3 className="nb-section-title">{tr('plugins.active')}</h3>
+        {showC && activeServers.length > 0 && <><SectionHead icon={<Plug size={13} />} color={C_CONN} label={tr('plugins.section.connectors')} count={activeServers.length} />{activeServers.map(serverRow)}</>}
         {showS && (
           <>
             <div className="st-plug-head">
-              <SectionHead inline icon={<Sparkles size={13} />} color={C_SKILL} label="Skills" count={activeSkills.length} />
+              <SectionHead inline icon={<Sparkles size={13} />} color={C_SKILL} label={tr('plugins.section.skills')} count={activeSkills.length} />
               <span className="st-inline-gap">
-                <Button size="sm" icon={<Upload size={13} />} onClick={() => void importSkillFlow()}>Import skill</Button>
-                <Button size="sm" icon={<FolderOpen size={13} />} onClick={() => void openSkillsFolder()}>Open folder</Button>
-                <Button size="sm" variant="primary" icon={<Plus size={13} />} onClick={() => setCreatingSkill(true)}>Add skill</Button>
+                <Button size="sm" icon={<Upload size={13} />} onClick={() => void importSkillFlow()}>{tr('plugins.skills.import')}</Button>
+                <Button size="sm" icon={<FolderOpen size={13} />} onClick={() => void openSkillsFolder()}>{tr('plugins.skills.openFolder')}</Button>
+                <Button size="sm" variant="primary" icon={<Plus size={13} />} onClick={() => setCreatingSkill(true)}>{tr('plugins.skills.add')}</Button>
               </span>
             </div>
             {activeSkills.map(skillRow)}
@@ -1060,7 +1067,7 @@ export function PluginsPage({ ctx }: { ctx: PageCtx }) {
         )}
         {showA && fAgents.length > 0 && (
           <>
-            <SectionHead icon={<Bot size={13} />} color={C_AGENT} label={'Agents' + (projectDir ? ' · project: ' + basename(projectDir) : '')} count={fAgents.length} />
+            <SectionHead icon={<Bot size={13} />} color={C_AGENT} label={projectDir ? tr('plugins.section.agentsProject', { name: basename(projectDir) }) : tr('plugins.section.agents')} count={fAgents.length} />
             {fAgents.map(agentRow)}
           </>
         )}
@@ -1068,18 +1075,18 @@ export function PluginsPage({ ctx }: { ctx: PageCtx }) {
           <EmptyState
             compact
             icon={<Plug size={22} />}
-            title={filter ? 'Nothing matches “' + filter + '”' : 'Nothing active yet'}
-            description={filter ? undefined : 'Add an MCP server to give Nimbus new tools, or drop a skill into your skills folder.'}
-            action={!filter ? <Button variant="primary" icon={<Plus size={14} />} onClick={() => setEditor({ open: true, server: null })}>Add MCP server</Button> : undefined}
+            title={filter ? tr('plugins.empty.noMatch', { filter }) : tr('plugins.empty.noneActive')}
+            description={filter ? undefined : tr('plugins.empty.noneActiveDesc')}
+            action={!filter ? <Button variant="primary" icon={<Plus size={14} />} onClick={() => setEditor({ open: true, server: null })}>{tr('plugins.addMcp')}</Button> : undefined}
           />
         )}
       </section>
 
       {offCount > 0 && (
         <section className="st-plug-section">
-          <h3 className="nb-section-title">Not active</h3>
-          {showC && offServers.length > 0 && <><SectionHead icon={<Plug size={13} />} color={C_CONN} label="Connectors" count={offServers.length} />{offServers.map(serverRow)}</>}
-          {showS && offSkills.length > 0 && <><SectionHead icon={<Sparkles size={13} />} color={C_SKILL} label="Skills" count={offSkills.length} />{offSkills.map(skillRow)}</>}
+          <h3 className="nb-section-title">{tr('plugins.notActive')}</h3>
+          {showC && offServers.length > 0 && <><SectionHead icon={<Plug size={13} />} color={C_CONN} label={tr('plugins.section.connectors')} count={offServers.length} />{offServers.map(serverRow)}</>}
+          {showS && offSkills.length > 0 && <><SectionHead icon={<Sparkles size={13} />} color={C_SKILL} label={tr('plugins.section.skills')} count={offSkills.length} />{offSkills.map(skillRow)}</>}
         </section>
       )}
 
@@ -1088,26 +1095,26 @@ export function PluginsPage({ ctx }: { ctx: PageCtx }) {
           icon={<Bot size={18} />}
           actions={
             <>
-              <Button size="sm" icon={<FolderOpen size={13} />} onClick={revealAgents}>Show agents folder</Button>
-              <Button size="sm" icon={<Copy size={13} />} onClick={copyExample}>Copy example agent</Button>
+              <Button size="sm" icon={<FolderOpen size={13} />} onClick={revealAgents}>{tr('plugins.agents.showFolder')}</Button>
+              <Button size="sm" icon={<Copy size={13} />} onClick={copyExample}>{tr('plugins.agents.copyExample')}</Button>
             </>
           }
         >
-          Add your own agents as Markdown files in <Mono>~/.nimbus/agents</Mono> (every project) or <Mono>&lt;project&gt;/.nimbus/agents</Mono> (one project). A project agent overrides a user agent, which overrides a built-in one with the same name.
+          {tr('plugins.agents.noticeA')}<Mono>~/.nimbus/agents</Mono>{tr('plugins.agents.noticeB')}<Mono>&lt;project&gt;/.nimbus/agents</Mono>{tr('plugins.agents.noticeC')}
         </Notice>
       )}
 
       <div className="st-plug-foot">
-        <Link onClick={() => void api.openExternal(MCP_HOME)}>Find and add more plugins <ArrowUpRight size={13} className="st-inline-icon" /></Link>
+        <Link onClick={() => void api.openExternal(MCP_HOME)}>{tr('plugins.footer.findMore')} <ArrowUpRight size={13} className="st-inline-icon" /></Link>
       </div>
 
       <McpModal open={editor.open} initial={editor.server} existing={servers} onClose={() => setEditor({ open: false, server: null })} onSave={saveServer} />
       <ConfirmDialog
         open={!!removing}
         danger
-        title={'Remove ' + (removing?.name ?? 'server') + '?'}
-        description="Nimbus stops the server and forgets its settings. Your files are not touched."
-        confirmLabel="Remove"
+        title={tr('plugins.remove.title', { name: removing?.name ?? tr('plugins.remove.serverFallback') })}
+        description={tr('plugins.remove.desc')}
+        confirmLabel={tr('plugins.remove.confirm')}
         onCancel={() => setRemoving(null)}
         onConfirm={() => { if (removing) void applyServers(defs().filter((s) => s.id !== removing.id)); setRemoving(null) }}
       />
@@ -1115,18 +1122,18 @@ export function PluginsPage({ ctx }: { ctx: PageCtx }) {
         {detail && (
           <div className="st-form">
             <div className="st-inline-gap">
-              <Badge variant={detail.source === 'builtin' ? 'neutral' : 'accent'}>{detail.source === 'builtin' ? 'Built in' : detail.source === 'user' ? 'User agent' : 'Project agent'}</Badge>
-              {detail.readOnly && <Badge>Read-only</Badge>}
-              {detail.permissionMode && detail.permissionMode !== 'default' && <Badge>{detail.permissionMode} mode</Badge>}
+              <Badge variant={detail.source === 'builtin' ? 'neutral' : 'accent'}>{detail.source === 'builtin' ? tr('plugins.skill.badgeBuiltin') : detail.source === 'user' ? tr('plugins.agentDetail.userAgent') : tr('plugins.agentDetail.projectAgent')}</Badge>
+              {detail.readOnly && <Badge>{tr('plugins.agent.badgeReadOnly')}</Badge>}
+              {detail.permissionMode && detail.permissionMode !== 'default' && <Badge>{tr('plugins.agentDetail.modeBadge', { mode: detail.permissionMode })}</Badge>}
             </div>
             <p className="st-agent-desc">{detail.description}</p>
-            <div className="st-kv"><span>Tools</span><span>{detail.tools === 'all' ? 'Every tool except Agent' : detail.tools.join(', ') || 'None'}</span></div>
-            <div className="st-kv"><span>Model</span><span>{detail.model || 'Same as the session'}</span></div>
-            {detail.path && <div className="st-kv"><span>File</span><span><Mono>{detail.path}</Mono></span></div>}
-            <div className="st-kv is-col"><span>Instructions</span><pre className="st-pre">{detail.systemPrompt.length > 1500 ? detail.systemPrompt.slice(0, 1500) + '…' : detail.systemPrompt || '(empty)'}</pre></div>
+            <div className="st-kv"><span>{tr('plugins.agentDetail.tools')}</span><span>{detail.tools === 'all' ? tr('plugins.agentDetail.allExceptAgent') : detail.tools.join(', ') || tr('plugins.agentDetail.none')}</span></div>
+            <div className="st-kv"><span>{tr('plugins.agentDetail.model')}</span><span>{detail.model || tr('plugins.agentDetail.sameAsSession')}</span></div>
+            {detail.path && <div className="st-kv"><span>{tr('plugins.agentDetail.file')}</span><span><Mono>{detail.path}</Mono></span></div>}
+            <div className="st-kv is-col"><span>{tr('plugins.agentDetail.instructions')}</span><pre className="st-pre">{detail.systemPrompt.length > 1500 ? detail.systemPrompt.slice(0, 1500) + '…' : detail.systemPrompt || tr('plugins.agentDetail.empty')}</pre></div>
             <div className="st-mgr-foot">
-              {detail.path && <Button icon={<FolderOpen size={14} />} onClick={() => void api.revealPath(detail.path!).catch(() => undefined)}>Show in Finder</Button>}
-              <Button onClick={() => setDetail(null)}>Close</Button>
+              {detail.path && <Button icon={<FolderOpen size={14} />} onClick={() => void api.revealPath(detail.path!).catch(() => undefined)}>{tr('plugins.plugin.showInFinder')}</Button>}
+              <Button onClick={() => setDetail(null)}>{tr('plugins.agentDetail.close')}</Button>
             </div>
           </div>
         )}
@@ -1135,33 +1142,33 @@ export function PluginsPage({ ctx }: { ctx: PageCtx }) {
         {skillDetail && (
           <div className="st-form">
             <div className="st-inline-gap">
-              <Badge variant={skillDetail.source === 'builtin' ? 'neutral' : 'accent'}>{skillDetail.source === 'builtin' ? 'Built in' : skillDetail.source === 'mcp' ? 'MCP prompt' : 'User skill'}</Badge>
-              {!disabledSkills.has(skillDetail.id) ? <Badge variant="success">Enabled</Badge> : <Badge>Disabled</Badge>}
+              <Badge variant={skillDetail.source === 'builtin' ? 'neutral' : 'accent'}>{skillDetail.source === 'builtin' ? tr('plugins.skill.badgeBuiltin') : skillDetail.source === 'mcp' ? tr('plugins.skill.badgeMcp') : tr('plugins.skillDetail.userSkill')}</Badge>
+              {!disabledSkills.has(skillDetail.id) ? <Badge variant="success">{tr('plugins.skillDetail.enabled')}</Badge> : <Badge>{tr('plugins.skillDetail.disabled')}</Badge>}
             </div>
-            <p className="st-agent-desc">{skillDetail.description || 'No description.'}</p>
-            {skillDetail.path && <div className="st-kv"><span>File</span><span><Mono>{skillDetail.path}</Mono></span></div>}
+            <p className="st-agent-desc">{skillDetail.description || tr('plugins.skillDetail.noDescription')}</p>
+            {skillDetail.path && <div className="st-kv"><span>{tr('plugins.agentDetail.file')}</span><span><Mono>{skillDetail.path}</Mono></span></div>}
             <div className="st-kv is-col">
-              <span>Instructions</span>
+              <span>{tr('plugins.agentDetail.instructions')}</span>
               {skBody?.loading ? (
-                <div className="st-loading"><Spinner size={15} /> Reading skill…</div>
+                <div className="st-loading"><Spinner size={15} /> {tr('plugins.skillDetail.reading')}</div>
               ) : skBody?.error ? (
-                <Notice tone="danger">Couldn’t read this skill file: {skBody.error}</Notice>
+                <Notice tone="danger">{tr('plugins.skillDetail.readFailed', { error: skBody.error })}</Notice>
               ) : skBodyText ? (
                 <>
                   <pre className="st-pre">{skBodyShown}</pre>
-                  {skBodyText.length > 2500 && <span className="st-faint">Showing the first 2,500 of {skBodyText.length.toLocaleString()} characters.</span>}
+                  {skBodyText.length > 2500 && <span className="st-faint">{tr('plugins.skillDetail.showingFirst', { shown: '2,500', total: skBodyText.length.toLocaleString() })}</span>}
                 </>
               ) : (
-                <span className="st-faint">No instructions in this skill file.</span>
+                <span className="st-faint">{tr('plugins.skillDetail.noInstructions')}</span>
               )}
             </div>
             {!deletableSkill(skillDetail) && <Notice>{skillSourceNote(skillDetail)}</Notice>}
             <div className="st-mgr-foot">
-              {deletableSkill(skillDetail) && <Button variant="danger" icon={<Trash2 size={14} />} onClick={() => setDeletingSkill(skillDetail)}>Delete skill</Button>}
+              {deletableSkill(skillDetail) && <Button variant="danger" icon={<Trash2 size={14} />} onClick={() => setDeletingSkill(skillDetail)}>{tr('plugins.skill.deleteSkill')}</Button>}
               <span className="st-spacer" />
-              {skillDetail.path && <Button icon={<FolderOpen size={14} />} onClick={() => void api.revealPath(skillDetail.path).catch(() => undefined)}>Show in Finder</Button>}
-              <Button onClick={() => toggleSkill(skillDetail.id, disabledSkills.has(skillDetail.id))}>{disabledSkills.has(skillDetail.id) ? 'Enable' : 'Disable'}</Button>
-              <Button variant="primary" onClick={() => setSkillDetail(null)}>Close</Button>
+              {skillDetail.path && <Button icon={<FolderOpen size={14} />} onClick={() => void api.revealPath(skillDetail.path).catch(() => undefined)}>{tr('plugins.plugin.showInFinder')}</Button>}
+              <Button onClick={() => toggleSkill(skillDetail.id, disabledSkills.has(skillDetail.id))}>{disabledSkills.has(skillDetail.id) ? tr('plugins.mcp.enable') : tr('plugins.mcp.disable')}</Button>
+              <Button variant="primary" onClick={() => setSkillDetail(null)}>{tr('plugins.agentDetail.close')}</Button>
             </div>
           </div>
         )}
@@ -1170,18 +1177,18 @@ export function PluginsPage({ ctx }: { ctx: PageCtx }) {
       <ConfirmDialog
         open={gDisconnect}
         danger
-        title="Disconnect Google?"
-        description="Nimbus forgets your Google sign-in (Gmail, Calendar, Sheets, Docs and Drive all share it) and revokes it; the Google tools disappear. Your Google account and data are untouched — reconnect any time."
-        confirmLabel="Disconnect"
+        title={tr('plugins.google.disconnectTitle')}
+        description={tr('plugins.google.disconnectDesc')}
+        confirmLabel={tr('plugins.google.disconnectConfirm')}
         onCancel={() => setGDisconnect(false)}
         onConfirm={() => void googleDisconnectFlow()}
       />
       <ConfirmDialog
         open={!!deletingSkill}
         danger
-        title={'Delete "' + (deletingSkill?.name ?? 'skill') + '"?'}
-        description="The skill is removed from your skills folder and Nimbus stops using it right away. This can't be undone."
-        confirmLabel={skillBusy ? 'Deleting…' : 'Delete skill'}
+        title={tr('plugins.skill.deleteTitle', { name: deletingSkill?.name ?? tr('plugins.skill.skillFallback') })}
+        description={tr('plugins.skill.deleteDesc')}
+        confirmLabel={skillBusy ? tr('plugins.skill.deleting') : tr('plugins.skill.deleteSkill')}
         onCancel={() => setDeletingSkill(null)}
         onConfirm={() => { if (!skillBusy) void confirmDeleteSkill() }}
       />

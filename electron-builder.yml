@@ -7,10 +7,27 @@ directories:
 files:
   - out/**/*
   - package.json
+  - '!node_modules/chart.js/**'
+  - '!node_modules/gridjs/**'
+  - '!node_modules/mermaid/**'
+  - '!node_modules/@fontsource-variable/**'
 asar: true
 asarUnpack:
   - '**/node-pty/**'
 npmRebuild: false
+extraResources:
+  - from: build/helpers
+    to: helpers
+    filter:
+      - 'nimbus-*'
+  - from: build/connectors
+    to: connectors
+  - from: build/artifact-libs
+    to: artifact-libs
+  - from: electron/workers
+    to: workers
+    filter:
+      - '**/*.cjs'
 afterSign: scripts/notarize.cjs
 fileAssociations:
   - ext: skill

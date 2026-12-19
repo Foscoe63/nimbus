@@ -2,6 +2,7 @@ import { useState, type CSSProperties, type ReactNode } from 'react'
 import { api } from '../../lib/api'
 import { Markdown } from '../../lib/markdown'
 import type { ModNode } from '../../lib/types'
+import { getT } from '../../lib/i18n'
 
 const MCOLORS: Record<string, string> = { black: '#1b1b1b', red: '#d14343', green: '#16a34a', yellow: '#c58b00', blue: '#3b82f6', magenta: '#b455c4', cyan: '#0e9db5', white: '#f0efec', gray: '#8a8985', grey: '#8a8985', blackBright: '#6b6a65', redBright: '#ef6a6a', greenBright: '#3fd17e', yellowBright: '#e2b73a', blueBright: '#6ea0f7', magentaBright: '#d27ae0', cyanBright: '#4ec6da', whiteBright: '#ffffff', accent: 'var(--c-accent-text)', success: '#16a34a', error: '#d14343', warning: '#c58b00' }
 const mcol = (c: any): string => (!c ? '' : MCOLORS[String(c)] || String(c))
@@ -124,7 +125,7 @@ export function ModTree({ node, ctx, onAfter }: { node: ModNode | string | null 
           type="button"
           className={'mx-btn' + (p.variant === 'primary' ? ' is-primary' : '') + (p.plain ? ' is-plain' : '') + (p.role === 'dismiss' ? ' is-dismiss' : '')}
           style={st}
-          title={p.hotkey ? `Shortcut: ${p.hotkey}` : undefined}
+          title={p.hotkey ? getT()('mods.tree.shortcut', { hotkey: String(p.hotkey) }) : undefined}
           onClick={(e) => { e.stopPropagation(); press() }}
         >
           {p.label !== undefined ? String(p.label) : kids}

@@ -2,6 +2,7 @@ import { useId, useRef, type CSSProperties, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { X } from 'lucide-react'
 import { useEscape, useFocusTrap } from './hooks'
+import { useT } from '../../lib/i18n/useT'
 
 export interface ModalProps {
   open: boolean
@@ -31,6 +32,7 @@ export function Modal({
   open, onClose, title, width = 520, height, hideHeader, children, className, placement = 'center',
   bodyScroll, closeOnBackdrop = true, closeOnEsc = true, headerActions, ariaLabel
 }: ModalProps) {
+  const t = useT()
   const ref = useRef<HTMLDivElement | null>(null)
   const down = useRef(false)
   const titleId = useId()
@@ -58,7 +60,7 @@ export function Modal({
           <div className="nb-modal-header">
             <h2 className="nb-modal-title" id={titleId}>{title}</h2>
             {headerActions}
-            <button type="button" className="nb-modal-close" aria-label="Close" onClick={onClose}>
+            <button type="button" className="nb-modal-close" aria-label={t('common.close')} onClick={onClose}>
               <X size={18} />
             </button>
           </div>
@@ -83,14 +85,15 @@ export interface ConfirmDialogProps {
 }
 
 /** Small yes/no dialog built on Modal. */
-export function ConfirmDialog({ open, title, description, confirmLabel = 'Confirm', cancelLabel = 'Cancel', danger, onConfirm, onCancel }: ConfirmDialogProps) {
+export function ConfirmDialog({ open, title, description, confirmLabel, cancelLabel, danger, onConfirm, onCancel }: ConfirmDialogProps) {
+  const t = useT()
   return (
     <Modal open={open} onClose={onCancel} title={title} width={440} className="nb-confirm">
       <div className="nb-confirm-body">
         {description && <div className="nb-confirm-desc">{description}</div>}
         <div className="nb-confirm-actions">
-          <button type="button" className="nb-btn nb-btn-md nb-btn-default" onClick={onCancel}>{cancelLabel}</button>
-          <button type="button" data-autofocus className={'nb-btn nb-btn-md ' + (danger ? 'nb-btn-danger' : 'nb-btn-primary')} onClick={onConfirm}>{confirmLabel}</button>
+          <button type="button" className="nb-btn nb-btn-md nb-btn-default" onClick={onCancel}>{cancelLabel ?? t('common.cancel')}</button>
+          <button type="button" data-autofocus className={'nb-btn nb-btn-md ' + (danger ? 'nb-btn-danger' : 'nb-btn-primary')} onClick={onConfirm}>{confirmLabel ?? t('common.confirm')}</button>
         </div>
       </div>
     </Modal>

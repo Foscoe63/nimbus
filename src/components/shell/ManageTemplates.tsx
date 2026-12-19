@@ -3,6 +3,7 @@ import { LayoutTemplate, Trash2 } from 'lucide-react'
 import { Badge, Button, IconButton, Modal, TextField } from '../common'
 import type { ArtifactInfo, ArtifactTemplateInfo } from '../../lib/types'
 import { ARTIFACT_CREATE_ORDER, ARTIFACT_KIND_META } from './artifactMeta'
+import { useT } from '../../lib/i18n/useT'
 
 export interface ManageTemplatesModalProps {
   open: boolean
@@ -15,6 +16,7 @@ export interface ManageTemplatesModalProps {
 }
 
 export function ManageTemplatesModal(p: ManageTemplatesModalProps) {
+  const t = useT()
   const [name, setName] = useState('')
   useEffect(() => {
     if (p.open) setName(p.artifact?.title || '')
@@ -26,20 +28,20 @@ export function ManageTemplatesModal(p: ManageTemplatesModalProps) {
   }
 
   return (
-    <Modal open={p.open} onClose={p.onClose} title="Manage templates" width={540}>
+    <Modal open={p.open} onClose={p.onClose} title={t('templates.manage')} width={540}>
       <div className="mt">
         {p.artifact && (
           <div className="mt-save">
-            <TextField label={'Save “' + p.artifact.title + '” as template'} value={name} onValueChange={setName} placeholder="Template name" maxLength={120}
+            <TextField label={t('templates.saveAs', { title: p.artifact.title })} value={name} onValueChange={setName} placeholder={t('templates.namePlaceholder')} maxLength={120}
               onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); save() } }} />
             <Button size="sm" variant="primary" icon={<LayoutTemplate size={14} />} disabled={!name.trim()} onClick={save}>
-              Save template
+              {t('templates.save')}
             </Button>
           </div>
         )}
         <div className="mt-list">
           {p.templates.length === 0 && (
-            <p className="mt-empty">No templates yet. Save an artifact as a template to reuse it here.</p>
+            <p className="mt-empty">{t('templates.empty')}</p>
           )}
           {ARTIFACT_CREATE_ORDER.map((kind) => {
             const rows = p.templates.filter((t) => t.kind === kind)
@@ -47,12 +49,12 @@ export function ManageTemplatesModal(p: ManageTemplatesModalProps) {
             return (
               <div key={kind} className="mt-group">
                 <h3 className="mt-kind-head">{ARTIFACT_KIND_META[kind].label}</h3>
-                {rows.map((t) => (
-                  <div key={t.id} className="mt-row">
-                    <span className="mt-row-name nb-truncate">{t.name}</span>
-                    {t.builtin ? <Badge variant="neutral">Built-in</Badge> : <Badge variant="accent">Custom</Badge>}
-                    {!t.builtin && (
-                      <IconButton label={'Delete template ' + t.name} icon={<Trash2 size={15} />} danger onClick={() => p.onDelete(t.id)} />
+                {rows.map((tpl) => (
+                  <div key={tpl.id} className="mt-row">
+                    <span className="mt-row-name nb-truncate">{tpl.name}</span>
+                    {tpl.builtin ? <Badge variant="neutral">{t('templates.builtin')}</Badge> : <Badge variant="accent">{t('templates.custom')}</Badge>}
+                    {!tpl.builtin && (
+                      <IconButton label={t('templates.deleteAria', { name: tpl.name })} icon={<Trash2 size={15} />} danger onClick={() => p.onDelete(tpl.id)} />
                     )}
                   </div>
                 ))}
@@ -61,7 +63,7 @@ export function ManageTemplatesModal(p: ManageTemplatesModalProps) {
           })}
         </div>
         <div className="np-actions">
-          <Button variant="ghost" onClick={p.onClose}>Done</Button>
+          <Button variant="ghost" onClick={p.onClose}>{t('templates.done')}</Button>
         </div>
       </div>
     </Modal>

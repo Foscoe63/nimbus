@@ -1,4 +1,5 @@
 import type { Attachment, ChatMessage, Conversation, ToolCall } from '../../lib/types'
+import { getT } from '../../lib/i18n'
 
 export const ERROR_PREFIX = '⚠ '
 
@@ -27,7 +28,7 @@ export function shortModel(id: string): string {
 
 export function titleFrom(text: string): string {
   const t = text.replace(/\s+/g, ' ').trim()
-  if (!t) return 'New chat'
+  if (!t) return getT()('chat.util.newChat')
   return t.length > 48 ? t.slice(0, 46).trimEnd() + '…' : t
 }
 

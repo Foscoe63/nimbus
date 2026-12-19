@@ -4,9 +4,11 @@ import { Menu, toast, type MenuItem } from '../common'
 import { api } from '../../lib/api'
 import type { SkillInfo } from '../../lib/types'
 import { allSkillPresets, computeDisabledForSet, detectSkillProfile, type CustomSkillPreset } from '../../lib/skillProfiles'
+import { useT } from '../../lib/i18n/useT'
 
 /** Composer-footer skill preset picker (Chat + Code): applies a preset to the global skills list. */
 export function SkillPresetPicker() {
+  const t = useT()
   const [skills, setSkills] = useState<SkillInfo[]>([])
   const [customs, setCustoms] = useState<CustomSkillPreset[]>([])
 
@@ -44,8 +46,8 @@ export function SkillPresetPicker() {
       setSkills((s) => s.map((x) => ({ ...x, enabled: x.source !== 'user' ? x.enabled : !disabled.includes(x.name) && !disabled.includes(x.id) })))
       const keep = userSkills.filter((x) => !disabled.includes(x.name) && !disabled.includes(x.id)).length
       toast({
-        title: def ? def.label + ' preset applied' : 'All skills enabled',
-        body: keep + ' of ' + userSkills.length + ' skills enabled — takes effect on your next message. Restart Nimbus if a skill still appears.',
+        title: def ? t('chat.skillPreset.appliedTitle', { preset: def.label }) : t('chat.skillPreset.allEnabled'),
+        body: t('chat.skillPreset.appliedBody', { enabled: keep, total: userSkills.length }),
         kind: 'success',
         duration: 5000
       })
@@ -61,7 +63,7 @@ export function SkillPresetPicker() {
       onSelect: () => void apply(def)
     })),
     { id: 'sep', type: 'separator' },
-    { id: 'all', label: 'All skills', checked: allEnabled, onSelect: () => void apply(null) }
+    { id: 'all', label: t('chat.skillPreset.allSkills'), checked: allEnabled, onSelect: () => void apply(null) }
   ]
 
   return (
@@ -70,10 +72,10 @@ export function SkillPresetPicker() {
       minWidth={240}
       items={items}
       onOpenChange={(open) => { if (open) void load() }}
-      trigger={(t) => (
-        <button type="button" className="cm-pill cm-skillpreset" title="Skill preset" aria-label="Skill preset" {...t}>
+      trigger={(tp) => (
+        <button type="button" className="cm-pill cm-skillpreset" title={t('chat.skillPreset.title')} aria-label={t('chat.skillPreset.title')} {...tp}>
           <Sparkles size={13} />
-          <span>{activeDef ? activeDef.label : 'Custom'}</span>
+          <span>{activeDef ? activeDef.label : t('chat.skillPreset.custom')}</span>
           <ChevronDown size={12} />
         </button>
       )}

@@ -13,14 +13,18 @@ import { agentHost, allAgentsList, createSkill, deleteSkill, importSkillFromFold
 import { prepareForRun, coworkApply } from '../services/cowork'
 import { sshTest } from '../agent/ssh'
 import { electronComputerDriver } from '../services/computer'
-import { artifactCreate, artifactDelete, artifactKvDelete, artifactKvGet, artifactKvKeys, artifactKvSet, artifactRename, artifactSetPinned, artifactsList, saveChatArtifact, setArtifactsFolder, templateCreateFromArtifact, templateDelete, templatesList } from '../services/artifacts'
+import { artifactCreate, artifactDbAdd, artifactDbBatch, artifactDbClear, artifactDbDelete, artifactDbGet, artifactDbHistory, artifactDbList, artifactDbPut, artifactDbRestore, artifactDelete, artifactFileDelete, artifactFileDir, artifactFileList, artifactFileRead, artifactFileWrite, artifactKvDelete, artifactKvGet, artifactKvKeys, artifactKvSet, artifactMessageAdd, artifactMessagesList, artifactMessagesMarkRead, artifactPermission, artifactRename, artifactSetPinned, artifactsList, saveChatArtifact, setArtifactsFolder, templateCreateFromArtifact, templateDelete, templatesList } from '../services/artifacts'
 import { routineCreate, routineDelete, routineUpdate, routinesList, runRoutineById } from '../services/routines'
 import { listVoices, speak, stopSpeaking, transcribeWav, voiceStatus } from '../services/voice'
 import { importClaudeConfig } from '../services/claudeImport'
+import { cancelExtensionInstall, confirmExtensionInstall, getPendingExtensionInstall } from '../services/openImport'
 import { googleConnect, googleDisconnect, googleStatus } from '../services/google'
 import { googleServerConfigs } from '../services/agentHost'
 import { simErase, simInstall, simLaunch, simList, simOpenUrl, simShutdown, simBoot } from '../agent/simulator'
 import { registerModsIpc } from '../services/modsGlue'
+import { registerLayoutIpc } from './ipcLayout'
+import { registerDevicesIpc } from './ipcDevices'
+import { registerWatchIpc } from './ipcWatch'
 import { simScreenshotDataUrl } from '../services/simulator'
 import { createMainWindow, createSessionWindow, focusedMain, setUiState, showMainWindow } from '../services/windows'
 import { submitQuick, hideQuick, getFrontFile, captureQuickScreenshot } from '../services/quick'
@@ -35,7 +39,7 @@ import * as files from '../services/files'
 import * as git from '../services/git'
 import * as term from '../services/terminal'
 import { log } from '../services/log'
-import { indexConversation, rebuildConversationIndex, removeConversationFromIndex, searchConversationsFts, searchFileContents } from '../services/searchIndex'
+import { indexConversationAsync, rebuildConversationIndexAsync, removeConversationFromIndexAsync, searchConversationsFtsAsync, searchFileContentsAsync } from '../services/searchIndex'
 import { addDesignSystem, listDesignSystems, removeDesignSystem, setDefaultDesignSystem, updateDesignSystem } from '../services/designSystems'
 import { exportBackup, importBackup, importCliSessions } from '../services/migration'
 import { closeDictationHud, insertDictatedText, toggleDictationHud } from '../services/dictationHud'
@@ -43,7 +47,7 @@ import { listOutputStyles } from '../services/outputStyles'
 import { previewCleanup, runCleanup } from '../services/cleanup'
 import { allowFrontApp, listAllowedApps, removeAllowedApp } from '../services/computerApps'
 import { startWatch, stopWatch, watchStatus } from '../services/watchRecord'
-import { chromeBridgeStatus, openChromeExtensionFolder } from '../services/chromeBridge'
+import { chromeBridgeStatus, enableChromeBridge, openChromeExtensionFolder } from '../services/chromeBridge'
 import { checkForUpdatesNow, downloadUpdate, getUpdaterStatus, initUpdater, quitAndInstallUpdate } from '../services/updater'
 
 const chatAborts = new Map<string, AbortController>()
@@ -61,16 +65,18 @@ function notifyOthers(sender: Electron.WebContents): void {
 export function registerIpc(): void {
   const h = ipcMain.handle.bind(ipcMain)
   registerModsIpc(ipcMain)
+  registerLayoutIpc(ipcMain)
+  registerDevicesIpc(ipcMain)
 
   // ---- config / data ----
   h('config:get', () => loadConfig())
   h('config:set', async (_e, cfg: AppConfig) => { const saved = await setConfig(cfg); scheduleSpotlightSync(); return saved })
   h('conversations:get', () => loadConversations())
-  h('conversations:upsert', async (e, conv: Conversation) => { const l = await upsertConversation(conv); indexConversation(conv); notifyOthers(e.sender); scheduleSpotlightSync(); return l })
-  h('conversations:delete', async (e, id: string) => { const l = await deleteConversation(id); removeConversationFromIndex(id); notifyOthers(e.sender); scheduleSpotlightSync(); return l })
-  h('conversations:clear', async (e) => { const l = await clearConversations(); rebuildConversationIndex([]); notifyOthers(e.sender); scheduleSpotlightSync(); return l })
-  h('search:chats', (_e, query: string, limit?: number) => searchConversationsFts(String(query || ''), Number(limit) || 20))
-  h('search:files', (_e, root: string, query: string, limit?: number) => searchFileContents(String(root || ''), String(query || ''), Number(limit) || 50))
+  h('conversations:upsert', async (e, conv: Conversation) => { const l = await upsertConversation(conv); await indexConversationAsync(conv); notifyOthers(e.sender); scheduleSpotlightSync(); return l })
+  h('conversations:delete', async (e, id: string) => { const l = await deleteConversation(id); await removeConversationFromIndexAsync(id); notifyOthers(e.sender); scheduleSpotlightSync(); return l })
+  h('conversations:clear', async (e) => { const l = await clearConversations(); await rebuildConversationIndexAsync([]); notifyOthers(e.sender); scheduleSpotlightSync(); return l })
+  h('search:chats', (_e, query: string, limit?: number) => searchConversationsFtsAsync(String(query || ''), Number(limit) || 20))
+  h('search:files', (_e, root: string, query: string, limit?: number) => searchFileContentsAsync(String(root || ''), String(query || ''), Number(limit) || 50))
   h('projects:get', () => loadProjects())
   h('projects:upsert', (_e, p: Project) => upsertProject(p))
   h('projects:delete', (_e, id: string) => deleteProject(id))
@@ -181,7 +187,11 @@ export function registerIpc(): void {
     }
   })
   h('chrome:status', () => chromeBridgeStatus())
-  h('chrome:open-extension', () => openChromeExtensionFolder())
+  h('chrome:open-extension', async () => {
+    if (getConfigSync().capabilities.chromeBridge !== true) await updateConfig((c) => { c.capabilities.chromeBridge = true })
+    await enableChromeBridge()
+    openChromeExtensionFolder()
+  })
   h('computer:allowed-apps', () => listAllowedApps())
   h('computer:allow-front-app', () => allowFrontApp())
   h('computer:remove-allowed-app', (_e, id: string) => removeAllowedApp(String(id)))
@@ -271,6 +281,9 @@ export function registerIpc(): void {
   h('routine:delete', (_e, id: string) => routineDelete(id))
   h('routine:run-now', (_e, id: string) => runRoutineById(id))
   h('claude:import', () => importClaudeConfig())
+  h('extension:pending-install', () => getPendingExtensionInstall())
+  h('extension:confirm-install', (_e, id: string, values: Record<string, string>) => confirmExtensionInstall(String(id || ''), values && typeof values === 'object' ? values : {}))
+  h('extension:cancel-install', (_e, id: string) => cancelExtensionInstall(String(id || '')))
   h('artifact:rename', (_e, id: string, title: string) => artifactRename(id, title))
   h('artifact:delete', (_e, id: string) => artifactDelete(id))
   h('artifact:set-pinned', (_e, id: string, pinned: boolean) => artifactSetPinned(id, pinned))
@@ -282,6 +295,24 @@ export function registerIpc(): void {
   h('artifact:kv-keys', (_e, id: string) => artifactKvKeys(id))
   h('artifact:read-extra', (_e, id: string, name: string) => artifactReadExtra(String(id), String(name)))
   h('artifact:write-extra', (_e, id: string, name: string, content: string) => artifactWriteExtra(String(id), String(name), String(content)))
+  h('artifact:db-list', (_e, id: string, collection: string) => artifactDbList(String(id), String(collection)))
+  h('artifact:db-get', (_e, id: string, collection: string, recordId: string) => artifactDbGet(String(id), String(collection), String(recordId)))
+  h('artifact:db-put', (_e, id: string, collection: string, recordId: string, value: unknown) => artifactDbPut(String(id), String(collection), String(recordId), value))
+  h('artifact:db-add', (_e, id: string, collection: string, value: unknown) => artifactDbAdd(String(id), String(collection), value))
+  h('artifact:db-delete', (_e, id: string, collection: string, recordId: string) => artifactDbDelete(String(id), String(collection), String(recordId)))
+  h('artifact:db-clear', (_e, id: string, collection: string) => artifactDbClear(String(id), String(collection)))
+  h('artifact:db-batch', (_e, id: string, ops: any[]) => artifactDbBatch(String(id), Array.isArray(ops) ? ops : []))
+  h('artifact:db-history', (_e, id: string, collection?: string, recordId?: string) => artifactDbHistory(String(id), collection ? String(collection) : undefined, recordId ? String(recordId) : undefined))
+  h('artifact:db-restore', (_e, id: string, historyId: string) => artifactDbRestore(String(id), String(historyId)))
+  h('artifact:file-list', (_e, id: string) => artifactFileList(String(id)))
+  h('artifact:file-read', (_e, id: string, rel: string) => artifactFileRead(String(id), String(rel)))
+  h('artifact:file-write', (_e, id: string, rel: string, content: string) => artifactFileWrite(String(id), String(rel), String(content ?? '')))
+  h('artifact:file-delete', (_e, id: string, rel: string) => artifactFileDelete(String(id), String(rel)))
+  h('artifact:file-dir', (_e, id: string) => artifactFileDir(String(id)))
+  h('artifact:message-add', (_e, id: string, text: string, anchor?: string) => artifactMessageAdd(String(id), String(text || ''), anchor ? String(anchor) : undefined))
+  h('artifact:messages-list', (_e, id: string, unreadOnly?: boolean) => artifactMessagesList(String(id), Boolean(unreadOnly)))
+  h('artifact:messages-mark-read', (_e, id: string, ids?: string[]) => artifactMessagesMarkRead(String(id), Array.isArray(ids) ? ids.map(String) : undefined))
+  h('artifact:permission', (_e, id: string, capability: string) => artifactPermission(String(id), String(capability)))
   h('artifact:export-pdf', (e, id: string) => artifactExportPdf(String(id), winOf(e)))
   h('artifact:export-pptx', (e, id: string, model?: unknown) => artifactExportPptx(String(id), winOf(e), model))
   h('artifact-app:list', () => listArtifactApps())
@@ -317,5 +348,6 @@ export function registerIpc(): void {
   h('updater:download', () => downloadUpdate())
   h('updater:quit-install', () => quitAndInstallUpdate())
   h('updater:status', () => getUpdaterStatus())
+  registerWatchIpc(ipcMain)
   void showMainWindow
 }

@@ -1,4 +1,7 @@
 import type { ChatMessage, Conversation, ToolCall } from '../../lib/types'
+import { expandCommandMessage } from '../../lib/slash'
+import { getT } from '../../lib/i18n'
+export { expandCommandMessage }
 
 export const MAX_OUTPUT_CHARS = 2000
 export const FEEDBACK_URL = 'https://github.com/Foscoe63/nimbus/issues/new'
@@ -141,33 +144,6 @@ export function activeContext(messages: ChatMessage[]): ChatMessage[] {
   return out
 }
 
-const COMMAND_PROMPTS: Record<string, (arg: string) => string> = {
-  subtask: (a) =>
-    'Run the following as a background subtask: call the Agent tool with subagent_type "fork" and run_in_background true, ' +
-    'then tell me briefly that it started and keep this conversation free for other work.\n\nSubtask:\n' + a,
-  ultrareview: () =>
-    'Do a thorough multi-agent review of the current working-tree changes (inspect them with git status and git diff). ' +
-    'Launch 3 or 4 review subagents in parallel with the Agent tool, each read-only and each with a different lens: ' +
-    '(1) correctness and edge cases, (2) security, (3) tests and coverage gaps, (4) style, naming and maintainability. ' +
-    'Give each subagent the exact diff scope. When they finish, synthesize ONE prioritized review: blocking issues first, then ' +
-    'suggestions, each with file:line references and a concrete fix. Do not modify any files.',
-  skill: (a) => a
-}
-
-/** Expand user-typed slash command messages (id "cmd:<name>:…") into the instruction the model should see. */
-export function expandCommandMessage(m: ChatMessage): string {
-  const id = m.id || ''
-  if (!id.startsWith('cmd:')) return m.content
-  const [, name, ...rest] = id.split(':')
-  const typed = m.content.replace(/^\/\S+\s*/, '')
-  if (name === 'skill') {
-    const skill = rest[0] || ''
-    return 'Use the "' + skill + '" skill (Skill tool)' + (typed ? ' with these arguments: ' + typed : '') + '.'
-  }
-  const f = COMMAND_PROMPTS[name]
-  return f ? f(typed) : m.content
-}
-
 function digestTool(c: ToolCall): string {
   const i = c.input || {}
   const key = str(i.command ?? i.file_path ?? i.pattern ?? i.path ?? i.url ?? i.query ?? i.description ?? '')
@@ -228,10 +204,10 @@ export function contextBreakdown(
   const memItems = config.yourNimbus.memory.useMemory ? config.yourNimbus.memory.items.map((i) => i.text).join('\n') : ''
   const memT = estimateTokens(config.yourNimbus.instructions) + estimateTokens(memItems)
   const list: CtxPart[] = [
-    { key: 'messages', label: 'Messages', tokens: est.messages + est.tools, color: 'var(--c-accent)' },
-    { key: 'system', label: 'System prompt', tokens: 1800, color: '#e5a93d' },
-    { key: 'tools', label: 'Tools', tokens: toolsT, color: '#e8734a' },
-    { key: 'memory', label: 'Memory & instructions', tokens: memT, color: '#4fbf86' }
+    { key: 'messages', label: getT()('code.context.messages'), tokens: est.messages + est.tools, color: 'var(--c-accent)' },
+    { key: 'system', label: getT()('code.context.systemPrompt'), tokens: 1800, color: '#e5a93d' },
+    { key: 'tools', label: getT()('code.context.tools'), tokens: toolsT, color: '#e8734a' },
+    { key: 'memory', label: getT()('code.context.memory'), tokens: memT, color: '#4fbf86' }
   ]
   const used = list.reduce((n, x) => n + x.tokens, 0)
   const window = contextWindowFor(providerId, model)
@@ -239,7 +215,7 @@ export function contextBreakdown(
 }
 
 export function sessionEnv(s: Conversation): string {
-  return basename(s.cwd || '') || 'No folder'
+  return basename(s.cwd || '') || getT()('code.util.noFolder')
 }
 
 export function lastUserText(messages: ChatMessage[]): string {
@@ -249,7 +225,7 @@ export function lastUserText(messages: ChatMessage[]): string {
 
 export function titleFromPrompt(p: string): string {
   const t = p.replace(/\s+/g, ' ').trim()
-  return t.length > 48 ? t.slice(0, 48).trimEnd() + '…' : t || 'New session'
+  return t.length > 48 ? t.slice(0, 48).trimEnd() + '…' : t || getT()('code.util.newSession')
 }
 
 export function transcriptToMarkdown(s: Conversation): string {
@@ -300,11 +276,12 @@ export function connectorCounts(servers: ReadonlyArray<{ status: string }>): Con
 /** e.g. "2 ready · 2 to connect", "1 ready · 1 to reconnect · 2 to connect", "2 to reconnect", "None connected". */
 export function connectorsLabel(servers: ReadonlyArray<{ status: string }>): string {
   const c = connectorCounts(servers)
-  if (c.total === 0) return 'None connected'
+  const t = getT()
+  if (c.total === 0) return t('code.util.noneConnected')
   const parts: string[] = []
-  if (c.ready) parts.push(c.ready + ' ready')
-  if (c.reconnect) parts.push(c.reconnect + ' to reconnect')
-  if (c.connect) parts.push(c.connect + ' to connect')
+  if (c.ready) parts.push(t('code.util.readyCount', { count: c.ready }))
+  if (c.reconnect) parts.push(t('code.util.toReconnect', { count: c.reconnect }))
+  if (c.connect) parts.push(t('code.util.toConnect', { count: c.connect }))
   return parts.join(' · ')
 }
 

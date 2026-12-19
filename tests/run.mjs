@@ -10,7 +10,7 @@ import { fileURLToPath } from 'url'
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'nimbus-tests-'))
 const tsc = path.join(root, 'node_modules', '.bin', 'tsc')
-const files = ['src/lib/segments.ts', 'src/lib/toolSummary.ts', 'src/lib/estimate.ts', 'src/lib/skillProfiles.ts', 'electron/agent/stuck.ts', 'electron/agent/artifacts.ts', 'electron/agent/compact.ts', 'electron/agent/trace.ts', 'electron/mods/archive.ts', 'shared/shortcuts.ts', 'shared/modContract.ts', 'src/lib/diffComments.ts', 'electron/agent/retry.ts', 'electron/agent/checkpoints.ts', 'src/lib/i18n/index.ts', 'src/lib/i18n/catalogs.ts', 'electron/services/i18n.ts', 'src/lib/mcpPresets.ts', 'shared/artifactStudio.ts', 'electron/agent/pptxModel.ts', 'electron/services/artifactApp.ts', 'src/components/code/util.ts']
+const files = ['src/lib/segments.ts', 'src/lib/toolSummary.ts', 'src/lib/estimate.ts', 'src/lib/skillProfiles.ts', 'electron/agent/stuck.ts', 'electron/agent/artifacts.ts', 'electron/agent/compact.ts', 'electron/agent/trace.ts', 'electron/mods/archive.ts', 'shared/shortcuts.ts', 'shared/modContract.ts', 'src/lib/diffComments.ts', 'electron/agent/retry.ts', 'electron/agent/checkpoints.ts', 'src/lib/i18n/index.ts', 'src/lib/i18n/catalogs.ts', 'electron/services/i18n.ts', 'src/lib/mcpPresets.ts', 'shared/artifactStudio.ts', 'electron/agent/pptxModel.ts', 'electron/agent/sandbox.ts', 'electron/services/artifactApp.ts', 'src/components/code/util.ts', 'src/lib/slash.ts', 'src/components/code/slash.ts', 'src/components/chat/slash.ts', 'shared/windowLayout.ts', 'shared/watchTimeline.ts', 'shared/deviceUi.ts', 'electron/services/convFiles.ts', 'shared/artifactBridgeShim.ts']
 execFileSync(tsc, [...files, '--ignoreConfig', '--module', 'commonjs', '--target', 'es2022', '--esModuleInterop', '--skipLibCheck', '--types', 'node', '--outDir', tmp + '/out'], { cwd: root, stdio: 'inherit' })
 try { fs.symlinkSync(path.join(root, 'node_modules'), path.join(tmp, 'node_modules'), 'dir') } catch { /* link already exists */ }
 const req = createRequire(import.meta.url)
@@ -30,10 +30,19 @@ const cp = req(tmp + '/out/electron/agent/checkpoints.js')
 const i18n = req(tmp + '/out/src/lib/i18n/index.js')
 const studio = req(tmp + '/out/shared/artifactStudio.js')
 const pptxModel = req(tmp + '/out/electron/agent/pptxModel.js')
+const sandbox = req(tmp + '/out/electron/agent/sandbox.js')
 const artifactApp = req(tmp + '/out/electron/services/artifactApp.js')
 const utilMod = req(tmp + '/out/src/components/code/util.js')
+const slashLib = req(tmp + '/out/src/lib/slash.js')
+const codeSlash = req(tmp + '/out/src/components/code/slash.js')
+const chatSlash = req(tmp + '/out/src/components/chat/slash.js')
 const mi18n = req(tmp + '/out/electron/services/i18n.js')
 const presets = req(tmp + '/out/src/lib/mcpPresets.js')
+const wl = req(tmp + '/out/shared/windowLayout.js')
+const wt = req(tmp + '/out/shared/watchTimeline.js')
+const du = req(tmp + '/out/shared/deviceUi.js')
+const cf = req(tmp + '/out/electron/services/convFiles.js')
+const shim = req(tmp + '/out/shared/artifactBridgeShim.js')
 
 let fails = 0
 const t = (name, cond) => { console.log((cond ? 'PASS' : 'FAIL') + ' ' + name); if (!cond) fails++ }
@@ -240,6 +249,8 @@ t('classify reset', rt.classifyFailure(new Error('read ECONNRESET')).kind === 'n
 {
   t('i18n resolve explicit wins', i18n.resolveLocale('de', 'en-US') === 'de')
   t('i18n resolve system region', i18n.resolveLocale('', 'es-419') === 'es' && i18n.resolveLocale('', 'zh-Hans') === 'zh' && i18n.resolveLocale('', 'fr-FR') === 'fr')
+  t('i18n new locales resolve', i18n.resolveLocale('', 'pt-BR') === 'pt' && i18n.resolveLocale('', 'it-IT') === 'it' && i18n.resolveLocale('', 'ko-KR') === 'ko' && i18n.resolveLocale('', 'ru-RU') === 'ru')
+  t('i18n expanded catalog', Object.keys(i18n.catalogs.en).length >= 1000 && i18n.makeT('it')('sidebar.newChat') !== 'New chat' && i18n.makeT('ja')('sidebar.newChat') !== 'New chat')
   t('i18n resolve unknown falls back en', i18n.resolveLocale('', 'xx-YY') === 'en' && i18n.resolveLocale('zz', 'en-US') === 'en')
   const td = i18n.makeT('de')
   t('i18n translates', td('sidebar.newChat') !== 'New chat' && td('sidebar.newChat') === i18n.catalogs.de['sidebar.newChat'])
@@ -321,6 +332,50 @@ t('classify reset', rt.classifyFailure(new Error('read ECONNRESET')).kind === 'n
 }
 
 
+// ---- slash command engine (shared by Chat + Code) ----
+{
+  t('slash parser rejects plain text', slashLib.parseSlashInput('hello /clear') === null && slashLib.parseSlashInput('/') === null)
+  const parsed = slashLib.parseSlashInput('  /Effort HIGH  ')
+  t('slash parser normalizes name and trims args', parsed && parsed.name === 'effort' && parsed.args === 'HIGH')
+  t('slash query only while typing a name', slashLib.slashQuery('/eff') === 'eff' && slashLib.slashQuery('/effort ') === undefined)
+  const cmds = [{ name: 'model', description: 'Choose model' }, { name: 'compact', description: 'Summarize old messages' }]
+  const hit = slashLib.resolveSlashCommand(cmds, '/COMPACT keep decisions')
+  t('slash resolver matches case-insensitively with args', hit && hit.cmd.name === 'compact' && hit.args === 'keep decisions')
+  t('slash resolver ignores unknown commands', slashLib.resolveSlashCommand(cmds, '/nope') === null)
+  t('slash filter puts prefix matches first', slashLib.filterCommands(cmds, 'co').map((c) => c.name).join(',') === 'compact')
+  t('slash filter matches descriptions', slashLib.filterCommands(cmds, 'choose').map((c) => c.name).join(',') === 'model')
+}
+{
+  t('code slash meta has unique names', new Set(codeSlash.SLASH_META.map((c) => c.name)).size === codeSlash.SLASH_META.length)
+  const called = []
+  const handlers = Object.fromEntries(codeSlash.SLASH_META.map((m) => [m.name, (a) => called.push(m.name + ':' + a)]))
+  const extra = [{ name: 'mymod', description: 'mod', run: (a) => called.push('mymod:' + a) }]
+  const built = codeSlash.buildSlashCommands(handlers, extra)
+  t('code slash builds every meta command plus extras', built.length === codeSlash.SLASH_META.length + 1 && built[built.length - 1].name === 'mymod')
+  const resolved = codeSlash.resolveSlashCommand(built, '/clear')
+  resolved.cmd.run(resolved.args)
+  const resolvedExtra = codeSlash.resolveSlashCommand(built, '/MYMOD hi')
+  resolvedExtra.cmd.run(resolvedExtra.args)
+  t('code slash dispatches built-ins and extras', called.join('|') === 'clear:|mymod:hi')
+  t('code slash keeps handler for every command', codeSlash.SLASH_META.every((m) => typeof handlers[m.name] === 'function'))
+}
+// ---- chat slash commands ----
+{
+  const clear = chatSlash.parseChatSlash('/clear')
+  t('chat slash parses /clear', clear && clear.name === 'clear' && clear.args === '')
+  const upper = chatSlash.parseChatSlash('  /CLEAR now  ')
+  t('chat slash is case-insensitive and keeps args', upper && upper.name === 'clear' && upper.args === 'now')
+  t('chat slash ignores plain messages', chatSlash.parseChatSlash('hello /clear') === null)
+  t('chat built-in clear registered', chatSlash.isChatSlashCommand('clear') && !chatSlash.isChatSlashCommand('nope'))
+  const seen = []
+  const handlers = { clear: (args, ctx) => { seen.push(args + '@' + ctx.conversationId); return true } }
+  t('chat slash runs registered handler with context', chatSlash.runChatSlashCommand('/clear now', { conversationId: 'c1', attachments: [] }, handlers) === true && seen[0] === 'now@c1')
+  t('chat slash ignores unknown commands', chatSlash.runChatSlashCommand('/other', { conversationId: 'c1', attachments: [] }, handlers) === null)
+  const skill = chatSlash.resolveChatSkill('/MySkill do it', [{ name: 'MySkill', enabled: true }])
+  t('chat slash resolves enabled skills', skill && skill.name === 'MySkill' && skill.args === 'do it')
+  t('chat slash ignores disabled skills', chatSlash.resolveChatSkill('/off', [{ name: 'off', enabled: false }]) === null)
+}
+
 // ---- slash command prompt expansion ----
 {
   const ur = utilMod.expandCommandMessage({ role: 'user', content: '/ultrareview', id: 'cmd:ultrareview:abc' })
@@ -332,5 +387,117 @@ t('classify reset', rt.classifyFailure(new Error('read ECONNRESET')).kind === 'n
   t('plain message unchanged', utilMod.expandCommandMessage({ role: 'user', content: 'hello', id: 'u1' }) === 'hello')
 }
 
+// ---- sandbox hardening + Artifact Studio depth ----
+{
+  const p1 = sandbox.buildSandboxProfile('/tmp/project', 'sandbox')
+  t('sandbox denies writes outside roots', p1.includes('(deny file-write*') && p1.includes('(require-not (regex'))
+  t('sandbox blocks credential stores', p1.includes('(deny file-read*') && p1.includes('.ssh'))
+  t('sandbox strict denies network', sandbox.buildSandboxProfile('/tmp/project', 'strict').includes('(deny network*)') && !p1.includes('(deny network*)'))
+  const code = sandbox.buildCodeModeProfile('/Applications/Nimbus.app/Contents/MacOS/Nimbus', '/tmp/worker.cjs', ['/Applications/Nimbus.app'])
+  t('code-mode sandbox denies network + writes + home', code.includes('(deny network*)') && code.includes('(deny file-write*)') && code.includes('(require-not (subpath (param "ROOT0")))'))
+}
+{
+  const deck = studio.normalizeSlidesDoc({ slides: [
+    { id: 'a', layout: 'two-column', title: 'Left and right', body: 'Left column', bullets: ['Right one', 'Right two'], notes: 'Speaker note' },
+    { id: 'q', layout: 'quote', title: 'Stay hungry', body: 'Someone' },
+    { id: 's', layout: 'section', title: 'Part two', body: 'Subtitle' }
+  ] }, 'Deep deck')
+  t('studio accepts new slide layouts', deck.slides.length === 3 && deck.slides[0].layout === 'two-column' && deck.slides[0].notes === 'Speaker note' && deck.slides[1].layout === 'quote' && deck.slides[2].layout === 'section')
+  const html = studio.renderSlidesHtml(deck, 'Deep deck')
+  t('studio new slides render self-contained', html.includes('data-layout="two-column"') && html.includes('data-notes="Speaker note"') && !/https?:\/\//.test(html.replace(/http:\/\/www\.w3\.org[^"']*/g, '')))
+  const parsed = studio.parseSlidesHtml(html)
+  t('studio new slides parse roundtrip', parsed && parsed.slides.length === 3 && parsed.slides[0].layout === 'two-column' && parsed.slides[0].notes === 'Speaker note' && parsed.slides[1].layout === 'quote')
+}
+{
+  const doc = studio.normalizeDesignDoc({ artboards: [{ id: 'b', name: 'Board', width: 400, height: 300, background: '#fff', elements: [
+    { id: 'l', type: 'line', x: 10, y: 10, w: 120, h: 2, stroke: '#111', strokeWidth: 2, rotation: 15, opacity: 0.8 },
+    { id: 'a', type: 'arrow', x: 20, y: 40, w: 100, h: 2, stroke: '#f00', locked: true },
+    { id: 't', type: 'text', x: 30, y: 70, w: 180, h: 40, text: 'Hi', align: 'center', hidden: true }
+  ] }] })
+  const els = doc.artboards[0].elements
+  t('studio design normalizes new element fields', els.length === 3 && els[0].type === 'line' && els[0].rotation === 15 && els[0].opacity === 0.8 && els[1].type === 'arrow' && els[1].locked === true && els[2].align === 'center' && els[2].hidden === true)
+  const html = studio.renderDesignHtml(doc, 'Board')
+  t('studio design renders lines/arrows and hidden state', html.includes('<svg') && html.includes('data-type="arrow"') && html.includes('display:none'))
+  const parsed = studio.parseDesignHtml(html)
+  t('studio design parse roundtrip keeps new fields', parsed && parsed.artboards[0].elements.length === 3 && parsed.artboards[0].elements.some((e) => e.type === 'arrow' && e.locked === true))
+}
+
+// ---- multipane layout, watch teach timeline, device UI, per-session storage, offline artifact runtime ----
+{
+  const l0 = wl.createLayout({ sessionId: 's1' })
+  t('layout starts with one pane', wl.panes(l0).length === 1 && l0.focusedPaneId === wl.panes(l0)[0].id)
+  const sp = wl.splitPane(l0, { direction: 'right', sessionId: 's2' })
+  t('layout split right creates second pane', sp.ok && wl.panes(sp.state).length === 2 && !!wl.findPaneBySession(sp.state, 's2'))
+  const dup = wl.splitPane(sp.state, { direction: 'bottom', sessionId: 's2' })
+  t('layout refuses duplicate session', !dup.ok && dup.error === 'session_already_open')
+  const c1 = wl.closePane(sp.state, wl.panes(sp.state)[0].id)
+  t('layout close keeps other pane', c1.ok && wl.panes(c1.state).length === 1)
+  const cl = wl.closePane(c1.state)
+  t('layout refuses closing last pane', !cl.ok && cl.error === 'cannot_close_last_pane')
+  const parsedL = wl.parseLayout(wl.serializeLayout(sp.state))
+  t('layout serialize/parse roundtrip', !!parsedL && wl.panes(parsedL).length === 2 && wl.panes(parsedL).map((x) => x.sessionId).sort().join() === 's1,s2')
+  t('layout rejects invalid layout JSON', wl.parseLayout('{nope') === null && wl.normalizeLayout({ root: { type: 'split' } }) === null)
+  t('layout sidebar collapse flag', wl.setSidebarCollapsed(sp.state, true).state.sidebarCollapsed === true)
+  t('layout pane rects cover both panes', Object.keys(wl.paneRects(sp.state)).length === 2)
+  const moved = wl.moveFocus(sp.state, 'left')
+  t('layout moveFocus left works', moved.ok && wl.panes(sp.state).some((x) => x.id === moved.state.focusedPaneId))
+  t('layout max split depth/panes guarded', typeof wl.MAX_PANES === 'number' && wl.MAX_PANES >= 2 && wl.MAX_PANES <= 8)
+}
+{
+  const base = {
+    startedAt: 1700000000000, durationMs: 10000, title: 'Demo', description: '',
+    frames: [{ file: 'f1.png', t: 1000, ocr: ['Home'] }, { file: 'f2.png', t: 5000, ocr: ['Settings'] }],
+    events: [
+      { id: 'e1', t: 500, type: 'click', x: 0.5, y: 0.5, button: 'left' },
+      { id: 'e2', t: 2000, type: 'key', key: 'a', characters: 'a' },
+      { id: 'e3', t: 2100, type: 'key', key: 'b', characters: 'b' },
+      { id: 'e4', t: 8000, type: 'app', app: 'Finder' }
+    ],
+    trim: { startMs: 0, endMs: 10000 }, hiddenEventIds: []
+  }
+  const tr = wt.trimTimeline({ ...base, trim: { startMs: 1500, endMs: 9000 }, hiddenEventIds: ['e4'] })
+  t('watch trim drops out-of-range/hidden events', tr.frames.length === 1 && tr.events.length === 2 && tr.events.every((e) => e.id !== 'e4'))
+  const burst = wt.coalesceTypingBursts(base.events)
+  t('watch coalesces typing bursts', burst.some((e) => e.type === 'typing' && e.text === 'ab'))
+  const md = wt.buildSkillMarkdown(base)
+  t('watch skill markdown has steps and events', md.includes('# Demo') && md.includes('Settings') && md.includes('Home') && md.includes('Click'))
+  const sec = wt.normalizeWatchEvent({ t: 100, type: 'key', key: 'a', characters: 'secret', secure: true }, 's1')
+  t('watch redacts secure input', !!sec && sec.secure === true && sec.characters === undefined)
+  t('watch clamps trim range', JSON.stringify(wt.clampTrim({ startMs: -5, endMs: 99999 }, 10000)) === '{"startMs":0,"endMs":10000}')
+  t('watch validates patch hidden ids', wt.validateWatchPatch({ hiddenEventIds: ['e1', 'e2'], trim: { startMs: 1000, endMs: 5000 } }, { durationMs: 10000, eventIds: ['e1', 'e2', 'e3'] }).ok === true)
+}
+{
+  const pt = du.mapNormalizedToScreen({ x: 100, y: 50, width: 400, height: 800 }, 0.5, 0.25)
+  t('device UI maps normalized coords to screen', pt.x === 300 && pt.y === 250)
+  t('device UI parses UI bounds', JSON.stringify(du.parseBoundsAttr('[10,20][110,220]')) === '{"x1":10,"y1":20,"x2":110,"y2":220}')
+  const tree = du.parseUiXml('<hierarchy><node text="Settings" resource-id="app:id/title" bounds="[0,0][100,40]" clickable="true"><node text="General" bounds="[0,40][100,80]"/></node></hierarchy>')
+  t('device UI parses hierarchy and finds nodes', !!tree && du.flattenUiNodes(tree).length === 2 && du.findUiNodes(tree, 'General').length === 1)
+  t('device UI escapes adb input text', du.escapeAdbInputText('a b&c') === 'a%sb\\&c')
+  t('device UI validates device identifiers', du.validateAvdName('Pixel_6') === 'Pixel_6' && du.validateBundleId('com.example.app') === 'com.example.app')
+  let badAvd = false; try { du.validateAvdName('-bad') } catch { badAvd = true }
+  t('device UI rejects unsafe identifiers', badAvd && (() => { try { du.validateSerial('--all'); return false } catch { return true } })())
+}
+{
+  const cfDir = path.join(tmp, 'conv-files-test'); fs.mkdirSync(cfDir, { recursive: true })
+  fs.writeFileSync(path.join(cfDir, 'nimbus-conversations.json'), JSON.stringify([{ id: 'c1', title: 'One', messages: [{ id: 'm1', role: 'user', content: 'hello' }], createdAt: 1, updatedAt: 2, cwd: '/tmp', mode: 'chat' }]))
+  const cfiles = new cf.ConversationFiles({ dir: cfDir })
+  const list = await cfiles.load()
+  t('conv files migrates legacy JSON', list.length === 1 && fs.existsSync(path.join(cfDir, 'conversations', 'c1.json')) && fs.existsSync(path.join(cfDir, 'conversations-index.json')) && fs.existsSync(path.join(cfDir, 'nimbus-conversations.json')))
+  await cfiles.upsert({ ...list[0], title: 'One updated' })
+  await cfiles.upsert({ ...list[0], title: 'Empty write', messages: [] })
+  t('conv files upsert keeps messages + only one session file', cfiles.peek().length === 1 && cfiles.peek()[0].messages.length === 1 && fs.readdirSync(path.join(cfDir, 'conversations')).filter((f) => f.endsWith('.json')).length === 1)
+  await cfiles.remove('c1')
+  t('conv files remove deletes session file', (await cfiles.load()).length === 0 && !fs.existsSync(path.join(cfDir, 'conversations', 'c1.json')))
+}
+{
+  const html = shim.injectArtifactRuntime('<!doctype html><html><head><title>x</title></head><body></body></html>')
+  t('artifact runtime injects offline libs + fonts + CSP', html.includes('nimbus-artifact://lib/libs/chart.umd.min.js') && html.includes('nimbus-artifact://lib/libs/mermaid.min.js') && html.includes('nimbus-artifact://lib/fonts/fonts.css') && html.includes('Content-Security-Policy'))
+  t('artifact runtime injection is idempotent', shim.injectArtifactRuntime(html) === html)
+  const usage = shim.artifactLibsUsed('<script>new Chart(ctx,{})</script><div id="g"></div> mermaid.initialize({}) style="font-family: Inter"')
+  t('artifact libs usage detection', usage.chart && usage.mermaid && usage.fonts && !usage.gridjs)
+  t('artifact bridge shim exposes libs API', shim.ARTIFACT_BRIDGE_SHIM_JS.includes('loadLibrary') && shim.ARTIFACT_BRIDGE_SHIM_JS.includes('NimbusArtifacts'))
+}
+
 console.log(fails ? ('FAILURES=' + fails) : 'ALL PASS')
+
 process.exit(fails ? 1 : 0)

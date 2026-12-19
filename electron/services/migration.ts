@@ -6,18 +6,23 @@ import os from 'os'
 import { createHash } from 'crypto'
 import type { AppConfig, Conversation, Project } from '../../shared/types'
 import { getConfigSync, loadConversations, loadProjects, upsertConversation, upsertProject, saveConfig } from '../store'
-import { artifactsList } from './artifacts'
-import { routinesList } from './routines'
+import { artifactsDir, artifactsList } from './artifacts'
+import { routineCreate, routineUpdate, routinesList } from './routines'
+import type { RoutineInfo } from '../../shared/types'
 
+export interface BackupArtifact {
+  meta: { id: string; kind: string; title: string; createdAt: number; updatedAt: number; owner: string; pinned?: boolean; schemaVersion?: number }
+  files: Record<string, string> // relative path -> base64
+}
 export interface BackupBundle {
   format: 'nimbus-backup'
-  version: 1
+  version: 1 | 2
   exportedAt: number
   config?: Partial<AppConfig>
   conversations: Conversation[]
   projects: Project[]
-  routines?: unknown[]
-  artifacts?: unknown[]
+  routines?: RoutineInfo[]
+  artifacts?: BackupArtifact[]
 }
 
 function strippedConfig(cfg: AppConfig): Partial<AppConfig> {
@@ -46,10 +51,33 @@ export async function exportBackup(win: BrowserWindow | null): Promise<{ saved: 
     if (r.canceled || !r.filePath) return { saved: false }
     const convs = (await loadConversations()).filter((c) => !c.ephemeral)
     const projects = await loadProjects()
+    const backupArtifacts: BackupArtifact[] = []
+    let budget = 150 * 1024 * 1024
+    for (const a of artifactsList()) {
+      const files: Record<string, string> = {}
+      const walk = (dir: string, rel: string): void => {
+        let entries: fs.Dirent[] = []
+        try { entries = fs.readdirSync(dir, { withFileTypes: true }) } catch { return }
+        for (const e of entries) {
+          if (files && Object.keys(files).length > 2000) return
+          if (e.isSymbolicLink()) continue
+          const abs = path.join(dir, e.name)
+          const r = rel ? rel + '/' + e.name : e.name
+          if (e.isDirectory()) { walk(abs, r); continue }
+          if (!e.isFile()) continue
+          const st = fs.statSync(abs)
+          if (st.size > 25 * 1024 * 1024 || budget - st.size < 0) continue
+          budget -= st.size
+          files[r] = fs.readFileSync(abs).toString('base64')
+        }
+      }
+      walk(a.dir, '')
+      if (Object.keys(files).length) backupArtifacts.push({ meta: { id: a.id, kind: a.kind, title: a.title, createdAt: a.createdAt, updatedAt: a.updatedAt, owner: a.owner, pinned: a.pinned, schemaVersion: (a as { schemaVersion?: number }).schemaVersion }, files })
+    }
     const bundle: BackupBundle = {
-      format: 'nimbus-backup', version: 1, exportedAt: Date.now(),
+      format: 'nimbus-backup', version: 2, exportedAt: Date.now(),
       config: strippedConfig(getConfigSync()), conversations: convs, projects,
-      routines: routinesList(), artifacts: artifactsList()
+      routines: routinesList(), artifacts: backupArtifacts
     }
     fs.writeFileSync(r.filePath, JSON.stringify(bundle, null, 2), 'utf8')
     return { saved: true, path: r.filePath }
@@ -86,6 +114,44 @@ export async function importBackup(win: BrowserWindow | null, mode: 'own' | 'ses
           if (old && (!p.apiKey || !p.baseURL)) merged.providers[id] = { ...p, apiKey: p.apiKey || old.apiKey, baseURL: p.baseURL || old.baseURL }
         }
         await saveConfig(merged)
+      }
+      // Import routines (by id when present, else create new) — safely ignored if the bundle is v1.
+      if (Array.isArray(bundle.routines) && bundle.routines.length) {
+        const haveRoutines = routinesList()
+        for (const r of bundle.routines) {
+          if (!r || typeof r.title !== 'string' || typeof r.instructions !== 'string' || !r.schedule) continue
+          try {
+            const existing = r.id ? haveRoutines.find((x) => x.id === r.id) : undefined
+            if (existing) routineUpdate(existing.id, { ...r, id: existing.id, createdAt: existing.createdAt })
+            else routineCreate({ title: r.title, instructions: r.instructions, schedule: r.schedule, enabled: r.enabled !== false, ...(r as any).recurring === false ? { recurring: false } as any : {} })
+          } catch { /* skip invalid routine */ }
+        }
+      }
+      // Import artifacts (files are base64). merge skips existing ids; own replaces their files.
+      if (Array.isArray(bundle.artifacts) && bundle.artifacts.length) {
+        const root = artifactsDir()
+        const existingArtifacts = new Set(artifactsList().map((a) => a.id))
+        for (const art of bundle.artifacts) {
+          if (!art || !art.meta || !/^[A-Za-z0-9_.-]{1,80}$/.test(String(art.meta.id || ''))) continue
+          const id = String(art.meta.id)
+          if (mode === 'merge' && existingArtifacts.has(id)) continue
+          const dir = path.join(root, id)
+          if (!path.resolve(dir).startsWith(path.resolve(root) + path.sep)) continue
+          try {
+            fs.mkdirSync(dir, { recursive: true })
+            for (const [rel, b64] of Object.entries(art.files || {})) {
+              if (rel.includes('..') || rel.startsWith('/') || rel.includes('\\')) continue
+              const target = path.resolve(dir, rel)
+              if (!target.startsWith(path.resolve(dir) + path.sep)) continue
+              fs.mkdirSync(path.dirname(target), { recursive: true })
+              fs.writeFileSync(target, Buffer.from(String(b64 || ''), 'base64'))
+            }
+            if (!fs.existsSync(path.join(dir, 'artifact.json'))) {
+              const now = Date.now()
+              fs.writeFileSync(path.join(dir, 'artifact.json'), JSON.stringify({ id, kind: art.meta.kind || 'app', title: art.meta.title || 'Imported artifact', createdAt: art.meta.createdAt || now, updatedAt: art.meta.updatedAt || now, owner: art.meta.owner || 'you', pinned: !!art.meta.pinned }, null, 1))
+            }
+          } catch { /* skip unreadable artifact */ }
+        }
       }
     }
     return { imported, skipped }

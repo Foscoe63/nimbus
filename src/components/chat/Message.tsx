@@ -12,6 +12,7 @@ import { speakText, stopSpeakingAll, type VoiceCfg } from '../../lib/voice'
 import { parseAntArtifacts } from '../../lib/antArtifact'
 import { ArtifactChip, ChatArtifactsContext } from './ArtifactPanel'
 import { ToolGroup } from './ToolGroup'
+import { useT } from '../../lib/i18n/useT'
 
 export interface MessageProps {
   message: ChatMessage
@@ -29,18 +30,19 @@ export interface MessageProps {
 }
 
 function CopyButton({ text }: { text: string }) {
+  const t = useT()
   const [done, setDone] = useState(false)
-  const t = useRef<ReturnType<typeof setTimeout> | null>(null)
-  useEffect(() => () => { if (t.current) clearTimeout(t.current) }, [])
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useEffect(() => () => { if (timer.current) clearTimeout(timer.current) }, [])
   return (
     <IconButton
-      label={done ? 'Copied' : 'Copy'}
+      label={done ? t('chat.message.copied') : t('chat.message.copy')}
       icon={done ? <Check size={15} /> : <Copy size={15} />}
       onClick={async () => {
         if (await copyText(text)) {
           setDone(true)
-          if (t.current) clearTimeout(t.current)
-          t.current = setTimeout(() => setDone(false), 1500)
+          if (timer.current) clearTimeout(timer.current)
+          timer.current = setTimeout(() => setDone(false), 1500)
         }
       }}
     />
@@ -86,6 +88,7 @@ function AssistantAnswer({ text, streaming }: { text: string; streaming: boolean
 }
 
 function UserMessage({ message, index, busy, onEdit, onDelete }: MessageProps) {
+  const t = useT()
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(message.content)
   const ta = useRef<HTMLTextAreaElement>(null)
@@ -130,7 +133,7 @@ function UserMessage({ message, index, busy, onEdit, onDelete }: MessageProps) {
             <textarea
               ref={ta}
               value={draft}
-              aria-label="Edit message"
+              aria-label={t('chat.message.editAria')}
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Escape') { e.stopPropagation(); setEditing(false); setDraft(message.content) }
@@ -138,8 +141,8 @@ function UserMessage({ message, index, busy, onEdit, onDelete }: MessageProps) {
               }}
             />
             <div className="ch-edit-actions">
-              <Button size="sm" variant="ghost" onClick={() => { setEditing(false); setDraft(message.content) }}>Cancel</Button>
-              <Button size="sm" variant="primary" onClick={save}>Save &amp; resend</Button>
+              <Button size="sm" variant="ghost" onClick={() => { setEditing(false); setDraft(message.content) }}>{t('chat.message.cancel')}</Button>
+              <Button size="sm" variant="primary" onClick={save}>{t('chat.message.saveResend')}</Button>
             </div>
           </div>
         ) : (
@@ -148,8 +151,8 @@ function UserMessage({ message, index, busy, onEdit, onDelete }: MessageProps) {
         {!editing && (
           <div className="ch-actions is-right">
             <CopyButton text={message.content} />
-            <IconButton label="Edit message" icon={<Pencil size={15} />} disabled={busy} onClick={() => { setDraft(message.content); setEditing(true) }} />
-            <IconButton label="Delete message" icon={<Trash2 size={15} />} disabled={busy} onClick={() => onDelete(index)} />
+            <IconButton label={t('chat.message.editAria')} icon={<Pencil size={15} />} disabled={busy} onClick={() => { setDraft(message.content); setEditing(true) }} />
+            <IconButton label={t('chat.message.delete')} icon={<Trash2 size={15} />} disabled={busy} onClick={() => onDelete(index)} />
           </div>
         )}
       </div>
@@ -158,11 +161,12 @@ function UserMessage({ message, index, busy, onEdit, onDelete }: MessageProps) {
 }
 
 function ListenButton({ text, cfg }: { text: string; cfg: VoiceCfg }) {
+  const t = useT()
   const [speaking, setSpeaking] = useState(false)
   useEffect(() => () => { if (speaking) stopSpeakingAll() }, [speaking])
   return (
     <IconButton
-      label={speaking ? 'Stop reading' : 'Read aloud'}
+      label={speaking ? t('chat.message.stopReading') : t('chat.message.readAloud')}
       icon={speaking ? <VolumeX size={15} /> : <Volume2 size={15} />}
       onClick={() => {
         if (speaking) { stopSpeakingAll(); setSpeaking(false); return }
@@ -174,12 +178,13 @@ function ListenButton({ text, cfg }: { text: string; cfg: VoiceCfg }) {
 }
 
 function Thinking({ text, open }: { text: string; open: boolean }) {
+  const t = useT()
   return (
     <details className="ch-think" open={open || undefined}>
       <summary>
         <ChevronRight size={14} className="ch-think-chev" />
         <Brain size={14} />
-        <span>{open ? 'Thinking…' : 'Thought process'}</span>
+        <span>{open ? t('chat.message.thinking') : t('chat.message.thoughtProcess')}</span>
       </summary>
       <div className="ch-think-body">{text}</div>
     </details>
@@ -187,6 +192,7 @@ function Thinking({ text, open }: { text: string; open: boolean }) {
 }
 
 function ToolChip({ tc }: { tc: ToolCall }) {
+  const t = useT()
   const settled = tc.status === 'done' || tc.status === 'error' || tc.status === 'denied'
   const { mask, refresh } = useModMask('ToolUse', settled && tc.output ? { input: tc.input || {}, output: tc.output } : null, settled)
   const shownOutput = mask.kind === 'props' && typeof mask.props.output === 'string' ? mask.props.output : tc.output
@@ -203,7 +209,7 @@ function ToolChip({ tc }: { tc: ToolCall }) {
       {target && <span className="ch-tool-target nb-truncate">{target}</span>}
       {tc.output && (
         <details className="ch-tool-out">
-          <summary>Output</summary>
+          <summary>{t('chat.message.output')}</summary>
           {mask.kind === 'tree'
             ? <ModTree node={mask.tree} ctx={{ component: 'ToolUse', requestId: 'msg' }} onAfter={refresh} />
             : <pre>{shownOutput}</pre>}
@@ -214,6 +220,7 @@ function ToolChip({ tc }: { tc: ToolCall }) {
 }
 
 function AssistantMessage(p: MessageProps) {
+  const t = useT()
   const { message, index, isLast, streaming, busy } = p
   const err = isErrorMessage(message)
   const split = splitThinking(message.content)
@@ -238,7 +245,7 @@ function AssistantMessage(p: MessageProps) {
           <div className="ch-error" role="alert">
             <AlertTriangle size={16} />
             <div className="ch-error-text">{answerText}</div>
-            <Button size="sm" icon={<RotateCw size={13} />} disabled={busy} onClick={() => p.onRetry(index)}>Retry</Button>
+            <Button size="sm" icon={<RotateCw size={13} />} disabled={busy} onClick={() => p.onRetry(index)}>{t('chat.message.retry')}</Button>
           </div>
         ) : message.segments && message.segments.length > 0 ? (
           <>
@@ -261,8 +268,8 @@ function AssistantMessage(p: MessageProps) {
           <div className="ch-actions">
             {!err && p.voice && <ListenButton text={answerText} cfg={p.voice} />}
             {!err && <CopyButton text={answerText} />}
-            {!err && isLast && <IconButton label="Regenerate" icon={<RotateCw size={15} />} disabled={busy} onClick={() => p.onRetry(index)} />}
-            <IconButton label="Delete message" icon={<Trash2 size={15} />} disabled={busy} onClick={() => p.onDelete(index)} />
+            {!err && isLast && <IconButton label={t('chat.message.regenerate')} icon={<RotateCw size={15} />} disabled={busy} onClick={() => p.onRetry(index)} />}
+            <IconButton label={t('chat.message.delete')} icon={<Trash2 size={15} />} disabled={busy} onClick={() => p.onDelete(index)} />
           </div>
         )}
       </div>

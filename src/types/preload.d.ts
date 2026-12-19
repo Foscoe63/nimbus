@@ -23,12 +23,13 @@ import type {
   ModInfo,
   ModNode,
   ModOpResult,
-  ModsUiInfo
+  ModsUiInfo,
+  ExtensionInstallRequest
 } from '../../shared/types'
 import type { MenuAction } from '../../shared/shortcuts'
 
 export interface VoiceStatusInfo {
-  engine: 'whisper-cli' | 'mlx-whisper' | 'openai-whisper' | 'none'
+  engine: 'whisper-cli' | 'mlx-whisper' | 'openai-whisper' | 'macos-speech' | 'none'
   enginePath: string | null
   ggmlModel: string | null
   say: boolean
@@ -96,6 +97,7 @@ export interface NimbusApi {
   pickFiles(opts?: { images?: boolean }): Promise<Attachment[]>
   revealPath(p: string): Promise<void>
   openExternal(url: string): Promise<void>
+  onBrowserOpenUrl(cb: (url: string) => void): () => void
   listDir(dir: string): Promise<FsEntry[]>
   readTextFile(p: string, maxBytes?: number): Promise<string>
   saveTextFile(defaultName: string, content: string): Promise<string | null> // save dialog; null if cancelled
@@ -139,7 +141,7 @@ export interface NimbusApi {
   searchChats(query: string, limit?: number): Promise<{ id: string; title: string; snippet: string }[]>
   searchFiles(root: string, query: string, limit?: number): Promise<{ path: string; line: number; text: string }[]>
   attachmentsFromPaths(paths: string[]): Promise<Attachment[]>
-  quickActionStatus(): Promise<{ installed: boolean; path: string }>
+  quickActionStatus(): Promise<{ installed: boolean; path: string; services?: string[] }>
   quickActionInstall(): Promise<{ installed: boolean; path: string; error?: string }>
   spotlightSync(): Promise<{ enabled: boolean; indexed: number; lastSync: number; error?: string }>
 
@@ -218,6 +220,10 @@ coworkApply(sessionId: string): Promise<{ applied: string[]; skipped: string[]; 
   routineDelete(id: string): Promise<RoutineInfo[]>
   routineRunNow(id: string): Promise<{ conversationId: string }>
   importClaudeConfig(): Promise<{ mcpServers: number; hooks: number; skills: number; agents: number; sources: string[] }>
+  extensionPendingRequest(): Promise<ExtensionInstallRequest | null>
+  extensionConfirmInstall(id: string, values: Record<string, string>): Promise<{ installed: boolean; name: string; servers: number }>
+  extensionCancelInstall(id: string): Promise<void>
+  onExtensionInstallRequest(cb: (req: ExtensionInstallRequest) => void): () => void
   artifactRename(id: string, title: string): Promise<ArtifactInfo[]>
   artifactDelete(id: string): Promise<ArtifactInfo[]>
   artifactSetPinned(id: string, pinned: boolean): Promise<ArtifactInfo[]>
@@ -229,6 +235,24 @@ coworkApply(sessionId: string): Promise<{ applied: string[]; skipped: string[]; 
   artifactKvKeys(id: string): Promise<string[]>
   artifactReadExtra(id: string, name: string): Promise<string | null>
   artifactWriteExtra(id: string, name: string, content: string): Promise<ArtifactInfo>
+  artifactDbList(id: string, collection: string): Promise<Array<{ id: string; value: unknown; updatedAt: number }>>
+  artifactDbGet(id: string, collection: string, recordId: string): Promise<unknown>
+  artifactDbPut(id: string, collection: string, recordId: string, value: unknown): Promise<{ id: string; updatedAt: number }>
+  artifactDbAdd(id: string, collection: string, value: unknown): Promise<{ id: string; updatedAt: number }>
+  artifactDbDelete(id: string, collection: string, recordId: string): Promise<boolean>
+  artifactDbClear(id: string, collection: string): Promise<number>
+  artifactDbBatch(id: string, ops: Array<{ op: 'put' | 'delete' | 'clear'; collection: string; id?: string; value?: unknown }>): Promise<{ applied: number }>
+  artifactDbHistory(id: string, collection?: string, recordId?: string): Promise<Array<{ id: string; collection: string; recordId: string; previous: unknown; hadPrevious: boolean; at: number; action: string }>>
+  artifactDbRestore(id: string, historyId: string): Promise<{ restored: boolean; collection: string; recordId: string }>
+  artifactFileList(id: string): Promise<string[]>
+  artifactFileRead(id: string, rel: string): Promise<string>
+  artifactFileWrite(id: string, rel: string, content: string): Promise<{ path: string; bytes: number }>
+  artifactFileDelete(id: string, rel: string): Promise<boolean>
+  artifactFileDir(id: string): Promise<string>
+  artifactMessageAdd(id: string, text: string, anchor?: string): Promise<{ id: string; text: string; anchor?: string; createdAt: number; read: boolean }>
+  artifactMessagesList(id: string, unreadOnly?: boolean): Promise<Array<{ id: string; text: string; anchor?: string; createdAt: number; read: boolean }>>
+  artifactMessagesMarkRead(id: string, ids?: string[]): Promise<number>
+  artifactPermission(id: string, capability: 'files.read' | 'files.write' | 'notify' | 'clipboard'): Promise<boolean>
   artifactExportPdf(id: string): Promise<{ saved: boolean; path?: string; error?: string }>
   artifactExportPptx(id: string, model?: unknown): Promise<{ saved: boolean; path?: string; error?: string }>
   artifactAppsList(): Promise<{ artifactId: string; title: string; appPath: string; bundleId: string; installedAt: number }[]>

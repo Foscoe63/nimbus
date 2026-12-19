@@ -6,6 +6,7 @@ import { Modal } from '../common'
 import { answerModAsk, setActiveModPane, useActiveModPane, useModAsk, useModsInfo } from './store'
 import { ModTree, isEmptyModTree } from './ModTree'
 import '../../styles/mods.css'
+import { useT } from '../../lib/i18n/useT'
 
 /** The band above the prompt (mods' ui.render AbovePrompt), plus their status lines. Rendered above each composer. */
 export function ModBand() {
@@ -74,11 +75,12 @@ export function useModPane() {
 
 /** The active mod pane (tabs + body). Docked standalone in Chat; embedded bare as a Code-mode SidePanel tab. */
 export function ModPaneView({ bare }: { bare?: boolean }) {
+  const t = useT()
   const { panes, pane, tree, refresh } = useModPane()
-  if (!pane) return bare ? <div className="mod-pane-empty">No mod pane is open.</div> : null
+  if (!pane) return bare ? <div className="mod-pane-empty">{t('mods.pane.empty')}</div> : null
   const inner = (
     <>
-      <div className="mod-pane-tabs" role="tablist" aria-label="Mod panes">
+      <div className="mod-pane-tabs" role="tablist" aria-label={t('mods.pane.tabsAria')}>
         {panes.map((pn) => (
           <button
             key={pn.id}
@@ -92,7 +94,7 @@ export function ModPaneView({ bare }: { bare?: boolean }) {
           </button>
         ))}
         <span className="mod-spacer" />
-        <button type="button" className="mod-pane-x" aria-label="Close pane" onClick={() => void api.modsClosePane(pane.id)}>
+        <button type="button" className="mod-pane-x" aria-label={t('mods.pane.close')} onClick={() => void api.modsClosePane(pane.id)}>
           <X size={14} />
         </button>
       </div>
@@ -103,7 +105,7 @@ export function ModPaneView({ bare }: { bare?: boolean }) {
   )
   if (bare) return <div className="mod-pane-bare">{inner}</div>
   return (
-    <aside className="mod-pane" aria-label={`Mod pane: ${pane.title}`} data-testid="mod-pane">
+    <aside className="mod-pane" aria-label={t('mods.pane.aria', { title: pane.title })} data-testid="mod-pane">
       {inner}
     </aside>
   )
@@ -121,6 +123,7 @@ export function ModsOverlay({ inCode }: { inCode?: boolean }) {
 }
 
 function ModAskDialog() {
+  const t = useT()
   const ask = useModAsk()
   const [other, setOther] = useState('')
   const [picked, setPicked] = useState<string[]>([])
@@ -152,19 +155,19 @@ function ModAskDialog() {
         <div className="mod-ask-other">
           <input
             className="nb-input"
-            placeholder="Type your own answer…"
+            placeholder={t('mods.ask.answerPlaceholder')}
             value={other}
             onChange={(e) => setOther(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter' && other.trim()) finish(other.trim()) }}
-            aria-label="Type your own answer"
+            aria-label={t('mods.ask.answerAria')}
           />
-          <button type="button" className="nb-btn nb-btn-md nb-btn-primary" disabled={!other.trim()} onClick={() => finish(other.trim())}>Send</button>
+          <button type="button" className="nb-btn nb-btn-md nb-btn-primary" disabled={!other.trim()} onClick={() => finish(other.trim())}>{t('mods.ask.send')}</button>
         </div>
         <div className="mod-ask-foot">
           {ask.multiSelect ? (
-            <button type="button" className="nb-btn nb-btn-md nb-btn-primary" disabled={!picked.length} onClick={() => finish(picked.join(', '))}>Confirm</button>
+            <button type="button" className="nb-btn nb-btn-md nb-btn-primary" disabled={!picked.length} onClick={() => finish(picked.join(', '))}>{t('mods.ask.confirm')}</button>
           ) : null}
-          <button type="button" className="nb-btn nb-btn-md nb-btn-default" onClick={() => finish(null)}>Dismiss</button>
+          <button type="button" className="nb-btn nb-btn-md nb-btn-default" onClick={() => finish(null)}>{t('mods.ask.dismiss')}</button>
         </div>
       </div>
     </Modal>

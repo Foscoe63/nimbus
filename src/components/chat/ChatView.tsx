@@ -1,9 +1,9 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { ArrowDown, CircleHelp, ClipboardList, Download, Ellipsis, Folder, MessagesSquare, ShieldAlert } from 'lucide-react'
-import { Button, IconButton, Menu, toast, type MenuItem } from '../common'
+import { ArrowDown, CircleHelp, ClipboardList, Download, Ellipsis, Eraser, Folder, MessagesSquare, ShieldAlert } from 'lucide-react'
+import { Button, IconButton, Menu, type MenuItem } from '../common'
 import { api } from '../../lib/api'
 import { Markdown } from '../../lib/markdown'
-import type { AppConfig, Attachment, Conversation, Effort, PermissionMode, PlanRequest, PermissionRequest, Project, QuestionRequest } from '../../lib/types'
+import type { AppConfig, Attachment, Conversation, Effort, PermissionMode, PlanRequest, PermissionRequest, Project, QuestionRequest, SkillInfo } from '../../lib/types'
 import type { ConvInteraction, InteractionKind } from './useChatEngine'
 import { PageHeader } from '../shell/PageHeader'
 import { Composer, type ComposerHandle } from './Composer'
@@ -11,13 +11,13 @@ import { ModelPicker, PermissionPicker } from './Pickers'
 import { Message } from './Message'
 import { TypingIndicator } from './TypingIndicator'
 import { NimbusMark } from './NimbusMark'
-import { runModCommand, useModsInfo } from '../mods/store'
 import { ModBand, ModStatusLine } from '../mods/ModsChrome'
 import { ArtifactsContext } from './CodeBlock'
 import { speakText } from '../../lib/voice'
 import { splitThinking, isErrorMessage } from './util'
 import { buildArtifactRegistry, contentHash, type ArtifactEntry } from '../../lib/antArtifact'
 import { ArtifactPanel, ChatArtifactsContext, EmptyChatArtifact } from './ArtifactPanel'
+import { useT } from '../../lib/i18n/useT'
 
 export interface ChatViewProps {
   config: AppConfig
@@ -25,6 +25,7 @@ export interface ChatViewProps {
   project?: Project
   streaming: boolean
   models: Record<string, string[]>
+  skills: SkillInfo[]
   loadingModels: boolean
   menuItems: MenuItem[]
   sideChatOpen: boolean
@@ -50,9 +51,9 @@ export interface ChatViewProps {
 
 /** An open Chat conversation: header, transcript, docked composer. */
 export const ChatView = forwardRef<ComposerHandle, ChatViewProps>(function ChatView(p, ref) {
+  const tr = useT()
   const { conv, config } = p
   const inner = useRef<ComposerHandle>(null)
-  const modInfo = useModsInfo()
   useImperativeHandle(ref, () => ({
     focus: () => inner.current?.focus(),
     setText: (t) => inner.current?.setText(t),
@@ -64,7 +65,10 @@ export const ChatView = forwardRef<ComposerHandle, ChatViewProps>(function ChatV
   const stick = useRef(true)
   const [away, setAway] = useState(false)
 
-  const msgs = useMemo(() => conv.messages.map((m, i) => ({ m, i })).filter((x) => x.m.role === 'user' || x.m.role === 'assistant'), [conv.messages])
+  const msgs = useMemo(
+    () => conv.messages.map((m, i) => ({ m, i })).filter((x) => x.m.role === 'user' || x.m.role === 'assistant' || (x.m.role === 'system' && (x.m.id || '').startsWith('clear:'))),
+    [conv.messages]
+  )
   const last = conv.messages[conv.messages.length - 1]
 
   const toBottom = useCallback((smooth = false) => {
@@ -114,21 +118,11 @@ export const ChatView = forwardRef<ComposerHandle, ChatViewProps>(function ChatV
   }, [toBottom])
 
   const send = (text: string, atts: Attachment[]): boolean => {
-    // A mod's slash command runs in the host instead of going to the model.
-    if (!atts.length) {
-      const mm = /^\/([\w-]+)(?:\s+([\s\S]*))?$/.exec(text.trim())
-      const mc = mm ? modInfo.commands.find((c) => c.name === mm[1]) : undefined
-      if (mm && mc) {
-        void runModCommand(mc.plugin, mc.name, (mm[2] || '').trim()).then((r) => {
-          if (r.text.trim()) toast({ title: '/' + mc.name, body: r.text, kind: 'info', duration: 8000 })
-        })
-        return true
-      }
-    }
     if (config.appearance.scrollToBottomOnSend) {
       stick.current = true
       requestAnimationFrame(() => toBottom(true))
     }
+    // Built-in and mod slash commands are dispatched centrally in the host.
     return p.onSend(text, atts)
   }
 
@@ -230,7 +224,7 @@ export const ChatView = forwardRef<ComposerHandle, ChatViewProps>(function ChatV
                 className="ch-title-input"
                 autoFocus
                 value={draft}
-                aria-label="Conversation title"
+                aria-label={tr('chat.view.conversationTitleAria')}
                 onChange={(e) => setDraft(e.target.value)}
                 onBlur={commitRename}
                 onKeyDown={(e) => {
@@ -239,7 +233,7 @@ export const ChatView = forwardRef<ComposerHandle, ChatViewProps>(function ChatV
                 }}
               />
             ) : (
-              <button type="button" className="ch-title" title="Rename" onClick={() => { setDraft(conv.title); setRenaming(true) }}>
+              <button type="button" className="ch-title" title={tr('chat.view.rename')} onClick={() => { setDraft(conv.title); setRenaming(true) }}>
                 {conv.title}
               </button>
             )}
@@ -251,23 +245,24 @@ export const ChatView = forwardRef<ComposerHandle, ChatViewProps>(function ChatV
             <Menu
               placement="bottom-start"
               items={p.menuItems}
-              trigger={(t) => <IconButton label="Conversation actions" icon={<Ellipsis size={17} />} {...(t as object)} />}
+              trigger={(tp) => <IconButton label={tr('chat.view.conversationActions')} icon={<Ellipsis size={17} />} {...(tp as object)} />}
             />
           </>
         }
         right={
           <>
-            <IconButton label="Export as Markdown" icon={<Download size={16} />} onClick={p.onExport} />
-            <IconButton label="Side chat" icon={<MessagesSquare size={16} />} active={p.sideChatOpen} shortcut="CommandOrControl+;" onClick={p.onToggleSideChat} />
+            <IconButton label={tr('chat.view.exportMarkdown')} icon={<Download size={16} />} onClick={p.onExport} />
+            <IconButton label={tr('chat.view.sideChat')} icon={<MessagesSquare size={16} />} active={p.sideChatOpen} shortcut="CommandOrControl+;" onClick={p.onToggleSideChat} />
           </>
         }
       />
-      <div className="ch-scroll" ref={scroller} onScroll={onScroll} role="log" aria-live="polite" aria-label="Conversation">
+      <div className="ch-scroll" ref={scroller} onScroll={onScroll} role="log" aria-live="polite" aria-label={tr('chat.view.conversationAria')}>
         <ArtifactsContext.Provider value={config.capabilities.artifacts}>
         <ChatArtifactsContext.Provider value={artifactsCtx}>
           <div className="ch-thread">
-            {!p.streaming && <EmptyChatArtifact convTitle={conv.title} hasAssistant={msgs.some((x) => x.m.role === 'assistant')} />}
+            {!p.streaming && <EmptyChatArtifact convTitle={conv.title} hasAssistant={msgs.some((x) => x.m.role === 'assistant' || x.m.role === 'system')} />}
             {msgs.map(({ m, i }) => {
+              if (m.role === 'system') return <div key={m.id || i} className="ch-divider"><Eraser size={12} /> {tr('chat.view.contextCleared')}</div>
               if (m.role === 'assistant' && !m.content && !(p.streaming && i === lastIdx)) return null
               return (
                 <Message
@@ -307,7 +302,7 @@ export const ChatView = forwardRef<ComposerHandle, ChatViewProps>(function ChatV
         <PlanCard req={p.interaction.plan} onDone={() => p.onInteractionDone('plan')} />
       )}
       {away && (
-        <button type="button" className="ch-jump" onClick={() => { stick.current = true; toBottom(true) }} aria-label="Scroll to latest">
+        <button type="button" className="ch-jump" onClick={() => { stick.current = true; toBottom(true) }} aria-label={tr('chat.view.scrollToLatest')}>
           <ArrowDown size={16} />
         </button>
       )}
@@ -318,8 +313,9 @@ export const ChatView = forwardRef<ComposerHandle, ChatViewProps>(function ChatV
             ref={inner}
             convId={conv.id}
             variant="dock"
-            placeholder="Reply to Nimbus…"
+            placeholder={tr('chat.view.replyPlaceholder')}
             config={config}
+            skills={p.skills}
             streaming={p.streaming}
             autoFocus
             onSend={send}
@@ -330,7 +326,7 @@ export const ChatView = forwardRef<ComposerHandle, ChatViewProps>(function ChatV
           />
           <ModStatusLine />
           <div className="cm-row">
-            <span className="ch-disclaimer">Nimbus can make mistakes. Check important information.</span>
+            <span className="ch-disclaimer">{tr('chat.view.disclaimer')}</span>
             <span className="nb-spacer" />
             <ModelPicker
               config={config}
@@ -365,28 +361,30 @@ export const ChatView = forwardRef<ComposerHandle, ChatViewProps>(function ChatV
 })
 
 function PermissionCard({ req, onDone }: { req: PermissionRequest; onDone(): void }) {
+  const t = useT()
   const act = (decision: 'allow' | 'allow-always' | 'deny'): void => {
     onDone()
     void api.respondPermission(req.id, decision)
   }
   return (
-    <div className="ch-ix" role="alertdialog" aria-label="Permission request">
+    <div className="ch-ix" role="alertdialog" aria-label={t('chat.permission.aria')}>
       <div className="ch-ix-head">
         <ShieldAlert size={16} className="ch-ix-icon" />
-        <span className="ch-ix-title">Allow {req.tool}?</span>
+        <span className="ch-ix-title">{t('chat.permission.allowTool', { tool: req.tool })}</span>
       </div>
       <p className="ch-ix-body">{req.summary}</p>
       <div className="ch-ix-actions">
-        <Button size="sm" variant="danger" onClick={() => act('deny')}>Deny</Button>
+        <Button size="sm" variant="danger" onClick={() => act('deny')}>{t('chat.permission.deny')}</Button>
         <span className="nb-spacer" />
-        <Button size="sm" onClick={() => act('allow-always')}>Always allow</Button>
-        <Button size="sm" variant="primary" onClick={() => act('allow')}>Allow once</Button>
+        <Button size="sm" onClick={() => act('allow-always')}>{t('chat.permission.alwaysAllow')}</Button>
+        <Button size="sm" variant="primary" onClick={() => act('allow')}>{t('chat.permission.allowOnce')}</Button>
       </div>
     </div>
   )
 }
 
 function QuestionCard({ req, onDone }: { req: QuestionRequest; onDone(): void }) {
+  const t = useT()
   const [sel, setSel] = useState<Record<number, string[]>>({})
   const [otherOn, setOtherOn] = useState<Record<number, boolean>>({})
   const [otherText, setOtherText] = useState<Record<number, string>>({})
@@ -423,12 +421,12 @@ function QuestionCard({ req, onDone }: { req: QuestionRequest; onDone(): void })
   }
 
   return (
-    <div className="ch-ix" role="group" aria-label="Question from Nimbus">
+    <div className="ch-ix" role="group" aria-label={t('chat.question.aria')}>
       <div className="ch-ix-head">
         <CircleHelp size={16} className="ch-ix-icon" />
-        <span className="ch-ix-title">Nimbus has a question</span>
+        <span className="ch-ix-title">{t('chat.question.title')}</span>
         <span className="nb-spacer" />
-        <IconButton label="Dismiss question" icon={<span aria-hidden="true">×</span>} tooltip={false} onClick={dismiss} />
+        <IconButton label={t('chat.question.dismissAria')} icon={<span aria-hidden="true">×</span>} tooltip={false} onClick={dismiss} />
       </div>
       {req.questions.map((q, qi) => (
         <div key={qi} className="ch-ix-q">
@@ -455,48 +453,49 @@ function QuestionCard({ req, onDone }: { req: QuestionRequest; onDone(): void })
               aria-pressed={!!otherOn[qi]}
               onClick={() => setOtherOn((cur) => ({ ...cur, [qi]: !cur[qi] }))}
             >
-              <span className="ch-ix-opt-label">Other</span>
+              <span className="ch-ix-opt-label">{t('chat.question.other')}</span>
             </button>
           </div>
           {otherOn[qi] && (
             <input
               className="ch-ix-other"
               value={otherText[qi] || ''}
-              placeholder="Type your answer…"
-              aria-label="Other answer"
+              placeholder={t('chat.question.otherPlaceholder')}
+              aria-label={t('chat.question.otherAria')}
               onChange={(e) => setOtherText((cur) => ({ ...cur, [qi]: e.target.value }))}
             />
           )}
         </div>
       ))}
       <div className="ch-ix-actions">
-        <Button size="sm" variant="ghost" onClick={dismiss}>Dismiss</Button>
+        <Button size="sm" variant="ghost" onClick={dismiss}>{t('chat.question.dismiss')}</Button>
         <span className="nb-spacer" />
-        <Button size="sm" variant="primary" disabled={!complete} onClick={submit}>Submit</Button>
+        <Button size="sm" variant="primary" disabled={!complete} onClick={submit}>{t('chat.question.submit')}</Button>
       </div>
     </div>
   )
 }
 
 function PlanCard({ req, onDone }: { req: PlanRequest; onDone(): void }) {
+  const t = useT()
   const act = (decision: 'approve' | 'approve-auto' | 'reject'): void => {
     onDone()
     void api.respondPlan(req.id, decision)
   }
   return (
-    <div className="ch-ix" role="group" aria-label="Plan approval">
+    <div className="ch-ix" role="group" aria-label={t('chat.plan.aria')}>
       <div className="ch-ix-head">
         <ClipboardList size={16} className="ch-ix-icon" />
-        <span className="ch-ix-title">Plan ready for your approval</span>
+        <span className="ch-ix-title">{t('chat.plan.ready')}</span>
       </div>
       <div className="ch-ix-plan ch-prose">
         <Markdown content={req.plan} />
       </div>
       <div className="ch-ix-actions">
-        <Button size="sm" variant="danger" onClick={() => act('reject')}>Reject</Button>
+        <Button size="sm" variant="danger" onClick={() => act('reject')}>{t('chat.plan.reject')}</Button>
         <span className="nb-spacer" />
-        <Button size="sm" onClick={() => act('approve-auto')}>Approve automatically</Button>
-        <Button size="sm" variant="primary" onClick={() => act('approve')}>Approve</Button>
+        <Button size="sm" onClick={() => act('approve-auto')}>{t('chat.plan.approveAuto')}</Button>
+        <Button size="sm" variant="primary" onClick={() => act('approve')}>{t('chat.plan.approve')}</Button>
       </div>
     </div>
   )

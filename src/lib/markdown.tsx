@@ -2,6 +2,7 @@ import { Children, isValidElement, memo, type ReactElement, type ReactNode } fro
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import rehypeRaw from 'rehype-raw'
+import rehypeSanitize, { defaultSchema } from 'rehype-sanitize'
 import rehypeHighlight from 'rehype-highlight'
 import { CodeBlock } from '../components/chat/CodeBlock'
 import { api } from './api'
@@ -53,7 +54,28 @@ const components = {
   meta: BLOCKED
 }
 
-const rehype = [rehypeRaw, [rehypeHighlight, { detect: false, ignoreMissing: true }]] as any
+// Model output is untrusted input. Parse raw HTML only through a narrow allowlist
+// (standard Markdown/GFM elements, links/images with safe protocols, task-list inputs).
+// Scripts, styles, iframes, event handlers, forms, svg/math and unknown attributes are stripped.
+const sanitizeSchema = {
+  ...defaultSchema,
+  tagNames: Array.from(new Set([...(defaultSchema.tagNames || []), 'details', 'summary', 'kbd', 'mark', 'del', 'ins', 'sub', 'sup', 'picture', 'source'])),
+  attributes: {
+    ...defaultSchema.attributes,
+    a: [...(defaultSchema.attributes?.a || []), ['target', '_blank'], ['rel', 'noopener', 'noreferrer', 'nofollow']],
+    code: [...(defaultSchema.attributes?.code || []), ['className', /^language-[\w+#.-]+$/]],
+    span: [...(defaultSchema.attributes?.span || []), ['className', /^(hljs|hljs-[\w-]+)$/]],
+    img: [...(defaultSchema.attributes?.img || []), 'loading', 'decoding'],
+    details: ['open'],
+    input: [['type', 'checkbox'], ['disabled', true]],
+  },
+  protocols: {
+    ...defaultSchema.protocols,
+    href: ['http', 'https', 'mailto'],
+    src: ['http', 'https', 'data'],
+  },
+}
+const rehype = [rehypeRaw, [rehypeSanitize, sanitizeSchema], [rehypeHighlight, { detect: false, ignoreMissing: true }]] as any
 
 function MarkdownImpl({ content }: { content: string }) {
   return (

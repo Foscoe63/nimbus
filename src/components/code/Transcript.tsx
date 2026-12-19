@@ -14,6 +14,7 @@ import { ModTree } from '../mods/ModTree'
 import { ToolGroup } from '../chat/ToolGroup'
 import { foldToolOnlyMessages } from '../../lib/segments'
 import { parseAntArtifacts } from '../../lib/antArtifact'
+import { useT } from '../../lib/i18n/useT'
 
 function stripArtifactBlocks(text: string): string {
   if (!text.includes('<antArtifact')) return text
@@ -76,13 +77,15 @@ function Attach({ m }: { m: ChatMessage }) {
 }
 
 function CopyBtn({ text }: { text: string }) {
+  const t = useT()
   const [done, setDone] = useState(false)
   return (
-    <IconButton label={done ? 'Copied' : 'Copy'} icon={done ? <Check size={14} /> : <Copy size={14} />} onClick={() => { copyText(text); setDone(true); setTimeout(() => setDone(false), 1400) }} tooltipSide="top" />
+    <IconButton label={done ? t('code.transcript.copied') : t('code.transcript.copy')} icon={done ? <Check size={14} /> : <Copy size={14} />} onClick={() => { copyText(text); setDone(true); setTimeout(() => setDone(false), 1400) }} tooltipSide="top" />
   )
 }
 
 const MessageView = memo(function MessageView({ m, view, cwd, agentSubs, streaming, onStopTask, onOpenPreview }: MsgProps) {
+  useT()
   if (m.role === 'user') {
     const cmd = (m.id || '').startsWith('cmd:') ? (m.id || '').split(':')[1] : ''
     return (
@@ -153,13 +156,14 @@ export function PrChip({ url }: { url: string }) {
 }
 
 function SystemLine({ m }: { m: ChatMessage }) {
+  const t = useT()
   const id = m.id || ''
   const [open, setOpen] = useState(false)
-  if (id.startsWith('clear:')) return <div className="cd-divider"><Eraser size={12} /> Context cleared</div>
+  if (id.startsWith('clear:')) return <div className="cd-divider"><Eraser size={12} /> {t('code.transcript.contextCleared')}</div>
   if (id.startsWith('compact:'))
     return (
       <div className="cd-divider-wrap">
-        <button type="button" className="cd-divider is-btn" onClick={() => setOpen(!open)} aria-expanded={open}><Minimize2 size={12} /> Conversation compacted <ChevronRight size={12} className="cd-tl-chev" /></button>
+        <button type="button" className="cd-divider is-btn" onClick={() => setOpen(!open)} aria-expanded={open}><Minimize2 size={12} /> {t('code.transcript.compacted')} <ChevronRight size={12} className="cd-tl-chev" /></button>
         {open && <div className="cd-compact-body cd-prose"><Markdown content={m.content} /></div>}
       </div>
     )
@@ -200,19 +204,21 @@ export interface TranscriptProps {
 const PAGE = 120
 
 function ErrorCard({ text, onRetry }: { text: string; onRetry(): void }) {
+  const t = useT()
   const { mask, refresh } = useModMask('CommandOutput', text ? { text } : null)
   return (
     <div className="cd-card cd-error" role="alert">
-      <div className="cd-card-head"><span className="cd-card-icon is-danger"><TriangleAlert size={16} /></span><div className="cd-card-title">Something went wrong</div></div>
+      <div className="cd-card-head"><span className="cd-card-icon is-danger"><TriangleAlert size={16} /></span><div className="cd-card-title">{t('code.transcript.somethingWrong')}</div></div>
       {mask.kind === 'tree'
         ? <ModTree node={mask.tree} ctx={{ component: 'CommandOutput', requestId: 'msg' }} onAfter={refresh} />
         : <pre className="cd-perm-sum">{mask.kind === 'text' ? mask.text : text}</pre>}
-      <div className="cd-card-actions"><Button size="sm" icon={<RotateCcw size={13} />} onClick={onRetry}>Retry</Button></div>
+      <div className="cd-card-actions"><Button size="sm" icon={<RotateCcw size={13} />} onClick={onRetry}>{t('code.transcript.retry')}</Button></div>
     </div>
   )
 }
 
 export function Transcript({ session, messages, live, view, config, cwd, onViewChanges, onRetry, onOpenPreview }: TranscriptProps) {
+  const t = useT()
   const scroller = useRef<HTMLDivElement>(null)
   const stick = useRef(true)
   const [away, setAway] = useState(false)
@@ -290,10 +296,10 @@ export function Transcript({ session, messages, live, view, config, cwd, onViewC
 
   return (
     <div className="cd-transcript-wrap">
-      <div className="cd-transcript" ref={scroller} onScroll={onScroll} role="log" aria-live="off" aria-label="Session transcript">
+      <div className="cd-transcript" ref={scroller} onScroll={onScroll} role="log" aria-live="off" aria-label={t('code.transcript.sessionAria')}>
         <div className="cd-transcript-inner">
           {start > 0 && (
-            <button type="button" className="cd-more cd-more-top" onClick={() => setLimit((l) => l + PAGE)}>Show {Math.min(PAGE, start)} earlier messages ({start} hidden)</button>
+            <button type="button" className="cd-more cd-more-top" onClick={() => setLimit((l) => l + PAGE)}>{t('code.transcript.showEarlier', { count: Math.min(PAGE, start), hidden: start })}</button>
           )}
           {nodes.map((n, i) => <Fragment key={i}>{n}</Fragment>)}
           {orphans.length > 0 && (
@@ -313,15 +319,15 @@ export function Transcript({ session, messages, live, view, config, cwd, onViewC
           {(live.running || live.prepping) && !live.permissions.length && !live.question && !live.plan && (
             <div className="cd-working" role="status">
               <Spinner size={14} />
-              <span>{live.prepping || (live.planMode ? 'Planning' : 'Working')}{live.stepLabel ? ' · ' + live.stepLabel : ''}</span>
+              <span>{live.prepping || (live.planMode ? t('code.transcript.planning') : t('code.transcript.working'))}{live.stepLabel ? ' · ' + live.stepLabel : ''}</span>
               {live.running && <span className="cd-working-time"><Elapsed since={live.startedAt} /></span>}
             </div>
           )}
-          {messages.length === 0 && !live.running && <div className="cd-muted-line cd-empty-t">Nothing here yet. Describe a task below.</div>}
+          {messages.length === 0 && !live.running && <div className="cd-muted-line cd-empty-t">{t('code.transcript.empty')}</div>}
         </div>
       </div>
       {away && (
-        <button type="button" className="cd-jump" onClick={() => { stick.current = true; toBottom(true); setAway(false) }} aria-label="Scroll to latest">
+        <button type="button" className="cd-jump" onClick={() => { stick.current = true; toBottom(true); setAway(false) }} aria-label={t('code.transcript.scrollToLatest')}>
           <ArrowDown size={15} />
         </button>
       )}
@@ -330,13 +336,16 @@ export function Transcript({ session, messages, live, view, config, cwd, onViewC
 }
 
 function ChangesBanner({ count, onClick, live }: { count: number; onClick(): void; live?: boolean }) {
+  const t = useT()
   return (
     <button type="button" className="cd-banner" onClick={onClick}>
       <FileDiff size={15} />
-      <span className="cd-banner-title">View changes</span>
+      <span className="cd-banner-title">{t('code.transcript.viewChanges')}</span>
       <span className="cd-banner-sub">
-        {count > 0 ? count + (count === 1 ? ' file' : ' files') + (live ? ' so far' : ' changed') + '. ' : ''}
-        Some changes may not be listed.
+        {count > 0 ? (live
+          ? (count === 1 ? t('code.transcript.fileSoFar', { count }) : t('code.transcript.filesSoFar', { count }))
+          : (count === 1 ? t('code.transcript.fileChanged', { count }) : t('code.transcript.filesChanged', { count }))) : ''}
+        {t('code.transcript.someChanges')}
       </span>
       <ChevronRight size={14} />
     </button>

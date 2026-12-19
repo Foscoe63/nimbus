@@ -188,6 +188,8 @@ export interface BrowserDriver {
   clickText(text?: string, selector?: string): Promise<string>
   typeText(selector: string, text: string): Promise<void>
   evaluate(script: string): Promise<string>
+  /** Optional structured browser runtime used by browser_repl. */
+  exec?(method: string, params: Record<string, unknown>): Promise<unknown>
   close(): void
 }
 
@@ -265,6 +267,8 @@ export interface AgentDeps {
   artifactsDir?: string | (() => string)
   /** synthetic input driver (computer-use tools); services supplies the CGEvent helper */
   computer?: ComputerDriver
+  /** multipane window layout driver (services layer supplies) */
+  layout?: import('../services/windowLayout').WindowLayoutDriver
   /** buddy webhook sink (services layer POSTs); core calls on lifecycle events */
   buddy?(e: { event: string; sessionId: string; title: string; status: string; time: string }): void
   /** workflow resume journal directory (services: userData/workflows) */

@@ -15,14 +15,16 @@ import { LSP } from './lsp'
 import { Workflow } from './workflow'
 import { GetGoal, PauseGoal, SetGoal } from './goals'
 import { BrowserClick, BrowserEvaluate, BrowserOpen, BrowserScreenshot, BrowserText, BrowserType, ScreenCapture } from './browsert'
+import { BrowserRepl } from './browserRepl'
 import { ComputerAx, ComputerClick, ComputerDrag, ComputerKey, ComputerMove, ComputerScroll, ComputerType } from './computer'
-import { SimulatorBoot, SimulatorInstall, SimulatorLaunch, SimulatorList, SimulatorOpenUrl, SimulatorScreenshot, SimulatorShutdown } from './simulator'
-import { AndroidInstall, AndroidLaunch, AndroidList, AndroidOpenUrl, AndroidScreenshot, AndroidStart, AndroidStop } from './android'
+import { SimulatorAppearance, SimulatorBoot, SimulatorBuild, SimulatorBuildRun, SimulatorGesture, SimulatorGetAppContainer, SimulatorInstall, SimulatorLaunch, SimulatorList, SimulatorListApps, SimulatorOpenUrl, SimulatorPush, SimulatorScreenshot, SimulatorShutdown, SimulatorStatusBar, SimulatorUi } from './simulator'
+import { AndroidAvdCreate, AndroidAvdDelete, AndroidAvdImages, AndroidApps, AndroidBuild, AndroidBuildRun, AndroidCurrentFocus, AndroidInstall, AndroidKeyEvent, AndroidLaunch, AndroidList, AndroidOpenUrl, AndroidScreenshot, AndroidStart, AndroidStop, AndroidSwipe, AndroidTap, AndroidText, AndroidUi } from './android'
+import { LAYOUT_TOOLS } from './layout'
 import { RunCode } from './codeMode'
 import { ChromeActiveTab, ChromeEval, ChromeNavigate, ChromeScreenshot, ChromeTabs } from './chromeExt'
 import { ListAgents, PushNotification, ReadNotifications } from './agentsNotify'
 import { McpEvents, McpTaskCheck, McpTaskResumePolling, McpTaskShowQuestion, ReadMcpResourceDir, RefreshMcpTools, WaitForMcpServers } from './mcpTasks'
-import { CreateArtifact, ListArtifacts, ReadArtifact, UpdateArtifact } from './artifacts'
+import { CreateArtifact, ListArtifacts, ReadArtifact, ReadArtifactMessages, UpdateArtifact } from './artifacts'
 
 export const DEFER_THRESHOLD = 40
 
@@ -79,12 +81,13 @@ export const STATIC_TOOLS: Tool[] = [
   LSP, Workflow, SetGoal, GetGoal, PauseGoal,
   BrowserOpen, BrowserText, BrowserScreenshot, ScreenCapture,
   ListAgents, PushNotification, ReadNotifications,
-  BrowserClick, BrowserType, BrowserEvaluate,
+  BrowserClick, BrowserType, BrowserEvaluate, BrowserRepl,
   ComputerClick, ComputerDrag, ComputerType, ComputerKey, ComputerScroll, ComputerMove, ComputerAx,
   WaitForMcpServers, RefreshMcpTools, McpTaskCheck, McpTaskResumePolling, McpTaskShowQuestion, ReadMcpResourceDir, McpEvents,
-  CreateArtifact, UpdateArtifact, ListArtifacts, ReadArtifact,
-  SimulatorList, SimulatorBoot, SimulatorShutdown, SimulatorInstall, SimulatorLaunch, SimulatorScreenshot, SimulatorOpenUrl,
-  AndroidList, AndroidStart, AndroidStop, AndroidInstall, AndroidLaunch, AndroidOpenUrl, AndroidScreenshot,
+  CreateArtifact, UpdateArtifact, ListArtifacts, ReadArtifact, ReadArtifactMessages,
+  ...LAYOUT_TOOLS,
+  SimulatorList, SimulatorBoot, SimulatorShutdown, SimulatorInstall, SimulatorLaunch, SimulatorScreenshot, SimulatorOpenUrl, SimulatorUi, SimulatorGesture, SimulatorListApps, SimulatorGetAppContainer, SimulatorPush, SimulatorAppearance, SimulatorStatusBar, SimulatorBuild, SimulatorBuildRun,
+  AndroidList, AndroidStart, AndroidStop, AndroidInstall, AndroidLaunch, AndroidOpenUrl, AndroidScreenshot, AndroidTap, AndroidSwipe, AndroidText, AndroidKeyEvent, AndroidUi, AndroidApps, AndroidCurrentFocus, AndroidBuild, AndroidBuildRun, AndroidAvdImages, AndroidAvdCreate, AndroidAvdDelete,
   RunCode,
   ChromeTabs, ChromeActiveTab, ChromeNavigate, ChromeEval, ChromeScreenshot
 ]

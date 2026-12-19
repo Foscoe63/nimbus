@@ -50,6 +50,9 @@ export function axBinDir(userData: string): string { return path.join(userData, 
 export async function ensureAxHelper(binDir: string): Promise<string> {
   if (!helper) {
     helper = (async () => {
+      const resPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath
+      const bundled = resPath ? path.join(resPath, 'helpers', 'nimbus-ax') : ''
+      if (bundled && fs.existsSync(bundled)) return bundled
       fs.mkdirSync(binDir, { recursive: true })
       const bin = path.join(binDir, 'nimbus-ax')
       const src = path.join(binDir, 'nimbus-ax.swift')

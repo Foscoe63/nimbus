@@ -3,7 +3,7 @@ import { BrowserWindow, clipboard, globalShortcut, screen } from 'electron'
 import { execFile } from 'child_process'
 import type { AppConfig } from '../../shared/types'
 import { getConfigSync } from '../store'
-import { preloadPath } from './windows'
+import { preloadPath, markTrustedUi } from './windows'
 import { log } from './log'
 
 const ACC = 'CommandOrControl+Shift+Space'
@@ -37,8 +37,9 @@ function ensure(): BrowserWindow {
   win = new BrowserWindow({
     width: 480, height: 72, frame: false, resizable: false, movable: false, minimizable: false, maximizable: false,
     fullscreenable: false, skipTaskbar: true, alwaysOnTop: true, show: false, transparent: true, hasShadow: false,
-    backgroundColor: '#00000000', webPreferences: { preload: preloadPath(), contextIsolation: true, nodeIntegration: false, sandbox: false }
+    backgroundColor: '#00000000', webPreferences: { preload: preloadPath(), contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true }
   })
+  markTrustedUi(win)
   win.setAlwaysOnTop(true, 'floating')
   win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
   win.on('closed', () => { win = null })

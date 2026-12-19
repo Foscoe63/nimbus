@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { MessageSquarePlus } from 'lucide-react'
 import { toSplit, type DiffLine } from './diff'
+import { useT } from '../../lib/i18n/useT'
 
 export interface LineComments {
   /** existing comment text by `lineId(line)` */
@@ -12,11 +13,12 @@ export interface LineComments {
 export function lineId(l: DiffLine): string { return l.newNo != null ? 'n' + l.newNo : 'o' + l.oldNo }
 
 export function DiffLines({ lines, max = 400, split = false, className = '', comments }: { lines: DiffLine[]; max?: number; split?: boolean; className?: string; comments?: LineComments }) {
+  const t = useT()
   const [all, setAll] = useState(false)
   const shown = all ? lines : lines.slice(0, max)
   const rows = useMemo(() => (split ? toSplit(shown) : null), [shown, split])
   return (
-    <div className={'cd-diff ' + (split ? 'is-split ' : '') + className} role="table" aria-label="Diff">
+    <div className={'cd-diff ' + (split ? 'is-split ' : '') + className} role="table" aria-label={t('code.diff.aria')}>
       {split && rows
         ? rows.map((r, i) =>
             r.hunk ? (
@@ -30,29 +32,31 @@ export function DiffLines({ lines, max = 400, split = false, className = '', com
           )
         : shown.map((l, i) => <Line key={i} l={l} comments={comments} />)}
       {!all && lines.length > max && (
-        <button type="button" className="cd-more" onClick={() => setAll(true)}>Show {lines.length - max} more lines</button>
+        <button type="button" className="cd-more" onClick={() => setAll(true)}>{t('code.diff.showMore', { count: lines.length - max })}</button>
       )}
     </div>
   )
 }
 
 function CommentBox({ l, comments, onClose }: { l: DiffLine; comments: LineComments; onClose(): void }) {
+  const tr = useT()
   const [t, setT] = useState(comments.byLine[lineId(l)] || '')
   return (
     <div className="cd-dc-box">
-      <textarea autoFocus value={t} rows={2} placeholder="Comment for the agent…" onChange={(e) => setT(e.target.value)}
+      <textarea autoFocus value={t} rows={2} placeholder={tr('code.diff.commentPlaceholder')} onChange={(e) => setT(e.target.value)}
         onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && t.trim()) { comments.onSave(l, t); onClose() } else if (e.key === 'Escape') { e.stopPropagation(); onClose() } }} />
       <div className="cd-dc-actions">
-        {comments.byLine[lineId(l)] != null && <button type="button" onClick={() => { comments.onRemove(l); onClose() }}>Delete</button>}
-        <button type="button" onClick={onClose}>Cancel</button>
-        <button type="button" className="is-primary" disabled={!t.trim()} onClick={() => { comments.onSave(l, t); onClose() }}>Save</button>
+        {comments.byLine[lineId(l)] != null && <button type="button" onClick={() => { comments.onRemove(l); onClose() }}>{tr('code.diff.delete')}</button>}
+        <button type="button" onClick={onClose}>{tr('code.diff.cancel')}</button>
+        <button type="button" className="is-primary" disabled={!t.trim()} onClick={() => { comments.onSave(l, t); onClose() }}>{tr('code.diff.save')}</button>
       </div>
     </div>
   )
 }
 
 function AddBtn({ onClick }: { onClick(): void }) {
-  return <button type="button" className="cd-dc-add" aria-label="Add comment" title="Comment on this line" onClick={onClick}><MessageSquarePlus size={12} /></button>
+  const t = useT()
+  return <button type="button" className="cd-dc-add" aria-label={t('code.diff.addComment')} title={t('code.diff.commentOnLine')} onClick={onClick}><MessageSquarePlus size={12} /></button>
 }
 
 function Line({ l, comments }: { l: DiffLine; comments?: LineComments }) {

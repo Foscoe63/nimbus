@@ -5,6 +5,8 @@ import { api } from '../../lib/api'
 import type { Conversation, Project } from '../../lib/types'
 import { useLocalState } from './hooks'
 import { basename, copyText, dirname } from './util'
+import { getT } from '../../lib/i18n'
+import { useT } from '../../lib/i18n/useT'
 
 export interface CodeSidebarProps {
   sessions: Conversation[]
@@ -31,12 +33,13 @@ export interface CodeSidebarProps {
 }
 
 function StatusGlyph({ s }: { s: Conversation }) {
+  const t = useT()
   switch (s.status) {
     case 'running': return <Spinner size={13} className="cd-sb-spin" />
-    case 'waiting': return <span className="cd-sb-dot is-wait" title="Waiting for you" aria-label="Waiting for you" />
-    case 'done': return <Check size={13} className="cd-sb-done" aria-label="Done" />
-    case 'blocked': return <CircleAlert size={13} className="cd-sb-blocked" aria-label="Needs attention" />
-    case 'ready': return <span className="cd-sb-dot is-ready" title="Ready" aria-label="Ready" />
+    case 'waiting': return <span className="cd-sb-dot is-wait" title={t('code.sidebar.waitingForYou')} aria-label={t('code.sidebar.waitingForYou')} />
+    case 'done': return <Check size={13} className="cd-sb-done" aria-label={t('code.sidebar.done')} />
+    case 'blocked': return <CircleAlert size={13} className="cd-sb-blocked" aria-label={t('code.sidebar.needsAttention')} />
+    case 'ready': return <span className="cd-sb-dot is-ready" title={t('code.sidebar.ready')} aria-label={t('code.sidebar.ready')} />
     default: return null
   }
 }
@@ -48,18 +51,19 @@ interface RowProps extends Pick<CodeSidebarProps, 'onSelect' | 'onDelete' | 'onP
 }
 
 function SessionRow({ s, active, onSelect, onDelete, onPin, onRename, onArchive, folderLabel }: RowProps) {
+  const t = useT()
   const [renaming, setRenaming] = useState(false)
   const [draft, setDraft] = useState('')
   const [confirm, setConfirm] = useState(false)
   const cwd = s.worktreePath || s.cwd || ''
   const items: MenuItem[] = [
-    { id: 'rename', label: 'Rename', icon: <Pencil size={15} />, onSelect: () => { setDraft(s.title); setRenaming(true) } },
-    { id: 'pin', label: s.pinned ? 'Unpin' : 'Pin', icon: s.pinned ? <PinOff size={15} /> : <Pin size={15} />, onSelect: () => onPin(s.id, !s.pinned) },
-    ...(onArchive ? [{ id: 'archive', label: s.archived ? 'Unarchive' : 'Archive', icon: <Archive size={15} />, onSelect: () => onArchive(s.id, !s.archived) }] : []),
-    { id: 'delete', label: 'Delete', icon: <Trash2 size={15} />, danger: true, onSelect: () => setConfirm(true) },
+    { id: 'rename', label: t('code.sidebar.rename'), icon: <Pencil size={15} />, onSelect: () => { setDraft(s.title); setRenaming(true) } },
+    { id: 'pin', label: s.pinned ? t('code.sidebar.unpin') : t('code.sidebar.pin'), icon: s.pinned ? <PinOff size={15} /> : <Pin size={15} />, onSelect: () => onPin(s.id, !s.pinned) },
+    ...(onArchive ? [{ id: 'archive', label: s.archived ? t('code.sidebar.unarchive') : t('code.sidebar.archive'), icon: <Archive size={15} />, onSelect: () => onArchive(s.id, !s.archived) }] : []),
+    { id: 'delete', label: t('code.sidebar.delete'), icon: <Trash2 size={15} />, danger: true, onSelect: () => setConfirm(true) },
     { id: 'sep', type: 'separator' },
-    { id: 'reveal', label: 'Reveal in Finder', icon: <FolderOpen size={15} />, disabled: !cwd, onSelect: () => void api.revealPath(cwd) },
-    { id: 'copy', label: 'Copy session id', icon: <Copy size={15} />, onSelect: () => copyText(s.id) }
+    { id: 'reveal', label: t('code.sidebar.revealInFinder'), icon: <FolderOpen size={15} />, disabled: !cwd, onSelect: () => void api.revealPath(cwd) },
+    { id: 'copy', label: t('code.sidebar.copySessionId'), icon: <Copy size={15} />, onSelect: () => copyText(s.id) }
   ]
   const ctx = useContextMenu(items)
   const commit = (): void => {
@@ -88,7 +92,7 @@ function SessionRow({ s, active, onSelect, onDelete, onPin, onRename, onArchive,
           className="cd-sb-input"
           autoFocus
           value={draft}
-          aria-label="Rename session"
+          aria-label={t('code.sidebar.renameAria')}
           onClick={(e) => e.stopPropagation()}
           onChange={(e) => setDraft(e.target.value)}
           onBlur={commit}
@@ -96,24 +100,24 @@ function SessionRow({ s, active, onSelect, onDelete, onPin, onRename, onArchive,
         />
       ) : (
         <>
-          {s.pinned && <Pin size={11} className="cd-sb-pin" aria-label="Pinned" />}
-          <span className="cd-sb-title" title={s.title}>{s.title || 'Untitled'}</span>
+          {s.pinned && <Pin size={11} className="cd-sb-pin" aria-label={t('code.sidebar.pinned')} />}
+          <span className="cd-sb-title" title={s.title}>{s.title || t('code.sidebar.untitled')}</span>
           {folderLabel && <span className="cd-sb-folder-tag">{folderLabel}</span>}
           <span className="cd-sb-glyphs">
             <StatusGlyph s={s} />
-            {(s.worktree || s.branch) && <GitBranch size={13} className="cd-sb-branch" aria-label={s.branch ? 'Branch ' + s.branch : 'Worktree'} />}
+            {(s.worktree || s.branch) && <GitBranch size={13} className="cd-sb-branch" aria-label={s.branch ? t('code.sidebar.branch', { branch: s.branch }) : t('code.sidebar.worktree')} />}
           </span>
           <span className="cd-sb-more" onClick={(e) => e.stopPropagation()}>
-            <Menu items={items} placement="bottom-start" minWidth={200} trigger={(t) => <IconButton label="Session actions" icon={<span className="cd-dots">···</span>} {...t} />} />
+            <Menu items={items} placement="bottom-start" minWidth={200} trigger={(tp) => <IconButton label={t('code.sidebar.sessionActions')} icon={<span className="cd-dots">···</span>} {...tp} />} />
           </span>
         </>
       )}
       {ctx.element}
       <ConfirmDialog
         open={confirm}
-        title="Delete this session?"
-        description={'“' + s.title + '” will be permanently deleted.'}
-        confirmLabel="Delete"
+        title={t('code.sidebar.deleteTitle')}
+        description={t('code.sidebar.deleteDesc', { title: s.title })}
+        confirmLabel={t('code.sidebar.delete')}
         danger
         onCancel={() => setConfirm(false)}
         onConfirm={() => { setConfirm(false); onDelete(s.id) }}
@@ -123,6 +127,7 @@ function SessionRow({ s, active, onSelect, onDelete, onPin, onRename, onArchive,
 }
 
 export function CodeSidebar(props: CodeSidebarProps) {
+  const t = useT()
   const { sessions, activeId, pinnedFolders } = props
   const [collapsed, setCollapsed] = useLocalState<string[]>('nimbus.code.collapsedFolders', [])
   const [sort, setSort] = useLocalState<'recent' | 'name'>('nimbus.code.folderSort', 'recent')
@@ -169,7 +174,7 @@ export function CodeSidebar(props: CodeSidebarProps) {
     const mapped = arr.map((a) => {
       const proj = (props.projects || []).find((pr) => (pr.path || 'project:' + pr.id) === a.cwd)
       const hidden = !proj && !!a.cwd && (props.hiddenFolders || []).includes(a.cwd)
-      return { ...a, projectId: proj?.id, hidden, name: !a.cwd ? 'No folder' : proj?.name || ((counts.get(basename(a.cwd)) || 0) > 1 ? basename(a.cwd) + ' · ' + basename(dirname(a.cwd)) : basename(a.cwd)) }
+      return { ...a, projectId: proj?.id, hidden, name: !a.cwd ? getT()('code.sidebar.noFolder') : proj?.name || ((counts.get(basename(a.cwd)) || 0) > 1 ? basename(a.cwd) + ' · ' + basename(dirname(a.cwd)) : basename(a.cwd)) }
     })
     return showHidden ? mapped : mapped.filter((e) => !e.hidden)
   }, [sessions, pinnedFolders, sort, showArchived, props.projects, props.hiddenFolders, showHidden])
@@ -179,14 +184,14 @@ export function CodeSidebar(props: CodeSidebarProps) {
   const toggle = (cwd: string): void => setCollapsed(collapsed.includes(cwd) ? collapsed.filter((x) => x !== cwd) : [...collapsed, cwd])
 
   const filterItems: MenuItem[] = [
-    { id: 'h1', type: 'header', label: 'Sort folders' },
-    { id: 'recent', label: 'Recent activity', checked: sort === 'recent', onSelect: () => setSort('recent') },
-    { id: 'name', label: 'Name', checked: sort === 'name', onSelect: () => setSort('name') },
+    { id: 'h1', type: 'header', label: t('code.sidebar.sortFolders') },
+    { id: 'recent', label: t('code.sidebar.recentActivity'), checked: sort === 'recent', onSelect: () => setSort('recent') },
+    { id: 'name', label: t('code.sidebar.name'), checked: sort === 'name', onSelect: () => setSort('name') },
     { id: 'sep', type: 'separator' },
-    { id: 'arch', label: 'Show archived', checked: showArchived, onSelect: () => setShowArchived(!showArchived), keepOpen: true },
-    { id: 'hidden', label: 'Show hidden folders', checked: showHidden, onSelect: () => setShowHidden(!showHidden), keepOpen: true },
-    { id: 'collapse', label: 'Collapse all folders', onSelect: () => setCollapsed(folders.map((f) => f.cwd)) },
-    { id: 'expand', label: 'Expand all folders', onSelect: () => setCollapsed([]) }
+    { id: 'arch', label: t('code.sidebar.showArchived'), checked: showArchived, onSelect: () => setShowArchived(!showArchived), keepOpen: true },
+    { id: 'hidden', label: t('code.sidebar.showHidden'), checked: showHidden, onSelect: () => setShowHidden(!showHidden), keepOpen: true },
+    { id: 'collapse', label: t('code.sidebar.collapseAll'), onSelect: () => setCollapsed(folders.map((f) => f.cwd)) },
+    { id: 'expand', label: t('code.sidebar.expandAll'), onSelect: () => setCollapsed([]) }
   ]
 
   const rowProps = { onSelect: props.onSelect, onDelete: props.onDelete, onPin: props.onPin, onRename: props.onRename, onArchive: props.onArchive }
@@ -195,35 +200,35 @@ export function CodeSidebar(props: CodeSidebarProps) {
     <div className="cd-sb" ref={root}>
       <ConfirmDialog
         open={removeTarget !== null}
-        title="Remove project?"
-        description={'"' + (removeTarget?.name || '') + '" will be removed from Nimbus. Its files and sessions stay on disk \u2014 only the project entry is deleted.'}
-        confirmLabel="Remove project"
+        title={t('code.sidebar.removeProjectTitle')}
+        description={t('code.sidebar.removeProjectDesc', { name: removeTarget?.name || '' })}
+        confirmLabel={t('code.sidebar.removeProject')}
         danger
         onCancel={() => setRemoveTarget(null)}
         onConfirm={() => { if (removeTarget) props.onRemoveProject?.(removeTarget.id); setRemoveTarget(null) }}
       />
       <div className="cd-sb-head">
-        <span className="cd-sb-heading">{mode === 'folders' ? 'Folders' : 'Recents'}</span>
-        <Menu items={filterItems} placement="bottom-end" minWidth={220} trigger={(t) => <IconButton label="Filter and sort" icon={<ListFilter size={15} />} {...t} />} />
+        <span className="cd-sb-heading">{mode === 'folders' ? t('code.sidebar.folders') : t('code.sidebar.recents')}</span>
+        <Menu items={filterItems} placement="bottom-end" minWidth={220} trigger={(tp) => <IconButton label={t('code.sidebar.filterSort')} icon={<ListFilter size={15} />} {...tp} />} />
       </div>
       {(props.onNewProject || props.onAddProject) && (
         <div className="cd-sb-projbtns">
-          {props.onNewProject && <button type="button" className="cd-linkbtn" onClick={props.onNewProject}><Plus size={13} /> New project</button>}
-          {props.onAddProject && <button type="button" className="cd-linkbtn" onClick={props.onAddProject}><FolderOpen size={13} /> Add existing…</button>}
+          {props.onNewProject && <button type="button" className="cd-linkbtn" onClick={props.onNewProject}><Plus size={13} /> {t('code.sidebar.newProject')}</button>}
+          {props.onAddProject && <button type="button" className="cd-linkbtn" onClick={props.onAddProject}><FolderOpen size={13} /> {t('code.sidebar.addExisting')}</button>}
         </div>
       )}
-      <div className="cd-sb-scroll" role="tree" aria-label="Code sessions">
+      <div className="cd-sb-scroll" role="tree" aria-label={t('code.sidebar.sessionsAria')}>
         {mode === 'folders' && folders.map((f) => {
           const open = !collapsed.includes(f.cwd)
           const realCwd = f.cwd.startsWith('project:') ? '' : f.cwd
           const fitems: MenuItem[] = [
-            ...(props.onNewInFolder && realCwd ? [{ id: 'new', label: 'New session here', icon: <Plus size={15} />, onSelect: () => props.onNewInFolder!(realCwd) }] : []),
-            ...(props.onPinFolder && realCwd ? [{ id: 'pin', label: f.pinned ? 'Unpin folder' : 'Pin folder', icon: f.pinned ? <PinOff size={15} /> : <Pin size={15} />, onSelect: () => props.onPinFolder!(realCwd, !f.pinned) }] : []),
-            ...(props.onRemoveProject && f.projectId ? [{ id: 'remove-project', label: 'Remove project', icon: <Trash2 size={15} />, danger: true, onSelect: () => setRemoveTarget({ id: f.projectId as string, name: f.name }) }] : []),
-            ...(props.onHideFolder && realCwd && !f.projectId && !f.hidden ? [{ id: 'remove-folder', label: 'Remove folder', icon: <Trash2 size={15} />, danger: true, onSelect: () => props.onHideFolder!(realCwd) }] : []),
-            ...(props.onRestoreFolder && f.hidden ? [{ id: 'restore-folder', label: 'Restore folder', icon: <FolderOpen size={15} />, disabled: !realCwd, onSelect: () => props.onRestoreFolder!(realCwd) }] : []),
-            { id: 'reveal', label: 'Reveal in Finder', icon: <FolderOpen size={15} />, disabled: !realCwd, onSelect: () => void api.revealPath(realCwd) },
-            { id: 'copy', label: 'Copy path', icon: <Copy size={15} />, disabled: !realCwd, onSelect: () => copyText(realCwd) }
+            ...(props.onNewInFolder && realCwd ? [{ id: 'new', label: t('code.sidebar.newSessionHere'), icon: <Plus size={15} />, onSelect: () => props.onNewInFolder!(realCwd) }] : []),
+            ...(props.onPinFolder && realCwd ? [{ id: 'pin', label: f.pinned ? t('code.sidebar.unpinFolder') : t('code.sidebar.pinFolder'), icon: f.pinned ? <PinOff size={15} /> : <Pin size={15} />, onSelect: () => props.onPinFolder!(realCwd, !f.pinned) }] : []),
+            ...(props.onRemoveProject && f.projectId ? [{ id: 'remove-project', label: t('code.sidebar.removeProject'), icon: <Trash2 size={15} />, danger: true, onSelect: () => setRemoveTarget({ id: f.projectId as string, name: f.name }) }] : []),
+            ...(props.onHideFolder && realCwd && !f.projectId && !f.hidden ? [{ id: 'remove-folder', label: t('code.sidebar.removeFolder'), icon: <Trash2 size={15} />, danger: true, onSelect: () => props.onHideFolder!(realCwd) }] : []),
+            ...(props.onRestoreFolder && f.hidden ? [{ id: 'restore-folder', label: t('code.sidebar.restoreFolder'), icon: <FolderOpen size={15} />, disabled: !realCwd, onSelect: () => props.onRestoreFolder!(realCwd) }] : []),
+            { id: 'reveal', label: t('code.sidebar.revealInFinder'), icon: <FolderOpen size={15} />, disabled: !realCwd, onSelect: () => void api.revealPath(realCwd) },
+            { id: 'copy', label: t('code.sidebar.copyPath'), icon: <Copy size={15} />, disabled: !realCwd, onSelect: () => copyText(realCwd) }
           ]
           return (
             <div key={f.cwd || '__none'} className="cd-sb-folder" role="group">
@@ -231,29 +236,29 @@ export function CodeSidebar(props: CodeSidebarProps) {
                 <button type="button" className="cd-sb-fbtn" onClick={() => toggle(f.cwd)} aria-expanded={open} title={realCwd || f.name}>
                   {open ? <FolderOpen size={16} /> : <Folder size={16} />}
                   <span className="cd-sb-fname">{f.name}</span>
-                  {f.pinned && <Pin size={11} className="cd-sb-pin" aria-label="Pinned folder" />}
+                  {f.pinned && <Pin size={11} className="cd-sb-pin" aria-label={t('code.sidebar.pinnedFolder')} />}
                   {!open && f.list.length > 0 && <span className="cd-sb-count">{f.list.length}</span>}
                   <span className="cd-sb-fchev">{open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}</span>
                 </button>
                 <span className="cd-sb-fmore">
-                  <Menu items={fitems} placement="bottom-start" minWidth={200} trigger={(t) => <IconButton label="Folder actions" icon={<span className="cd-dots">···</span>} {...t} />} />
+                  <Menu items={fitems} placement="bottom-start" minWidth={200} trigger={(tp) => <IconButton label={t('code.sidebar.folderActions')} icon={<span className="cd-dots">···</span>} {...tp} />} />
                 </span>
               </div>
               {open && f.list.map((s) => <SessionRow key={s.id} s={s} active={s.id === activeId} {...rowProps} />)}
-              {open && f.list.length === 0 && <div className="cd-sb-empty">No sessions yet</div>}
+              {open && f.list.length === 0 && <div className="cd-sb-empty">{t('code.sidebar.noSessions')}</div>}
             </div>
           )
         })}
         {mode === 'recents' && recents.map((s) => <SessionRow key={s.id} s={s} active={s.id === activeId} folderLabel={basename(s.cwd || '')} {...rowProps} />)}
         {sessions.length === 0 && pinnedFolders.length === 0 && !(props.projects && props.projects.length > 0) && (
           <div className="cd-sb-blank">
-            <p>No sessions yet.</p>
-            <button type="button" className="cd-linkbtn" onClick={props.onNew}>Start a session</button>
+            <p>{t('code.sidebar.noSessionsDesc')}</p>
+            <button type="button" className="cd-linkbtn" onClick={props.onNew}>{t('code.sidebar.startSession')}</button>
           </div>
         )}
       </div>
       <button type="button" className={'cd-sb-recents' + (mode === 'recents' ? ' is-active' : '')} onClick={() => setMode(mode === 'recents' ? 'folders' : 'recents')} aria-pressed={mode === 'recents'}>
-        <History size={16} /> Recents
+        <History size={16} /> {t('code.sidebar.recents')}
       </button>
     </div>
   )

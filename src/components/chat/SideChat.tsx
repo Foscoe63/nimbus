@@ -8,6 +8,7 @@ import type { AppConfig, ChatMessage, Conversation } from '../../lib/types'
 import { ERROR_PREFIX, stripThinking } from './util'
 import { TypingIndicator } from './TypingIndicator'
 import { ArtifactsContext } from './CodeBlock'
+import { useT } from '../../lib/i18n/useT'
 
 interface Turn { id: string; role: 'user' | 'assistant'; content: string }
 
@@ -36,6 +37,7 @@ export function SideChat(p: {
   onClose(): void
   onNeedModel(): void
 }) {
+  const t = useT()
   const [turns, setTurns] = useState<Turn[]>([])
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
@@ -91,17 +93,17 @@ export function SideChat(p: {
   }
 
   return (
-    <aside className="sc" role="complementary" aria-label="Side chat">
+    <aside className="sc" role="complementary" aria-label={t('chat.side.aria')}>
       <div className="sc-head">
         <div className="sc-title">
-          <strong>Side chat</strong>
-          <span className="nb-truncate">{p.context ? p.context.title : 'Ask anything'}</span>
+          <strong>{t('chat.side.title')}</strong>
+          <span className="nb-truncate">{p.context ? p.context.title : t('chat.side.askAnything')}</span>
         </div>
-        <IconButton label="Clear side chat" icon={<Eraser size={15} />} onClick={() => { stop(); sessionKey.current++; setTurns([]) }} disabled={!turns.length} />
-        <IconButton label="Close side chat" icon={<X size={16} />} shortcut="CommandOrControl+;" onClick={p.onClose} />
+        <IconButton label={t('chat.side.clear')} icon={<Eraser size={15} />} onClick={() => { stop(); sessionKey.current++; setTurns([]) }} disabled={!turns.length} />
+        <IconButton label={t('chat.side.close')} icon={<X size={16} />} shortcut="CommandOrControl+;" onClick={p.onClose} />
       </div>
       <div className="sc-body" ref={scroller}>
-        {!turns.length && <p className="sc-empty">Ask a quick question about this conversation. Nothing here is added to it.</p>}
+        {!turns.length && <p className="sc-empty">{t('chat.side.empty')}</p>}
         <ArtifactsContext.Provider value={false}>
           {turns.map((t) =>
             t.role === 'user' ? (
@@ -123,17 +125,17 @@ export function SideChat(p: {
           ref={input}
           value={text}
           rows={2}
-          placeholder="Ask a side question…"
-          aria-label="Side question"
+          placeholder={t('chat.side.placeholder')}
+          aria-label={t('chat.side.questionAria')}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send() }
           }}
         />
         {busy ? (
-          <button type="button" className="cm-send is-stop" onClick={stop} aria-label="Stop"><Square size={12} fill="currentColor" /></button>
+          <button type="button" className="cm-send is-stop" onClick={stop} aria-label={t('chat.side.stop')}><Square size={12} fill="currentColor" /></button>
         ) : (
-          <button type="button" className="cm-send" onClick={send} disabled={!text.trim()} aria-label="Send"><ArrowUp size={16} strokeWidth={2.4} /></button>
+          <button type="button" className="cm-send" onClick={send} disabled={!text.trim()} aria-label={t('chat.side.send')}><ArrowUp size={16} strokeWidth={2.4} /></button>
         )}
       </div>
     </aside>

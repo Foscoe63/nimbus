@@ -15,6 +15,7 @@ export interface UiState {
 
 const isDev = Boolean(process.env.ELECTRON_RENDERER_URL)
 const mainWins = new Set<BrowserWindow>()
+const trustedUiWins = new Set<BrowserWindow>()
 const uiStates = new Map<number, UiState>()
 let lastFocused: BrowserWindow | null = null
 let onChange: (() => void) | null = null
@@ -98,6 +99,22 @@ export function resetWindowPosition(win: BrowserWindow | null): void {
   win.setBounds({ x: Math.round(area.x + (area.width - width) / 2), y: Math.round(area.y + (area.height - height) / 2), width, height })
 }
 
+// ---------------------------------------------------------------- navigation guard
+/** Only the bundled renderer (or the dev server in development) may navigate a Nimbus window. */
+export function isAllowedAppNavigation(win: BrowserWindow, rawUrl: string): boolean {
+  try {
+    const u = new URL(rawUrl)
+    const cur = new URL(win.webContents.getURL())
+    if (isDev && process.env.ELECTRON_RENDERER_URL) {
+      const dev = new URL(process.env.ELECTRON_RENDERER_URL)
+      if (u.origin === dev.origin) return true
+    }
+    if (u.protocol !== 'file:') return false
+    // Same local renderer document (query/hash changes are fine); a guest webview is handled separately.
+    return u.origin === cur.origin && u.pathname === cur.pathname
+  } catch { return false }
+}
+
 // ---------------------------------------------------------------- creation
 export function createMainWindow(): BrowserWindow {
   const cfg = getConfigSync()
@@ -128,12 +145,15 @@ export function createMainWindow(): BrowserWindow {
       preload: preloadPath(),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
-      webviewTag: true
+      sandbox: true,
+      webviewTag: true,
+      webSecurity: true,
+      allowRunningInsecureContent: false
     }
   })
   if (st.maximized && !ref) win.maximize()
   mainWins.add(win)
+  markTrustedUi(win)
   const wcId = win.webContents.id
   uiStates.set(win.webContents.id, { sidebarOpen: cfg.ui.sidebarOpen, sidePanelOpen: cfg.ui.sidePanelOpen, mode: cfg.ui.mode })
   win.once('ready-to-show', () => win.show())
@@ -150,11 +170,9 @@ export function createMainWindow(): BrowserWindow {
     return { action: 'deny' }
   })
   win.webContents.on('will-navigate', (e, url) => {
-    const cur = win.webContents.getURL()
-    if (url !== cur && !(isDev && url.startsWith(process.env.ELECTRON_RENDERER_URL as string)) && !url.startsWith('file://')) {
-      e.preventDefault()
-      if (/^(https?|mailto):/i.test(url)) void shell.openExternal(url)
-    }
+    if (isAllowedAppNavigation(win, url)) return
+    e.preventDefault()
+    if (/^(https?|mailto):/i.test(url)) void shell.openExternal(url)
   })
   win.on('closed', () => {
     mainWins.delete(win)
@@ -172,9 +190,10 @@ export function createSessionWindow(sessionId: string): BrowserWindow {
   const win = new BrowserWindow({
     width: 980, height: 760, minWidth: 680, minHeight: 480, titleBarStyle: 'hidden',
     trafficLightPosition: { x: 18, y: 20 }, backgroundColor: backgroundFor(cfg), show: false,
-    webPreferences: { preload: preloadPath(), contextIsolation: true, nodeIntegration: false, sandbox: false, webviewTag: true }
+    webPreferences: { preload: preloadPath(), contextIsolation: true, nodeIntegration: false, sandbox: true, webviewTag: true, webSecurity: true, allowRunningInsecureContent: false }
   })
   mainWins.add(win)
+  markTrustedUi(win)
   const wcId = win.webContents.id
   uiStates.set(wcId, { sidebarOpen: false, sidePanelOpen: cfg.ui.sidePanelOpen, mode: 'code' })
   win.once('ready-to-show', () => win.show())
@@ -182,8 +201,20 @@ export function createSessionWindow(sessionId: string): BrowserWindow {
   win.on('closed', () => { mainWins.delete(win); uiStates.delete(wcId); if (lastFocused === win) lastFocused = null; onChange?.() })
   win.webContents.on('did-finish-load', () => applyZoom(win, getConfigSync()))
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^(https?|mailto):/i.test(url)) void shell.openExternal(url); return { action: 'deny' } })
+  win.webContents.on('will-navigate', (e, url) => {
+    if (isAllowedAppNavigation(win, url)) return
+    e.preventDefault()
+    if (/^(https?|mailto):/i.test(url)) void shell.openExternal(url)
+  })
   loadRenderer(win, { popout: sessionId }).catch((e) => log.error('session window load failed', e))
   return win
+}
+
+/** Mark a window as trusted first-party UI for permission decisions (main/quick/HUD windows). */
+export function markTrustedUi(win: BrowserWindow): void { trustedUiWins.add(win); win.once('closed', () => trustedUiWins.delete(win)) }
+export function isTrustedUiWebContents(id: number): boolean {
+  for (const w of trustedUiWins) if (!w.isDestroyed() && w.webContents.id === id) return true
+  return false
 }
 
 export function mainWindows(): BrowserWindow[] {

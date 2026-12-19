@@ -513,3 +513,99 @@ Version bump 0.11.0 -> 0.12.0 (package.json, package-lock.json, README badge) sh
 - Installed /Applications/Nimbus.app version 0.12.0; app.asar sha256 4a0580cb91a3339e643313de1e7ac64d2248438b8f5521b14d50f9fce0985911 matches dist/mac-arm64/Nimbus.app; isolated smoke launch alive.
 - Release assets: dist/Nimbus-0.12.0-macOS-arm64.zip (131,613,805 bytes, sha256 c3f283aaab7f588874ebd5610894087713547bb56ae7326337cbfea37249c7ee), .sha256, and electron-updater dist/latest-mac.yml (verified by scripts/verify-release.cjs).
 
+
+## 45. Claude.app 19.9903.1 deep REA gap pass (2026-12-19)
+
+Full audit of /Volumes/Storage/Claude.app (19.9903.1, app.asar sha bc01b0c6…, ion-dist.asar sha 252808c7…, helpers) against Nimbus 0.12.0, implemented as a security + capability pass. Original code only; no Anthropic assets copied.
+
+**Security / trust**
+- Renderer: main/session/Quick Entry/dictation-HUD/hidden-browser windows now use sandbox: true + webSecurity; webview attach strips preload/preferences and forces guest sandbox; navigation is restricted to the bundled app document (or dev origin); production CSP injected via electron.vite.config.ts (script-src 'self', no remote connect, object/base/form blocked); dev CSP keeps Vite HMR.
+- Permissions: default session request/check handlers trust only first-party UI windows; microphone is audio-only, fullscreen is allowed for UI windows, everything else (geolocation, notifications, camera, clipboard, devices) is denied. No more callback(true) for non-media.
+- Markdown: assistant HTML goes through rehype-raw + rehype-sanitize allowlist (scripts/styles/iframes/events stripped), then rehype-highlight.
+- Chrome bridge: opt-in capabilities.chromeBridge (default false); startup no longer touches ~/Library/Application Support/Google/Chrome/NativeMessagingHosts; disabling removes the host manifest + bridge config; chrome_tabs/active_tab/screenshot ask once per session, chrome_navigate asks per host, chrome_eval is always-ask (never remembered); Settings → Capabilities toggle + explicit setup button.
+- Computer use: Swift helper rewritten with screen-lock check, secure-input refusal for keyboard input, point hit-test/topmost-window ownership check (frontmost app or system UI), text/click count limits, permissions reporting; bundled-helper lookup supported.
+- RunCode: replaced main-process Node vm with a run-scoped sandboxed Electron-as-Node guest (no require/process in the vm, parent RPC for tools.call), 120 s watchdog, 4 MB output cap, and a Seatbelt profile denying network, writes, home-dir reads, shared temp and keychains. Verified a vm-escape read of the home directory is blocked with EPERM while normal RunCode + tool calls work.
+- Bash sandbox: protected credential stores (.ssh, .aws, .gnupg, .kube, .docker, .config/gh, .netrc, .npmrc, Keychains, Chrome/Firefox profiles) denied for reads unless cwd is inside them; existing write confinement + strict network deny retained.
+- DXT/MCPB installs: no longer auto-install on Finder open. Extension is staged, SHA-256 + manifest preview shown in a consent modal (name/author/version/digest/servers/description), user_config fields collected (password inputs for sensitive fields), required fields validated, stable per-name MCP server id (reinstall replaces), staging copy before swap. Confirm/cancel IPC + buffered preload listener.
+- Release: scripts/notarize.cjs supports NOTARY_PROFILE / API key / Apple ID and fails closed with NOTARIZE_REQUIRED=1; staples + validates + spctl-checks; scripts/verify-release.cjs now verifies Developer ID signature, stapler ticket and Gatekeeper acceptance when dist/mac-arm64/Nimbus.app exists. Entitlements trimmed: removed disable-library-validation and allow-unsigned-executable-memory.
+  - External blocker: this machine has no notarization credentials, so the local build is Developer-ID signed but NOT notarized; supply credentials + NOTARIZE_REQUIRED=1 to produce a Gatekeeper-clean release.
+
+**Capability / depth**
+- browser_repl: new persistent JavaScript browser automation tool (per-agent sandboxed guest + Playwright-style API: tabs, page goto/reload/back/forward/url/title/content/evaluate/ariaSnapshot, getByRole/Text/Label/Placeholder/TestId/Alt/Title/locator, click/dblclick/hover/fill/type/press/check/selectOption/focus/blur/reads, waitForSelector/URL/Function/LoadState/Timeout, console/page errors, requests, screenshots, viewport; browser.show() surfaces the active tab in the visible Browser pane). ElectronBrowserDriver now supports multiple hidden tabs and the structured exec() backend used by browser_repl; screenshot capture returned as tool image.
+- Artifact runtime: window.NimbusArtifacts injected with persistent db.collection(name) CRUD + batch + history + restore, files under artifact data/ with user permission prompt, messages.send/list/markRead (artifact → Claude), permission requests, info, download; existing ArtifactStore/NimbusArtifact remain compatible. New IPC/preload methods + ReadArtifactMessages tool (unread messages can also be read via ReadArtifact output); comments/selection bridge unchanged. ArtifactPane now uses a sandboxed iframe with the bridge instead of a webview; previews allow downloads.
+- Artifact Studio: slides gained two-column/quote/section layouts, theme presets, custom font stacks, notes, presenter shortcuts/overview/print CSS; design gained line/arrow elements, text align, radius/stroke/rotation/opacity/lock/hidden, z-order helpers, layer panel, alignment, in-place text editing, undo/redo history + keyboard shortcuts (StudioHistory.ts); existing tests preserved.
+- Documents: built-in skills expanded from 5 tiny prompts to rich original seed folders with stdlib Python helpers + references for docx/pptx/xlsx/pdf/design-systems (idempotent seeding, legacy upgrade only when untouched, custom skills preserved). docExtract adds DOCX tables/entities, PPTX notes + tables, XLSX sheet names/formulas/shared formulas/cells, EPUB blocks; PDF keeps PDFKit text and adds Vision OCR fallback for image-only PDFs. FilesPane adds image preview, PDF iframe with timeout/fallback, rich card for Office/EPUB files, error states, filePreview.css.
+- Voice: macOS on-device Speech (SFSpeechRecognizer, on-device required, embedded usage-description plist) fallback when Whisper isn't installed; bundled helper lookup; UI labels clarify macOS Speech.
+- Quick Actions / Finder services: three Automator services ("New Nimbus Code Session Here", "Send to Nimbus" with file/folder URL params, "Ask Nimbus" selected text); legacy single service removed; startup sync refreshes stale workflows; App deep links accept file/folder params; Quick Entry Option double-tap implemented via native CGEventTap helper (nimbus-hotkeys, 500 ms window) with Alt+Space fallback if Accessibility is unavailable.
+- Updater: desktop.autoDownloadUpdates (default off), background download when enabled, auto-install on quit, periodic 6 h checks while running, Settings toggle.
+- Backup/import: BackupBundle v2 includes artifact file trees (base64, 150 MB budget) and routines; import restores routines + artifacts for own/merge modes (v1 bundles remain compatible).
+- Build helpers: scripts/build-helpers.cjs compiles nimbus-input, nimbus-hotkeys, nimbus-pdf, nimbus-ocr, nimbus-ax, nimbus-spotlight, nimbus-speech into build/helpers with embedded Info.plist for speech; electron-builder ships them under Resources/helpers; runtime services prefer bundled helpers and fall back to on-demand compile. Wired into dist:app/dist via npm run build:helpers.
+
+**Verification (this tree)**
+- npm run typecheck clean; npm test green including new sandbox hardening + Studio layout/element assertions; npm run build clean; npm run dist:app signed Developer ID (notarization skipped without credentials).
+- Packaged isolated-profile CDP smoke: app boots with strict CSP, sandbox:true renderer, window.nimbus bridge alive, Code browser pane creates webview, no renderer errors.
+- RunCode guest tested with mocked tool calls + sandbox escape read blocked (EPERM); browser_repl guest tested with mocked driver (persistent variables, locator calls across calls).
+- Quick Actions XML validated with plutil for all three services in temp HOME.
+- Not run here: real notarization (no credentials), live Chrome extension interaction, live simulator/Android devices.
+
+**Known residuals (not claimed as done)**: full multi-pane up/down/left/right window layout + agent layout tools; deeper simulator/Android gesture/UI-inspect/build flows; bundled Office365/GitHub MCP binaries; full-UI i18n extraction/new locales; moving all file search/transcript indexing/OCR off the main process + DB-backed conversation storage; watch-record pointer/keystroke/voice review flow; live notarization.
+
+## 46. Closing the engineering residuals (2026-12-19)
+
+Second parity pass after section 45: closes all seven engineering residual areas. Build remains 0.13.0.
+
+**Multipane workspace + agent layout tools**
+- shared/windowLayout.ts: pure split-tree model (split top/right/bottom/left, close/focus/move pane, set session, resize ratio, sidebar collapse, serialize/parse/normalize, prune sessions); every operation returns ok/state/refusals (cannot close last pane, duplicate session, invalid session, unknown pane, max panes/depth, etc).
+- CodeMode (src/components/code/index.tsx + LayoutWorkspace/LayoutPane/layoutState) now renders recursive panes with draggable dividers (pointer/keyboard/double-click reset), focus ring, pane menu (session picker, split, move, close), sidebar collapse, persisted per-window layouts, legacy nimbus:split-session support, shortcuts Cmd/Ctrl+Alt+Arrow (focus), Cmd/Ctrl+Alt+\ (split right), Cmd/Ctrl+Alt+Shift+\ (split down), Cmd/Ctrl+Alt+X (close).
+- Main bridge: electron/services/windowLayout.ts + ipcLayout.ts + preload/layout.ts + src/lib/layoutApi.ts; renderer pushes snapshots, main validates writes/commands (only main windows; sessions validated against store).
+- Agent tools (electron/agent/tools/layout.ts, registered): get_window_layout, open_session_in, close_split, set_sidebar_collapsed, focus_pane, move_pane; driver wired into agentHost/AgentDeps.
+
+**Simulator / Android depth**
+- iOS helper electron/helpers/nimbus-sim.swift (compiled + bundled as Resources/helpers/nimbus-sim): CGEvent tap/long-press/swipe/scroll/pinch/type/key with Simulator window bounds mapping; Vision OCR JSON with boxes; refuses when Simulator/Accessibility unavailable.
+- simInteraction.ts + agent/simulator.ts: simulator_ui (screenshot+OCR+running app/appearance/status bar), simulator_gesture, simulator_list_apps, simulator_get_app_container, simulator_push, simulator_appearance, simulator_status_bar, simulator_build, simulator_build_run (xcodebuild -> install -> launch, execFile only, path checks).
+- Android: adb gestures/text/keyevents, UIAutomator dump XML parser (shared/deviceUi.ts), packages/launcher, current focus, Gradle assembleDebug build/build_run, AVD images/list/create/delete (name/image validation, non-interactive avdmanager, no shell); new android_* tools; permissions.ts adds android per-device/read-only/per-action rules, AVD create/delete always ask (risky).
+- SimulatorPane.tsx now has iOS/Android tabs; AndroidPane.tsx adds AVD mgmt, devices, live screenshot with tap/swipe overlay, text/key controls, UI hierarchy, build/run, install/launch/open URL; iOS pane gains tap/swipe gestures, UI OCR inspect, appearance, build/run.
+
+**Bundled GitHub + Office 365 MCP connectors**
+- connectors/github-mcp/server.mjs: dependency-free stdio JSON-RPC MCP server (13 tools: repos/code/issues/PRs/commits/files/branches/auth), token env GITHUB_TOKEN/GITHUB_PERSONAL_ACCESS_TOKEN/GH_TOKEN, configurable GITHUB_API_BASE, validation + redaction.
+- connectors/office365-mcp/server.mjs: dependency-free Graph MCP server (11 tools: auth_status, sign_in_start/complete (device code flow, non-blocking), sign_out, mail list/read/send, events list/create, drive list/read text); token cache 0600 at ~/.nimbus/connectors/office365-token.json with refresh.
+- electron/services/connectors.ts resolves command 'nimbus:github' / 'nimbus:office365' to process.execPath + server.mjs + ELECTRON_RUN_AS_NODE=1 (packaged Resources/connectors or dev connectors/); wired in McpManager (mcp.ts) and agentHost. mcpPresets.ts presets now use bundled connectors; Settings hint updated.
+- scripts/build-connectors.cjs copies server files to build/connectors; electron-builder ships Resources/connectors.
+
+**Full i18n**
+- src/lib/i18n/catalogs.ts: 1,452 English keys across chat (136), code (691), plugins (242), mods (70), watch (133), routine (36), search (28), project/ext/templates/sidebar/settings/appearance/menu/common. Full translations for all keys in 10 locales: en, de, es, fr, it, pt (Brazil), ja, ko, ru, zh. Runtime active-locale store (setActiveLocale/getT/subscribeLocale) + useT/useLocale hook; App updates locale on config change/system languagechange.
+- Extracted and wired visible static strings in chat/*, code/*, Plugins.tsx, Mods.tsx, mods/*, ConfirmDialog, and shell dialogs (NewProjectModal, RoutineDialog, ExtensionInstallModal, WatchTeachModal, SearchModal, ManageTemplates); catalog parity asserted for all 10 renderer + menu catalogs; Appearance adds the four new languages.
+- Native menu mini-catalog (electron/services/i18n.ts) extended with it/pt/ko/ru.
+
+**Main-thread offload + storage**
+- Conversation storage migrated from monolithic userData/nimbus-conversations.json to per-session files conversations/<id>.json + conversations-index.json with atomic writes, serialized queue, corrupt-file recovery, one-time legacy import (backup .bak, legacy untouched), ephemeral filtering, and the empty-messages safety net. store.ts public API preserved; modsGlue reads through readConversationSync; wipe/usage updated.
+- electron/services/workerPool.ts (worker_threads pool with timeouts, crash restart, termination on quit) + electron/workers/{search,doc,git}.cjs: file search, chat FTS SQLite index/query, DOCX/PPTX/XLSX/EPUB ZIP/XML extraction, gitStatus/gitDiff parsing all run off the main thread; sync/direct fallbacks retained. PDF stays in helper process; OCR remains helper process.
+- IPC conversations/search handlers switched to async worker APIs; main rebuilds index async and terminates workers on before-quit. Workers shipped via Resources/workers.
+- scripts/build-workers.cjs syntax-checks and mirrors workers.
+
+**Watch-record teach flow**
+- shared/watchTimeline.ts pure model: trim/clamp, filter frames/events, hidden events, coalesce typing bursts, secure redaction, patch validation, skill markdown builder, summary.
+- electron/helpers/nimbus-watch.swift (compiled + bundled): CGEventTap + NSWorkspace emits NDJSON clicks/drags/moves/keys/app/window/secure markers; skips chars on secure input; emits error JSON without Accessibility.
+- watchRecord.ts: recordings under userData/watch-recordings/<id>/ (frames/, events.jsonl, session.json); start/stop/status, OCR on stop (Vision helper), narration start/stop via nimbus-speech --live on-device speech, list/load/update/trim/generate-skill/discard/frame data URLs, helper/secure/narration status. IPC ipcWatch.ts + preload/watch.ts + src/lib/watchApi.ts.
+- WatchTeachModal.tsx (Settings -> Desktop "Teach a workflow" row): recording start/stop + narration toggle, permission chips/settings links, recording list, frame scrub/play, trim range, event timeline with hide/restore, OCR text, voice note edit, title/description, Save/Generate skill/Discard. Legacy Capabilities "Record a skill" button now generates skill via watchGenerateSkill after stop.
+- scripts/build-helpers.cjs compiles nimbus-watch and nimbus-sim too (9 bundled Swift helpers total).
+
+**Artifact offline libraries + fonts**
+- Dependencies added: chart.js, gridjs, mermaid, @fontsource-variable/{inter,jetbrains-mono,source-serif-4}. scripts/build-artifact-libs.cjs copies chart UMD, gridjs UMD + CSS + theme, mermaid minified browser bundle, 12 woff2 font files + fonts.css, compat shim, manifest with sha256 (19 files, ~3.5 MB) to build/artifact-libs; packaged at Resources/artifact-libs.
+- Privileged custom scheme nimbus-artifact:// (ipcArtifactLibs.ts, registered in main.ts) serves allowlisted libs and tokenized preview documents with strict artifact CSP (shared/artifactBridgeShim.ts); ArtifactPane uses sandboxed iframe at nimbus-artifact://preview/<token>/index.html, auto-injects Chart/Grid/mermaid/fonts/bridge; NimbusArtifacts.libs/loadLibrary exposed; standalone HTML export inlines only used libs/fonts/bridge. Main app CSP allows only nimbus-artifact: additions. Agent artifact tools + prompt/tool descriptions document offline libs/fonts.
+- CJS worker/doc logic and catalog remain main-process-safe; package build excludes heavy library node_modules from asar since extraResources ship built assets.
+
+**Verification (this build)**
+- npm run typecheck clean; npm test ALL PASS (includes new tests for multipane layout model, watch timeline, device UI parsing/validators, per-session conversation files migration/upsert/remove, artifact runtime injection/usage, i18n 10-locale parity + catalog size).
+- node scripts/build-helpers.cjs: 9 compiled, 0 failed (nimbus-input, hotkeys, pdf, ocr, ax, spotlight, speech, watch, sim).
+- node connectors/github-mcp/test.mjs: all 25 checks pass; node connectors/office365-mcp/test.mjs: all 50 checks pass; node scripts/test-watch-timeline.mjs: all pass.
+- npm run dist:app EXIT 0: Developer ID signed 0.13.0 (notarization skipped — no credentials); Resources contains 9 helpers, connectors/{github-mcp,office365-mcp}, artifact-libs (19 files), workers/{doc,git,search}.cjs.
+- Installed dist/mac-arm64/Nimbus.app -> /Applications/Nimbus.app; app.asar sha256 462076a128db531b15457f8387c1f4fca6ce704fa86818d59d09c7f98811154b matches.
+- Packaged isolated-profile CDP smoke (HOME/userdata temp, config locale it, seeded legacy nimbus-conversations.json): Italian UI rendered, strict CSP with nimbus-artifact:, renderer --enable-sandbox (no --no-sandbox), no page exceptions; legacy conversation migrated to conversations/c1.json + conversations-index.json with legacy untouched and .bak; searchChats found legacy content via worker FTS; upsert + re-query worked; artifactLibsInfo lists chart/gridjs/mermaid + fonts; artifactStandaloneHtml produced 3.6 MB offline HTML with inlined Chart/fonts; layout bridge present; watchPermissions reports bundled helper and denied TCC; androidList reports tools=false (no SDK); watchListRecordings empty. Page errors: [].
+- Packaged connector smoke with Electron-as-node: Resources/connectors/github-mcp/server.mjs initialize + tools/list -> 13 tools; office365-mcp -> 11 tools. Resources/helpers/nimbus-sim info JSON works; nimbus-watch emits structured no-accessibility error without permission.
+- npm run verify:release still fails only on missing stapled notarization ticket (expected: no Apple notary credentials here; notarization external step remains).
+
+**Remaining / not claimable here**
+- Live notarization + stapling requires Apple credentials (NOTARY_PROFILE or API key / Apple ID) and NOTARIZE_REQUIRED=1 npm run dist.
+- Live device/account flows not exercised on this machine: actual iOS Simulator gesture delivery (Simulator not running/Accessibility denied), Android SDK/emulator/Gradle (not installed), real microphone/Speech + Screen Recording/Accessibility watch capture, live Chrome extension + MCP connectors with real tokens/tenant, and manual UI click-through of new panes/modal (unit + packaged bridge/state smoke only).
+- Existing running Nimbus process predates the replacement build: quit and reopen to load 0.13.0.

@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 import { Check, Copy, Eye } from 'lucide-react'
 import { Modal, Tabs } from '../common'
 import { copyText } from './util'
+import { useT } from '../../lib/i18n/useT'
 
 /** Whether html / svg blocks get a Preview button (Settings > Capabilities > Artifacts). */
 export const ArtifactsContext = createContext<boolean>(false)
@@ -17,6 +18,7 @@ function previewDoc(lang: string, code: string): string {
 }
 
 export function CodeBlock({ lang, code, children }: { lang?: string; code: string; children: ReactNode }) {
+  const t = useT()
   const artifacts = useContext(ArtifactsContext)
   const [copied, setCopied] = useState(false)
   const [preview, setPreview] = useState(false)
@@ -42,21 +44,21 @@ export function CodeBlock({ lang, code, children }: { lang?: string; code: strin
         <span className="nb-spacer" />
         {canPreview && (
           <button type="button" className="ch-code-btn" onClick={() => { setTab('preview'); setPreview(true) }}>
-            <Eye size={14} /> Preview
+            <Eye size={14} /> {t('chat.code.preview')}
           </button>
         )}
-        <button type="button" className="ch-code-btn" onClick={doCopy} aria-label="Copy code">
+        <button type="button" className="ch-code-btn" onClick={doCopy} aria-label={t('chat.code.copyCodeAria')}>
           {copied ? <Check size={14} /> : <Copy size={14} />}
-          {copied ? 'Copied' : 'Copy'}
+          {copied ? t('chat.code.copied') : t('chat.code.copy')}
         </button>
       </div>
       <pre>{children}</pre>
       {preview && (
-        <Modal open onClose={() => setPreview(false)} title="Preview" width={920} height={640} headerActions={
-          <Tabs size="sm" value={tab} onChange={setTab} tabs={[{ id: 'preview', label: 'Preview' }, { id: 'code', label: 'Code' }]} aria-label="Preview mode" />
+        <Modal open onClose={() => setPreview(false)} title={t('chat.code.preview')} width={920} height={640} headerActions={
+          <Tabs size="sm" value={tab} onChange={setTab} tabs={[{ id: 'preview', label: t('chat.code.preview') }, { id: 'code', label: t('chat.code.code') }]} aria-label={t('chat.code.previewModeAria')} />
         }>
           {tab === 'preview' ? (
-            <iframe className="ch-preview-frame" title="Artifact preview" sandbox="allow-scripts" srcDoc={previewDoc(l, code)} />
+            <iframe className="ch-preview-frame" title={t('chat.code.artifactPreview')} sandbox="allow-scripts" srcDoc={previewDoc(l, code)} />
           ) : (
             <pre className="ch-preview-code">{code}</pre>
           )}

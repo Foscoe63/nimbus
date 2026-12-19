@@ -57,6 +57,7 @@ export const DEFAULT_CONFIG: AppConfig = {
     disabledAgents: [],
     mcpToolPolicies: {},
     computerUse: false,
+    chromeBridge: false,
     computerAllowedApps: [],
     iosSimulator: true,
     androidEmulator: true,
@@ -132,6 +133,7 @@ export const DEFAULT_CONFIG: AppConfig = {
     shortcuts: {},
     locale: '',
     autoCheckUpdates: true,
+    autoDownloadUpdates: false,
     updateFeedUrl: '',
     spotlightIndexing: true
   }

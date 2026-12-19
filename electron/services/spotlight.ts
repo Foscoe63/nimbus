@@ -37,6 +37,9 @@ function helperBin(): string {
 }
 
 function ensureHelper(): string {
+  const resPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath
+  const bundled = resPath ? path.join(resPath, 'helpers', 'nimbus-spotlight') : ''
+  if (bundled && fs.existsSync(bundled)) return bundled
   const dir = helpersDir()
   fs.mkdirSync(dir, { recursive: true })
   const bin = helperBin()

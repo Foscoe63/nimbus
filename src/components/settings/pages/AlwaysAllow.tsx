@@ -13,6 +13,7 @@ const KIND_LABEL: Record<string, string> = {
   mcp: 'MCP tool',
   plan: 'Plan mode',
   simulator: 'Simulator',
+  android: 'Android emulator',
   computer: 'Computer control',
 }
 

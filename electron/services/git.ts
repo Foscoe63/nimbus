@@ -5,6 +5,7 @@ import path from 'path'
 import { execFile } from 'child_process'
 import type { GitFileChange, GitStatus } from '../../shared/types'
 import { childEnv } from '../agent/env'
+import { WorkerPool } from './workerPool'
 
 const MAX_OUT = 4 * 1024 * 1024
 
@@ -85,7 +86,29 @@ async function numstat(cwd: string, staged: boolean): Promise<Map<string, { a: n
   return map
 }
 
+// Heavy status/diff orchestration + parsing runs in electron/workers/git.cjs; the local implementations are the fallback.
+const gitPool = new WorkerPool('git.cjs', { size: 1, timeoutMs: 120000 })
+let gitWorkerUnavailable = false
+
+function gitWorkerEnv(): Record<string, string> {
+  const env = childEnv({ GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' })
+  const out: Record<string, string> = {}
+  for (const [k, v] of Object.entries(env)) if (typeof v === 'string') out[k] = v
+  return out
+}
+
 export async function gitStatus(cwd: string): Promise<GitStatus> {
+  if (!gitWorkerUnavailable) {
+    try {
+      return await gitPool.request<GitStatus>('gitStatus', { cwd, env: gitWorkerEnv() })
+    } catch (e) {
+      if ((e as { code?: string }).code === 'WORKER_NOT_FOUND') gitWorkerUnavailable = true
+    }
+  }
+  return gitStatusLocal(cwd)
+}
+
+async function gitStatusLocal(cwd: string): Promise<GitStatus> {
   if (!cwd || !fs.existsSync(cwd)) return { isRepo: false, files: [] }
   const inside = await git(cwd, ['rev-parse', '--is-inside-work-tree'])
   if (inside.code !== 0 || inside.stdout.trim() !== 'true') return { isRepo: false, files: [] }
@@ -146,6 +169,17 @@ async function syntheticAddedDiff(cwd: string, file: string): Promise<string> {
 }
 
 export async function gitDiff(cwd: string, file?: string, staged?: boolean): Promise<string> {
+  if (!gitWorkerUnavailable) {
+    try {
+      return await gitPool.request<string>('gitDiff', { cwd, file, staged: Boolean(staged), env: gitWorkerEnv() })
+    } catch (e) {
+      if ((e as { code?: string }).code === 'WORKER_NOT_FOUND') gitWorkerUnavailable = true
+    }
+  }
+  return gitDiffLocal(cwd, file, staged)
+}
+
+async function gitDiffLocal(cwd: string, file?: string, staged?: boolean): Promise<string> {
   const args = ['diff', '--no-color', ...(staged ? ['--cached'] : []), ...(file ? ['--', file] : [])]
   const r = await git(cwd, args)
   let out = r.code === 0 ? r.stdout : ''

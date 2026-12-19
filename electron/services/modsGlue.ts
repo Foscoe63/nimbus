@@ -7,7 +7,7 @@ import type { IpcMainInvokeEvent } from 'electron'
 import { modHost, NATIVE_DIR, type ModEnv } from '../mods/host'
 import * as author from '../mods/author'
 import { modsBridge } from '../mods/bridge'
-import { dataDir, getConfigSync, getConversationsSync, upsertConversation } from '../store'
+import { dataDir, getConfigSync, readConversationSync, upsertConversation } from '../store'
 import { updateConfig } from './appConfig'
 import { broadcast } from './windows'
 import { notify } from './notify'
@@ -34,19 +34,9 @@ const usageOf = (u: any): any => ({ input_tokens: u?.inputTokens || 0, output_to
 
 const asks = new Map<string, { resolve: (v: string) => void; reject: (e: Error) => void }>()
 
-// Conversations, cached by file mtime (the store keeps its own async cache; mods read synchronously).
-let convCache: { mtime: number; list: Conversation[] } = { mtime: 0, list: [] }
+// Conversations are read through the store (authoritative in-memory cache, then per-session file / legacy fallback).
 function conversationById(id: string): Conversation | null {
-  // The store's in-memory list is authoritative: it is updated by every renderer upsert even when
-  // history-saving is off (then the on-disk file is stale or absent and must not be trusted).
-  const cached = getConversationsSync()
-  if (cached.length) return cached.find((c) => c.id === id) || null
-  try {
-    const file = path.join(dataDir(), 'nimbus-conversations.json')
-    const mt = fs.statSync(file).mtimeMs
-    if (mt !== convCache.mtime) convCache = { mtime: mt, list: JSON.parse(fs.readFileSync(file, 'utf8')) }
-  } catch { /* keep last cache */ }
-  return convCache.list.find((c) => c.id === id) || null
+  return readConversationSync(id)
 }
 
 function fullPath(): string {

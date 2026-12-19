@@ -1,13 +1,17 @@
 // Chrome extension bridge: local HTTP queue <-> Chrome native-messaging host <-> extension.
+// Opt-in: nothing in Chrome's NativeMessagingHosts directory is created until the user enables it.
 import { app, shell } from 'electron'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import http from 'http'
 import crypto from 'crypto'
+import { getConfigSync } from '../store'
+import type { AppConfig } from '../../shared/types'
 
 interface Cmd { id: string; method: string; params: Record<string, unknown> }
 let server: http.Server | null = null
+let starting: Promise<void> | null = null
 let port = 0
 let token = ''
 let queue: Cmd[] = []
@@ -15,13 +19,15 @@ const pending = new Map<string, { resolve: (v: unknown) => void; reject: (e: Err
 
 function extDir(): string { return path.join(app.getPath('userData'), 'chrome-extension') }
 function bridgeConfigFile(): string { return path.join(os.homedir(), '.nimbus', 'chrome-bridge.json') }
+function chromeHostManifestPath(): string { return path.join(os.homedir(), 'Library', 'Application Support', 'Google', 'Chrome', 'NativeMessagingHosts', 'app.nimbus.chrome.json') }
 
 function computeExtensionId(spki: Buffer): string {
   const hex = crypto.createHash('sha256').update(spki).digest('hex').slice(0, 32)
   return [...hex].map((c) => 'abcdefghijklmnop'[parseInt(c, 16)]).join('')
 }
 
-function ensureFiles(): { dir: string; id: string } {
+/** Create the generated unpacked extension + local native-host script. Does not touch Chrome's own directories. */
+function ensureFiles(): { dir: string; id: string; hostWrapper: string } {
   const dir = extDir()
   fs.mkdirSync(dir, { recursive: true })
   const keyFile = path.join(dir, 'extension-key.json')
@@ -36,11 +42,11 @@ function ensureFiles(): { dir: string; id: string } {
   }
   const id = computeExtensionId(spki)
   const manifest = {
-    manifest_version: 3, name: 'Nimbus Browser Bridge', version: '1.0.0',
-    description: 'Lets Nimbus control tabs in your real Chrome browser.',
+    manifest_version: 3, name: 'Nimbus Browser Bridge', version: '1.1.0',
+    description: 'Lets Nimbus control tabs in your real Chrome browser when you explicitly approve a site.',
     key: spki.toString('base64'),
     permissions: ['tabs', 'activeTab', 'scripting', 'debugger', 'nativeMessaging'],
-    host_permissions: ['<all_urls>'],
+    host_permissions: ['http://*/*', 'https://*/*'],
     background: { service_worker: 'background.js' }
   }
   fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify(manifest, null, 2), 'utf8')
@@ -90,54 +96,107 @@ setInterval(() => {
 `, { mode: 0o755 })
   const wrapper = path.join(dir, 'chrome-native-host')
   fs.writeFileSync(wrapper, '#!/bin/sh\nexport ELECTRON_RUN_AS_NODE=1\nexec ' + JSON.stringify(process.execPath) + ' ' + JSON.stringify(hostJs) + ' "$@"\n', { mode: 0o755 })
-  const hostManifest = {
-    name: 'app.nimbus.chrome', description: 'Nimbus browser bridge host', path: wrapper, type: 'stdio',
-    allowed_origins: ['chrome-extension://' + id + '/']
-  }
-  const nmDir = path.join(os.homedir(), 'Library', 'Application Support', 'Google', 'Chrome', 'NativeMessagingHosts')
-  try { fs.mkdirSync(nmDir, { recursive: true }); fs.writeFileSync(path.join(nmDir, 'app.nimbus.chrome.json'), JSON.stringify(hostManifest, null, 2), 'utf8') } catch { /* best effort */ }
-  return { dir, id }
+  return { dir, id, hostWrapper: wrapper }
 }
 
-export function chromeExtensionDir(): string { return ensureFiles().dir }
+function registerHost(files: { id: string; hostWrapper: string }): void {
+  const hostManifest = {
+    name: 'app.nimbus.chrome', description: 'Nimbus browser bridge host', path: files.hostWrapper, type: 'stdio',
+    allowed_origins: ['chrome-extension://' + files.id + '/']
+  }
+  const nmFile = chromeHostManifestPath()
+  fs.mkdirSync(path.dirname(nmFile), { recursive: true })
+  fs.writeFileSync(nmFile, JSON.stringify(hostManifest, null, 2), { encoding: 'utf8', mode: 0o600 })
+}
+
+function unregisterHost(): void {
+  try { fs.rmSync(chromeHostManifestPath(), { force: true }) } catch { /* best effort */ }
+  try { fs.rmSync(bridgeConfigFile(), { force: true }) } catch { /* best effort */ }
+}
+
+export function chromeExtensionDir(): string { return extDir() }
+/** Explicit user action: generate files, register the native host and open the extension folder. */
 export function openChromeExtensionFolder(): void { const { dir } = ensureFiles(); void shell.openPath(dir) }
 
-export async function initChromeBridge(): Promise<void> {
+async function start(): Promise<void> {
   if (server) return
-  token = crypto.randomBytes(24).toString('hex')
-  ensureFiles()
-  server = http.createServer((req, res) => {
-    if (req.headers['x-nimbus-token'] !== token) { res.writeHead(403); res.end(); return }
-    let raw = ''
-    req.on('data', (d) => { raw += d })
-    req.on('end', () => {
-      if (req.url === '/poll') { const cmd = queue.shift() || null; res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(cmd || {})); return }
-      if (req.url === '/result') {
-        try {
-          const j = JSON.parse(raw || '{}') as { id?: string; result?: unknown; error?: string }
-          const p = j.id ? pending.get(j.id) : undefined
-          if (p) { clearTimeout(p.timer); pending.delete(j.id!); if (j.error) p.reject(new Error(j.error)); else p.resolve(j.result) }
-        } catch { /* ignore */ }
-        res.writeHead(200); res.end('ok'); return
-      }
-      res.writeHead(404); res.end()
+  if (starting) return starting
+  starting = (async () => {
+    token = crypto.randomBytes(24).toString('hex')
+    const files = ensureFiles()
+    registerHost(files)
+    server = http.createServer((req, res) => {
+      if (req.headers['x-nimbus-token'] !== token) { res.writeHead(403); res.end(); return }
+      let raw = ''
+      req.on('data', (d) => { raw += d })
+      req.on('end', () => {
+        if (req.url === '/poll') { const cmd = queue.shift() || null; res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(cmd || {})); return }
+        if (req.url === '/result') {
+          try {
+            const j = JSON.parse(raw || '{}') as { id?: string; result?: unknown; error?: string }
+            const p = j.id ? pending.get(j.id) : undefined
+            if (p) { clearTimeout(p.timer); pending.delete(j.id!); if (j.error) p.reject(new Error(j.error)); else p.resolve(j.result) }
+          } catch { /* ignore */ }
+          res.writeHead(200); res.end('ok'); return
+        }
+        res.writeHead(404); res.end()
+      })
     })
-  })
-  await new Promise<void>((resolve) => {
-    server!.listen(0, '127.0.0.1', () => {
-      const a = server!.address() as { port: number }
-      port = a.port
-      fs.mkdirSync(path.dirname(bridgeConfigFile()), { recursive: true })
-      fs.writeFileSync(bridgeConfigFile(), JSON.stringify({ port, token }), { mode: 0o600 })
-      resolve()
+    await new Promise<void>((resolve, reject) => {
+      server!.once('error', reject)
+      server!.listen(0, '127.0.0.1', () => {
+        const a = server!.address() as { port: number }
+        port = a.port
+        fs.mkdirSync(path.dirname(bridgeConfigFile()), { recursive: true })
+        fs.writeFileSync(bridgeConfigFile(), JSON.stringify({ port, token }), { mode: 0o600 })
+        resolve()
+      })
     })
-  })
+  })().finally(() => { starting = null })
+  return starting
+}
+
+export async function initChromeBridge(): Promise<void> {
+  await start()
+}
+
+/** Called from applySideEffects: start only while enabled, and remove the host registration when turned off. */
+export function syncChromeBridge(cfg: AppConfig): void {
+  if (cfg.capabilities?.chromeBridge) { void start().catch(() => undefined); return }
+  stopChromeBridge()
+}
+
+export function stopChromeBridge(): void {
+  for (const p of pending.values()) { clearTimeout(p.timer); p.reject(new Error('Chrome bridge was turned off.')) }
+  pending.clear()
+  queue = []
+  try { server?.close() } catch { /* ignore */ }
+  server = null
+  port = 0
+  token = ''
+  unregisterHost()
+}
+
+/** Explicit enable from Settings: ensure files/host registration and return status. */
+export async function enableChromeBridge(): Promise<{ running: boolean; port: number; extensionDir: string }> {
+  const files = ensureFiles()
+  registerHost(files)
+  await start()
+  return chromeBridgeStatus()
 }
 
 export function chromeBridgeStatus(): { running: boolean; port: number; extensionDir: string } {
-  return { running: Boolean(server), port, extensionDir: ensureFiles().dir }
+  return { running: Boolean(server), port, extensionDir: extDir() }
 }
+
+function bridgeEnabled(): boolean {
+  try { return getConfigSync().capabilities?.chromeBridge === true } catch { return false }
+}
+
 export async function chromeExec(method: string, params: Record<string, unknown> = {}, timeoutMs = 20000): Promise<unknown> {
+  if (!bridgeEnabled()) {
+    throw new Error('Chrome bridge is off. Enable it in Settings → Capabilities → Chrome browser bridge first.')
+  }
   await initChromeBridge()
   const id = crypto.randomUUID()
   const cmd: Cmd = { id, method, params }

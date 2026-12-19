@@ -1,7 +1,10 @@
 "use strict";
-// electron-builder afterSign hook: notarize + staple the macOS app when
-// App Store Connect credentials are present. Without credentials this is a
-// no-op (signed-only build) so local packaging never fails on missing secrets.
+// electron-builder afterSign hook: notarize + staple the macOS app.
+// Credentials come from one of:
+//   NOTARY_PROFILE (xcrun notarytool keychain profile)
+//   APPLE_API_KEY + APPLE_API_KEY_ID + APPLE_API_ISSUER (App Store Connect API key)
+//   APPLE_ID + APPLE_APP_SPECIFIC_PASSWORD + APPLE_TEAM_ID (Apple ID)
+// Set NOTARIZE_REQUIRED=1 for release builds so missing credentials fail closed.
 const { execFileSync } = require("child_process");
 const fs = require("fs");
 const os = require("os");
@@ -23,29 +26,39 @@ function run(cmd, args, opts) {
   execFileSync(cmd, args, { stdio: "inherit", ...opts });
 }
 
-module.exports = async function afterSign(params) {
-  const { appOutDir, packager } = params || {};
-  if (process.platform !== "darwin") {
-    console.log("[notarize] skipped: not darwin");
-    return;
-  }
-  if (!appOutDir) {
-    console.log("[notarize] skipped: no appOutDir");
-    return;
-  }
-
+function creds() {
   const profile = process.env.NOTARY_PROFILE;
+  if (profile) return { kind: "profile", args: ["--profile", profile] };
+  const apiKey = process.env.APPLE_API_KEY;
+  const apiKeyId = process.env.APPLE_API_KEY_ID;
+  const apiIssuer = process.env.APPLE_API_ISSUER;
+  if (apiKey && apiKeyId && apiIssuer) {
+    return { kind: "api-key", args: ["--key", apiKey, "--key-id", apiKeyId, "--issuer", apiIssuer] };
+  }
   const appleId = process.env.APPLE_ID;
   const password = process.env.APPLE_APP_SPECIFIC_PASSWORD;
   const teamId = process.env.APPLE_TEAM_ID;
-  const hasAppleIdCreds = Boolean(appleId && password && teamId);
+  if (appleId && password && teamId) {
+    return { kind: "apple-id", args: ["--apple-id", appleId, "--password", password, "--team-id", teamId] };
+  }
+  return null;
+}
 
-  if (!profile && !hasAppleIdCreds) {
-    console.warn(
-      "[notarize] WARNING: no notarization credentials " +
-        "(set NOTARY_PROFILE, or APPLE_ID + APPLE_APP_SPECIFIC_PASSWORD + APPLE_TEAM_ID). " +
-        "Skipping notarization — build is signed-only and Gatekeeper may block it."
-    );
+module.exports = async function afterSign(params) {
+  const { appOutDir, packager } = params || {};
+  if (process.platform !== "darwin") return;
+  if (!appOutDir) return;
+  const required = process.env.NOTARIZE_REQUIRED === "1";
+  const found = creds();
+  if (!found) {
+    const msg =
+      "[notarize] no notarization credentials: set NOTARY_PROFILE, APPLE_API_KEY/APPLE_API_KEY_ID/APPLE_API_ISSUER, " +
+      "or APPLE_ID/APPLE_APP_SPECIFIC_PASSWORD/APPLE_TEAM_ID. Build is Developer-ID signed but NOT notarized.";
+    if (required) {
+      console.error("ERROR: " + msg);
+      process.exit(1);
+    }
+    console.warn("WARNING: " + msg);
     return;
   }
 
@@ -56,11 +69,8 @@ module.exports = async function afterSign(params) {
     productFilename = undefined;
   }
   const appPath = findApp(appOutDir, productFilename);
-  if (!appPath) {
-    throw new Error("[notarize] could not find .app in " + appOutDir);
-  }
+  if (!appPath) throw new Error("[notarize] could not find .app in " + appOutDir);
 
-  const submitArgs = ["notarytool", "submit"];
   let zipPath = null;
   try {
     zipPath = path.join(
@@ -68,18 +78,11 @@ module.exports = async function afterSign(params) {
       path.basename(appPath, ".app") + ".zip"
     );
     run("ditto", ["-c", "-k", "--keepParent", appPath, zipPath]);
-    submitArgs.push(zipPath);
-
-    if (profile) {
-      submitArgs.push("--profile", profile);
-    } else {
-      submitArgs.push("--apple-id", appleId, "--password", password, "--team-id", teamId);
-    }
-    submitArgs.push("--wait");
-    run("xcrun", submitArgs);
-
+    run("xcrun", ["notarytool", "submit", zipPath, ...found.args, "--wait"]);
     run("xcrun", ["stapler", "staple", appPath]);
-    console.log("[notarize] notarized + stapled: " + appPath);
+    run("xcrun", ["stapler", "validate", appPath]);
+    run("spctl", ["-a", "-vv", "--type", "execute", appPath]);
+    console.log("[notarize] notarized, stapled and Gatekeeper-accepted (" + found.kind + "): " + appPath);
   } finally {
     if (zipPath) {
       try { fs.rmSync(path.dirname(zipPath), { recursive: true, force: true }); } catch { /* ignore */ }

@@ -6,6 +6,7 @@ import type {
 import { buildSystemPrompt } from '../../lib/systemPrompt'
 import { appendTextSegment, upsertToolSegment } from '../../lib/segments'
 import { ERROR_PREFIX, isErrorMessage, stripThinking } from './util'
+import { expandCommandMessage } from '../../lib/slash'
 
 export interface ConvInteraction {
   permission: PermissionRequest | null
@@ -257,7 +258,7 @@ export function useChatEngine(deps: EngineDeps) {
       const history: ChatMessage[] = []
       for (const m of conv.messages) {
         if (m.id === placeholder.id || isErrorMessage(m)) continue
-        if (m.role === 'user') history.push({ role: 'user', content: m.content, attachments: m.attachments })
+        if (m.role === 'user') history.push({ role: 'user', content: expandCommandMessage(m), attachments: m.attachments })
         else if (m.role === 'assistant') {
           const t = stripThinking(m.content)
           if (t.trim()) history.push({ role: 'assistant', content: t })

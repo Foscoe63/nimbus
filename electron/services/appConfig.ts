@@ -8,6 +8,7 @@ import { rebuildMenu } from '../menu'
 import { syncTray } from './tray'
 import { syncQuickShortcut } from './quick'
 import { syncDictationHud } from './dictationHud'
+import { syncChromeBridge } from './chromeBridge'
 import { syncBreakReminders } from './notify'
 import { refreshKeepAwake } from './power'
 import { log } from './log'
@@ -21,6 +22,7 @@ export function applySideEffects(cfg: AppConfig): void {
   syncTray(Boolean(cfg.desktop.menuBar))
   syncQuickShortcut(cfg)
   syncDictationHud(cfg)
+  syncChromeBridge(cfg)
   applyZoomAll(cfg)
   syncBreakReminders(cfg)
   refreshKeepAwake()

@@ -7,7 +7,7 @@ import type { AppConfig, Attachment, ChatMessage, Conversation, Effort, Permissi
 import { accelFor } from '../../../shared/shortcuts'
 import { Composer, type ComposerHandle } from './Composer'
 import { TaskList } from './Cards'
-import { SLASH_META, type SlashCommand } from './slash'
+import { buildSlashCommands, type CodeSlashHandler, type CodeSlashName, type SlashCommand } from './slash'
 import { runModCommand, useModsInfo } from '../mods/store'
 import { ModBand, ModStatusLine } from '../mods/ModsChrome'
 import { Transcript } from './Transcript'
@@ -18,6 +18,7 @@ import {
   setPlanMode, stopRun, stopTask, useLive
 } from './useAgentRun'
 import { afterLastClear, FEEDBACK_URL, clip, contextBreakdown, copyText, isSshCwd, sessionEnv, transcriptToMarkdown } from './util'
+import { useT } from '../../lib/i18n/useT'
 
 export interface SessionViewProps {
   session: Conversation
@@ -39,14 +40,15 @@ export interface SessionViewProps {
   onRequestModels(providerId: string): void
 }
 
-const VIEW_LABEL: Record<ViewLevel, string> = { normal: 'Normal', focus: 'Focus', thinking: 'Thinking', verbose: 'Verbose' }
-const VIEW_DESC: Record<ViewLevel, string> = {
-  normal: 'Prose, one-line tool calls, collapsed agents', focus: 'Prose only, tool calls hidden', thinking: 'Adds the model’s reasoning', verbose: 'Everything expanded'
+const VIEW_LABEL_KEY: Record<ViewLevel, string> = { normal: 'code.view.normal', focus: 'code.view.focus', thinking: 'code.view.thinking', verbose: 'code.view.verbose' }
+const VIEW_DESC_KEY: Record<ViewLevel, string> = {
+  normal: 'code.view.desc.normal', focus: 'code.view.desc.focus', thinking: 'code.view.desc.thinking', verbose: 'code.view.desc.verbose'
 }
 
 interface Btw { q: string; a: string; busy: boolean; error?: string }
 
 export function SessionView(p: SessionViewProps) {
+  const tr = useT()
   const { session, config } = p
   const live = useLive(session.id)
   const rawMessages = effectiveMessages(session, live)
@@ -97,11 +99,11 @@ export function SessionView(p: SessionViewProps) {
 
   // ---- commands ----
   const idleOnly = (): boolean => {
-    if (live.running) { toast({ title: 'A run is in progress', body: 'Stop it first (Esc), then try again.', kind: 'warning' }); return false }
+    if (live.running) { toast({ title: tr('code.session.runInProgress'), body: tr('code.session.runInProgressBody'), kind: 'warning' }); return false }
     return true
   }
   const startBtw = (q: string): void => {
-    if (!q) { toast({ title: 'Add a question', body: 'Type /btw followed by your question.', kind: 'info' }); return }
+    if (!q) { toast({ title: tr('code.session.addQuestion'), body: tr('code.session.addQuestionBody'), kind: 'info' }); return }
     btwCancel.current?.()
     setBtw({ q, a: '', busy: true })
     const pc = config.providers[session.providerId]
@@ -128,13 +130,14 @@ export function SessionView(p: SessionViewProps) {
   }
   const fork = (): void => {
     if (!idleOnly()) return
-    const created = p.onCreateSession({ cwd: session.cwd || cwd, title: session.title + ' (fork)', worktree: session.worktree })
+    const forkTitle = session.title + tr('code.session.forkSuffix')
+    const created = p.onCreateSession({ cwd: session.cwd || cwd, title: forkTitle, worktree: session.worktree })
     p.onSessionChange({
       ...created, mode: 'code', cwd: session.cwd, providerId: session.providerId, model: session.model, effort: session.effort, permissionMode: session.permissionMode,
-      worktree: session.worktree, worktreePath: session.worktreePath, branch: session.branch, title: session.title + ' (fork)', autoRenamed: true,
+      worktree: session.worktree, worktreePath: session.worktreePath, branch: session.branch, title: forkTitle, autoRenamed: true,
       messages: messages.map((m) => ({ ...m })), status: 'ready'
     })
-    toast({ title: 'Forked into a new session', kind: 'success' })
+    toast({ title: tr('code.session.forked'), kind: 'success' })
   }
   const send = (text: string, atts: Attachment[], msgId?: string): void => {
     sendMessage(sess, text, atts, msgId ? { msgId } : undefined)
@@ -142,41 +145,40 @@ export function SessionView(p: SessionViewProps) {
   const setEffortCmd = (e: Effort): void => patch({ effort: e })
 
   const modInfo = useModsInfo()
-  const meta = (n: string, f: (a: string) => void): SlashCommand => ({ ...SLASH_META.find((m) => m.name === n)!, run: f })
-  const commands: SlashCommand[] = [
-    meta('btw', startBtw),
-    meta('ultrareview', () => send('/ultrareview', [], 'cmd:ultrareview:' + uid())),
-    meta('rewind', () => { if (idleOnly()) setRewindOpen(true) }),
-    meta('fork', fork),
-    meta('subtask', (a) => { if (!a) toast({ title: 'Describe the subtask', body: 'Type /subtask followed by what the background agent should do.', kind: 'info' }); else send('/subtask ' + a, [], 'cmd:subtask:' + uid()) }),
-    meta('mcp', () => p.onOpenSettings('plugins')),
-    meta('plugin', () => p.onOpenSettings('plugins')),
-    meta('feedback', () => void api.openExternal(FEEDBACK_URL)),
-    meta('model', () => comp.current?.openMenu('model')),
-    meta('effort', (a) => { const e = a.trim().toLowerCase(); if (e === 'low' || e === 'medium' || e === 'high') setEffortCmd(e); else comp.current?.openMenu('model') }),
-    meta('fast', () => { setEffortCmd(effort === 'low' ? 'medium' : 'low'); toast({ title: effort === 'low' ? 'Fast mode off' : 'Fast mode on', body: effort === 'low' ? 'Effort set to medium.' : 'Effort set to low.', kind: 'info', duration: 2500 }) }),
-    meta('focus', () => p.onView(p.view === 'focus' ? config.code.defaultTranscriptView === 'focus' ? 'normal' : config.code.defaultTranscriptView : 'focus')),
-    meta('plan', () => setPlanMode(sess, !live.planMode)),
-    meta('compact', () => { if (idleOnly()) void doCompact() }),
-    meta('clear', () => { if (idleOnly()) replaceMessages(sess, [{ role: 'system', content: 'Context cleared', id: 'clear:' + uid(), ts: Date.now() }]) }),
-    ...modInfo.commands.map((c): SlashCommand => ({
-      name: c.name,
-      description: c.description || 'Mod command',
-      // Only commands that take arguments wait for them in the composer; argument-less ones (e.g. /mods) run on pick.
-      arg: c.argumentHint ? c.argumentHint : undefined,
-      mod: true,
-      run: (a: string) => {
-        void runModCommand(c.plugin, c.name, a).then((r) => {
-          const text = (r.text || '').trim()
-          if (text) replaceMessages(sess, [...messages, { role: 'system', id: 'mod:' + uid() + ':' + c.name, content: text, ts: Date.now() }])
-        })
-      }
-    }))
-  ]
+  const handlers: Record<CodeSlashName, CodeSlashHandler> = {
+    btw: startBtw,
+    ultrareview: () => send('/ultrareview', [], 'cmd:ultrareview:' + uid()),
+    rewind: () => { if (idleOnly()) setRewindOpen(true) },
+    fork,
+    subtask: (a) => { if (!a) toast({ title: tr('code.session.describeSubtask'), body: tr('code.session.describeSubtaskBody'), kind: 'info' }); else send('/subtask ' + a, [], 'cmd:subtask:' + uid()) },
+    mcp: () => p.onOpenSettings('plugins'),
+    plugin: () => p.onOpenSettings('plugins'),
+    feedback: () => void api.openExternal(FEEDBACK_URL),
+    model: () => comp.current?.openMenu('model'),
+    effort: (a) => { const e = a.trim().toLowerCase(); if (e === 'low' || e === 'medium' || e === 'high') setEffortCmd(e); else comp.current?.openMenu('model') },
+    fast: () => { setEffortCmd(effort === 'low' ? 'medium' : 'low'); toast({ title: effort === 'low' ? tr('code.session.fastOff') : tr('code.session.fastOn'), body: effort === 'low' ? tr('code.session.effortMedium') : tr('code.session.effortLow'), kind: 'info', duration: 2500 }) },
+    focus: () => p.onView(p.view === 'focus' ? config.code.defaultTranscriptView === 'focus' ? 'normal' : config.code.defaultTranscriptView : 'focus'),
+    plan: () => setPlanMode(sess, !live.planMode),
+    compact: () => { if (idleOnly()) void doCompact() },
+    clear: () => { if (idleOnly()) replaceMessages(sess, [{ role: 'system', content: 'Context cleared', id: 'clear:' + uid(), ts: Date.now() }]) }
+  }
+  const commands: SlashCommand[] = buildSlashCommands(handlers, modInfo.commands.map((c): SlashCommand => ({
+    name: c.name,
+    description: c.description || tr('code.session.modCommand'),
+    // Only commands that take arguments wait for them in the composer; argument-less ones (e.g. /mods) run on pick.
+    arg: c.argumentHint ? c.argumentHint : undefined,
+    mod: true,
+    run: (a: string) => {
+      void runModCommand(c.plugin, c.name, a).then((r) => {
+        const text = (r.text || '').trim()
+        if (text) addNote(sess, text, 'mod:' + c.name + ':')
+      })
+    }
+  })))
   const doCompact = async (): Promise<void> => {
     const ok = await compactSession(session.id)
-    if (ok) toast({ title: 'Conversation compacted', kind: 'success', duration: 2500 })
-    else toast({ title: 'Could not compact', body: 'See the notice in the transcript.', kind: 'error', duration: 4000 })
+    if (ok) toast({ title: tr('code.session.compacted'), kind: 'success', duration: 2500 })
+    else toast({ title: tr('code.session.couldNotCompact'), body: tr('code.session.compactNoticeBody'), kind: 'error', duration: 4000 })
   }
 
   const rename = (v: string): void => {
@@ -186,24 +188,24 @@ export function SessionView(p: SessionViewProps) {
   }
   const exportTranscript = async (): Promise<void> => {
     const f = await api.saveTextFile((session.title || 'session').replace(/[\\/:*?"<>|]+/g, '-') + '.md', transcriptToMarkdown(sess))
-    if (f) toast({ title: 'Transcript exported', body: f, kind: 'success' })
+    if (f) toast({ title: tr('code.session.transcriptExported'), body: f, kind: 'success' })
   }
 
   const menuItems: MenuItem[] = [
-    { id: 'rename', label: 'Rename', icon: <Pencil size={15} />, onSelect: () => { setDraftTitle(session.title); setRenaming(true) } },
-    { id: 'popout', label: 'Open in new window', icon: <Share size={15} />, onSelect: () => void api.windowPopoutSession(session.id) },
-    { id: 'split', label: 'Open in split view', icon: <Share size={15} />, onSelect: () => window.dispatchEvent(new CustomEvent('nimbus:split-session', { detail: session.id })) },
-    { id: 'pin', label: session.pinned ? 'Unpin' : 'Pin', icon: session.pinned ? <PinOff size={15} /> : <Pin size={15} />, onSelect: () => patch({ pinned: !session.pinned }) },
-    { id: 'archive', label: 'Archive', icon: <Archive size={15} />, onSelect: () => { patch({ archived: true }); toast({ title: 'Session archived', kind: 'info', action: { label: 'Undo', onClick: () => p.onSessionChange({ ...sess, archived: false }) } }) } },
-    ...(p.onDeleteSession ? [{ id: 'delete', label: 'Delete', icon: <Trash2 size={15} />, danger: true, onSelect: () => setConfirmDelete(true) }] : []),
+    { id: 'rename', label: tr('code.session.rename'), icon: <Pencil size={15} />, onSelect: () => { setDraftTitle(session.title); setRenaming(true) } },
+    { id: 'popout', label: tr('code.session.openNewWindow'), icon: <Share size={15} />, onSelect: () => void api.windowPopoutSession(session.id) },
+    { id: 'split', label: tr('code.session.openSplitView'), icon: <Share size={15} />, onSelect: () => window.dispatchEvent(new CustomEvent('nimbus:split-session', { detail: session.id })) },
+    { id: 'pin', label: session.pinned ? tr('code.session.unpin') : tr('code.session.pin'), icon: session.pinned ? <PinOff size={15} /> : <Pin size={15} />, onSelect: () => patch({ pinned: !session.pinned }) },
+    { id: 'archive', label: tr('code.session.archive'), icon: <Archive size={15} />, onSelect: () => { patch({ archived: true }); toast({ title: tr('code.session.archived'), kind: 'info', action: { label: tr('code.session.undo'), onClick: () => p.onSessionChange({ ...sess, archived: false }) } }) } },
+    ...(p.onDeleteSession ? [{ id: 'delete', label: tr('code.session.delete'), icon: <Trash2 size={15} />, danger: true, onSelect: () => setConfirmDelete(true) }] : []),
     { id: 'sep', type: 'separator' },
-    { id: 'reveal', label: 'Reveal in Finder', icon: <FolderOpen size={15} />, disabled: !cwd, onSelect: () => void api.revealPath(cwd) },
-    { id: 'copy', label: 'Copy session id', icon: <Copy size={15} />, onSelect: () => { copyText(session.id); toast({ title: 'Session id copied', kind: 'info', duration: 1800 }) } },
-    { id: 'export', label: 'Export transcript', icon: <Share size={15} />, onSelect: () => void exportTranscript() }
+    { id: 'reveal', label: tr('code.session.revealInFinder'), icon: <FolderOpen size={15} />, disabled: !cwd, onSelect: () => void api.revealPath(cwd) },
+    { id: 'copy', label: tr('code.session.copyId'), icon: <Copy size={15} />, onSelect: () => { copyText(session.id); toast({ title: tr('code.session.idCopied'), kind: 'info', duration: 1800 }) } },
+    { id: 'export', label: tr('code.session.exportTranscript'), icon: <Share size={15} />, onSelect: () => void exportTranscript() }
   ]
   const viewItems: MenuItem[] = [
-    { id: 'h', type: 'header', label: 'Transcript view' },
-    ...(['normal', 'focus', 'thinking', 'verbose'] as ViewLevel[]).map((v) => ({ id: v, label: VIEW_LABEL[v], description: VIEW_DESC[v], checked: p.view === v, onSelect: () => p.onView(v) }))
+    { id: 'h', type: 'header', label: tr('code.session.transcriptView') },
+    ...(['normal', 'focus', 'thinking', 'verbose'] as ViewLevel[]).map((v) => ({ id: v, label: tr(VIEW_LABEL_KEY[v]), description: tr(VIEW_DESC_KEY[v]), checked: p.view === v, onSelect: () => p.onView(v) }))
   ]
 
   const userMsgs = messages.map((m, i) => ({ m, i })).filter((x) => x.m.role === 'user').reverse()
@@ -224,10 +226,10 @@ export function SessionView(p: SessionViewProps) {
       const r = await window.nimbus.checkpointRestore(session.id, keysFrom(idx)).catch(() => null)
       if (r) {
         const n = r.restored.length + r.deleted.length
-        note = ' Restored ' + n + ' file' + (n === 1 ? '' : 's') + (r.deleted.length ? ' (' + r.deleted.length + ' created by the agent removed)' : '') + (r.skipped.length ? '; ' + r.skipped.length + ' too large to restore' : '') + (r.failed.length ? '; ' + r.failed.length + ' could not be restored' : '') + '. Changes made by shell commands are not undone.'
-      } else note = ' Files could not be restored.'
-    } else note = ' File changes on disk were not undone.'
-    replaceMessages(sess, [...kept, { role: 'system', id: 'rewind:' + uid(), content: 'Rewound to before “' + clip(target.content.replace(/\s+/g, ' '), 60) + '”.' + note, ts: Date.now() }])
+        note = (n === 1 ? tr('code.session.restoredOne', { count: n }) : tr('code.session.restoredMany', { count: n })) + (r.deleted.length ? tr('code.session.createdRemoved', { count: r.deleted.length }) : '') + (r.skipped.length ? tr('code.session.tooLarge', { count: r.skipped.length }) : '') + (r.failed.length ? tr('code.session.couldNotRestore', { count: r.failed.length }) : '') + tr('code.session.shellNotUndone')
+      } else note = tr('code.session.filesNotRestored')
+    } else note = tr('code.session.diskNotUndone')
+    replaceMessages(sess, [...kept, { role: 'system', id: 'rewind:' + uid(), content: tr('code.session.rewoundTo', { text: clip(target.content.replace(/\s+/g, ' '), 60) }) + note, ts: Date.now() }])
     setRewindOpen(false)
     comp.current?.setText(target.content)
   }
@@ -241,26 +243,26 @@ export function SessionView(p: SessionViewProps) {
             className="cd-title-input"
             autoFocus
             value={draftTitle}
-            aria-label="Session title"
+            aria-label={tr('code.session.titleAria')}
             onChange={(e) => setDraftTitle(e.target.value)}
             onBlur={() => rename(draftTitle)}
             onKeyDown={(e) => { if (e.key === 'Enter') rename(draftTitle); if (e.key === 'Escape') setRenaming(false) }}
           />
         ) : (
-          <button type="button" className="cd-title" onClick={() => { setDraftTitle(session.title); setRenaming(true) }} title="Rename">
+          <button type="button" className="cd-title" onClick={() => { setDraftTitle(session.title); setRenaming(true) }} title={tr('code.session.rename')}>
             <span className="nb-truncate">{session.title || sessionEnv(session)}</span>
           </button>
         )}
-        <Menu items={menuItems} placement="bottom-start" minWidth={220} trigger={(t) => <IconButton label="Session actions" icon={<span className="cd-dots">···</span>} {...t} />} />
+        <Menu items={menuItems} placement="bottom-start" minWidth={220} trigger={(tp) => <IconButton label={tr('code.session.sessionActions')} icon={<span className="cd-dots">···</span>} {...tp} />} />
         {isSshCwd(session.cwd) && <span className="cd-badge-ssh" title={session.cwd}>SSH</span>}
-        {live.planMode && <span className="cd-modechip">Plan mode</span>}
+        {live.planMode && <span className="cd-modechip">{tr('code.session.planMode')}</span>}
         <div className="cd-header-spacer" />
-        <Menu items={viewItems} placement="bottom-end" minWidth={260} trigger={(t) => <IconButton label={'Transcript view: ' + VIEW_LABEL[p.view]} icon={<Eye size={16} />} active={p.view !== 'normal'} {...t} />} />
+        <Menu items={viewItems} placement="bottom-end" minWidth={260} trigger={(tp) => <IconButton label={tr('code.session.transcriptViewAria', { view: tr(VIEW_LABEL_KEY[p.view]) })} icon={<Eye size={16} />} active={p.view !== 'normal'} {...tp} />} />
         {!p.panelOpen && (
           <>
-            <IconButton label="Details" icon={<LayoutPanelLeft size={16} />} onClick={p.onShowDetails} />
-            <IconButton label="Export transcript" icon={<Share size={16} />} onClick={() => void exportTranscript()} />
-            <IconButton label="Show side panel" shortcut={accelFor('toggle-side-panel', config.desktop.shortcuts)} icon={<PanelRight size={16} />} onClick={p.onTogglePanel} />
+            <IconButton label={tr('code.session.details')} icon={<LayoutPanelLeft size={16} />} onClick={p.onShowDetails} />
+            <IconButton label={tr('code.session.exportTranscript')} icon={<Share size={16} />} onClick={() => void exportTranscript()} />
+            <IconButton label={tr('code.session.showSidePanel')} shortcut={accelFor('toggle-side-panel', config.desktop.shortcuts)} icon={<PanelRight size={16} />} onClick={p.onTogglePanel} />
           </>
         )}
       </header>
@@ -281,18 +283,18 @@ export function SessionView(p: SessionViewProps) {
         <div className="cd-dock-inner">
           {session.sandboxed && !session.coworkApplied && (
             <div className="cd-cowork-banner" role="status">
-              <span>Sandbox workspace — changes are isolated until you apply them.</span>
-              <Button size="sm" variant="primary" disabled={live.running || !!live.prepping} onClick={() => void applyCowork(sess)} title={live.running ? 'Available when the run finishes' : 'Copy the sandbox changes back to the project folder'}>Apply changes</Button>
+              <span>{tr('code.session.coworkBanner')}</span>
+              <Button size="sm" variant="primary" disabled={live.running || !!live.prepping} onClick={() => void applyCowork(sess)} title={live.running ? tr('code.session.applyUnavailableTitle') : tr('code.session.applyTitle')}>{tr('code.session.applyChanges')}</Button>
             </div>
           )}
-          {session.sandboxed && session.coworkApplied && <div className="cd-cowork-chip">Sandbox changes applied</div>}
+          {session.sandboxed && session.coworkApplied && <div className="cd-cowork-chip">{tr('code.session.sandboxApplied')}</div>}
           {(live.todos.length > 0 || live.tasks.length > 0) && <TaskList todos={live.todos} tasks={live.tasks} />}
           {btw && (
-            <div className="cd-btw" role="dialog" aria-label="Side question">
+            <div className="cd-btw" role="dialog" aria-label={tr('code.session.sideQuestionAria')}>
               <div className="cd-btw-head">
-                <strong>/btw</strong><span className="cd-muted">Side question · not added to the session</span>
+                <strong>/btw</strong><span className="cd-muted">{tr('code.session.sideQuestionNote')}</span>
                 <span className="cd-header-spacer" />
-                <IconButton label="Dismiss" icon={<X size={14} />} onClick={() => { btwCancel.current?.(); btwCancel.current = null; setBtw(null) }} />
+                <IconButton label={tr('code.session.dismiss')} icon={<X size={14} />} onClick={() => { btwCancel.current?.(); btwCancel.current = null; setBtw(null) }} />
               </div>
               <div className="cd-btw-q">{btw.q}</div>
               <div className="cd-btw-a cd-prose">
@@ -323,13 +325,13 @@ export function SessionView(p: SessionViewProps) {
             queue={live.queue}
             onRemoveQueued={(id) => removeQueued(session.id, id)}
             onSendQueued={(id) => sendQueuedNow(session.id, id)}
-            onSend={(t, a) => send(t || 'See the attached files.', a)}
+            onSend={(txt, a) => send(txt || tr('code.new.attachedFilesFallback'), a)}
             onStop={() => stopRun(session.id)}
             commands={commands}
             skills={p.skills}
-            onSkill={(name, args) => send('/' + name + (args ? ' ' + args : ''), [], 'cmd:skill:' + name + ':' + uid())}
+            onSkill={(name, args, atts) => send('/' + name + (args ? ' ' + args : ''), atts || [], 'cmd:skill:' + name + ':' + uid())}
             onOpenSettings={p.onOpenSettings}
-            placeholder="Type / for commands"
+            placeholder={tr('code.session.placeholder')}
             draftKey={session.id}
             convId={session.id}
             autoFocus
@@ -338,16 +340,16 @@ export function SessionView(p: SessionViewProps) {
         </div>
       </div>
 
-      <Modal open={rewindOpen} onClose={() => setRewindOpen(false)} title="Rewind to an earlier message" width={560} bodyScroll>
+      <Modal open={rewindOpen} onClose={() => setRewindOpen(false)} title={tr('code.session.rewindTitle')} width={560} bodyScroll>
         <div className="cd-rewind">
-          <p className="cd-hint">Choose a message to go back to. Everything from that message on is removed from the conversation and the message returns to the input. Files the agent edited with its file tools can be restored to how they were before.</p>
-          <label className="cd-rewind-opt"><input type="checkbox" checked={restoreFiles} onChange={(e) => setRestoreFiles(e.target.checked)} /> Also restore edited files (overwrites any changes you made to them since)</label>
-          {userMsgs.length === 0 && <div className="cd-hint">There are no messages to rewind to.</div>}
+          <p className="cd-hint">{tr('code.session.rewindHint')}</p>
+          <label className="cd-rewind-opt"><input type="checkbox" checked={restoreFiles} onChange={(e) => setRestoreFiles(e.target.checked)} /> {tr('code.session.restoreFilesLabel')}</label>
+          {userMsgs.length === 0 && <div className="cd-hint">{tr('code.session.noMessagesToRewind')}</div>}
           {userMsgs.map(({ m, i }) => (
             <button key={i} type="button" className="cd-rewind-row" onClick={() => void rewindTo(i)}>
               <History size={14} />
               <span className="cd-rewind-text">{clip(m.content.replace(/\s+/g, ' '), 140)}</span>
-              {(pendingFiles[i]?.length || 0) > 0 && <span className="cd-muted" title={pendingFiles[i].join('\n')}>{pendingFiles[i].length} file{pendingFiles[i].length === 1 ? '' : 's'}</span>}
+              {(pendingFiles[i]?.length || 0) > 0 && <span className="cd-muted" title={pendingFiles[i].join('\n')}>{pendingFiles[i].length === 1 ? tr('code.session.fileOne', { count: pendingFiles[i].length }) : tr('code.session.filesMany', { count: pendingFiles[i].length })}</span>}
               <span className="cd-muted">{m.ts ? new Date(m.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''}</span>
             </button>
           ))}
@@ -355,9 +357,9 @@ export function SessionView(p: SessionViewProps) {
       </Modal>
       <ConfirmDialog
         open={confirmDelete}
-        title="Delete this session?"
-        description={'“' + session.title + '” and its transcript will be permanently deleted.'}
-        confirmLabel="Delete"
+        title={tr('code.session.deleteTitle')}
+        description={tr('code.session.deleteDesc', { title: session.title })}
+        confirmLabel={tr('code.session.delete')}
         danger
         onCancel={() => setConfirmDelete(false)}
         onConfirm={() => { setConfirmDelete(false); p.onDeleteSession?.(session.id) }}

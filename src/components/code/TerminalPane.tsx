@@ -6,6 +6,7 @@ import { RotateCcw } from 'lucide-react'
 import { Button } from '../common'
 import { api } from '../../lib/api'
 import type { AppConfig } from '../../lib/types'
+import { getT } from '../../lib/i18n'
 
 interface Entry { term: Terminal; fit: FitAddon; ptyId: string | null; exited: boolean; opened: boolean; cwd: string; listeners: Set<() => void> }
 const terms = new Map<string, Entry>()
@@ -21,7 +22,8 @@ function wire(): void {
     const e = k ? terms.get(k) : undefined
     if (!e) return
     e.exited = true
-    e.term.write('\r\n\x1b[2m[process exited' + (code != null ? ' with code ' + code : '') + ']\x1b[0m\r\n')
+    const msg = code != null ? getT()('code.terminal.exitedCode', { code }) : getT()('code.terminal.exited')
+    e.term.write('\r\n\x1b[2m' + msg + '\x1b[0m\r\n')
     e.listeners.forEach((l) => l())
   })
   new MutationObserver(() => { const th = themeFromTokens(); terms.forEach((e) => { e.term.options.theme = th }) })
@@ -63,6 +65,7 @@ export function disposeTerminal(key: string): void {
 }
 
 export function TerminalPane({ tabId, cwd, active, config }: { tabId: string; cwd: string; active: boolean; config: AppConfig }) {
+  const t = getT()
   const host = useRef<HTMLDivElement>(null)
   const [exited, setExited] = useState(false)
 
@@ -127,7 +130,7 @@ export function TerminalPane({ tabId, cwd, active, config }: { tabId: string; cw
       <div className="cd-term" ref={host} />
       {exited && (
         <div className="cd-term-exit">
-          <Button size="sm" icon={<RotateCcw size={13} />} onClick={() => { const e = terms.get(tabId); if (e) { e.term.clear(); void openPty(tabId, e) } }}>Restart terminal</Button>
+          <Button size="sm" icon={<RotateCcw size={13} />} onClick={() => { const e = terms.get(tabId); if (e) { e.term.clear(); void openPty(tabId, e) } }}>{t('code.terminal.restart')}</Button>
         </div>
       )}
     </div>

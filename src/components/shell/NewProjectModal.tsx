@@ -3,6 +3,7 @@ import { FolderOpen, X } from 'lucide-react'
 import { Button, Modal, TextArea, TextField } from '../common'
 import { api } from '../../lib/api'
 import type { Project } from '../../lib/types'
+import { useT } from '../../lib/i18n/useT'
 
 export interface ProjectDraft {
   name: string
@@ -18,6 +19,7 @@ export function NewProjectModal(p: {
   onClose(): void
   onSave(draft: ProjectDraft): void
 }) {
+  const t = useT()
   const [name, setName] = useState('')
   const [instructions, setInstructions] = useState('')
   const [path, setPath] = useState('')
@@ -35,33 +37,33 @@ export function NewProjectModal(p: {
   }
 
   return (
-    <Modal open={p.open} onClose={p.onClose} title={p.project ? 'Edit project' : 'New project'} width={520}>
+    <Modal open={p.open} onClose={p.onClose} title={p.project ? t('project.edit') : t('project.new')} width={520}>
       <form
         className="np"
         onSubmit={(e) => { e.preventDefault(); save() }}
       >
-        <TextField label="Name" data-autofocus value={name} onValueChange={setName} placeholder="e.g. Thesis notes" maxLength={80} />
+        <TextField label={t('project.name')} data-autofocus value={name} onValueChange={setName} placeholder="e.g. Thesis notes" maxLength={80} />
         <TextArea
-          label="Instructions"
-          hint="Nimbus follows these in every chat in this project."
+          label={t('project.instructions')}
+          hint={t('project.instructionsHint')}
           rows={5}
           value={instructions}
           onValueChange={setInstructions}
-          placeholder="Tone, background, rules to follow…"
+          placeholder={t('project.instructionsPlaceholder')}
         />
         <div className="np-folder">
-          <div className="np-folder-label">Folder <span className="nb-muted">(optional)</span></div>
+          <div className="np-folder-label">{t('project.folder')} <span className="nb-muted">{t('project.optional')}</span></div>
           <div className="np-folder-row">
-            <span className="np-folder-path nb-truncate">{path || 'No folder linked'}</span>
+            <span className="np-folder-path nb-truncate">{path || t('project.noFolderLinked')}</span>
             <Button type="button" size="sm" icon={<FolderOpen size={14} />} onClick={async () => { const d = await api.pickFolder(); if (d) setPath(d) }}>
-              Choose…
+              {t('project.choose')}
             </Button>
-            {path && <Button type="button" size="sm" variant="ghost" icon={<X size={14} />} onClick={() => setPath('')} aria-label="Clear folder" />}
+            {path && <Button type="button" size="sm" variant="ghost" icon={<X size={14} />} onClick={() => setPath('')} aria-label={t('project.clearFolder')} />}
           </div>
         </div>
         <div className="np-actions">
-          <Button type="button" variant="ghost" onClick={p.onClose}>Cancel</Button>
-          <Button type="submit" variant="primary" disabled={!ok}>{p.project ? 'Save' : 'Create project'}</Button>
+          <Button type="button" variant="ghost" onClick={p.onClose}>{t('project.cancel')}</Button>
+          <Button type="submit" variant="primary" disabled={!ok}>{p.project ? t('project.save') : t('project.create')}</Button>
         </div>
       </form>
     </Modal>

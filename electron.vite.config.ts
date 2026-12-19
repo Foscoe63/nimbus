@@ -1,6 +1,21 @@
 import { defineConfig, externalizeDepsPlugin } from 'electron-vite'
 import react from '@vitejs/plugin-react'
 
+/** Strict CSP for the packaged renderer; dev keeps Vite's HMR/websocket + inline refresh preamble. */
+function nimbusCspPlugin() {
+  let dev = false
+  return {
+    name: 'nimbus-csp',
+    configResolved(config: { command?: string }) { dev = config.command === 'serve' },
+    transformIndexHtml(html: string) {
+      const csp = dev
+        ? "default-src 'self'; script-src 'self' 'unsafe-inline' nimbus-artifact:; style-src 'self' 'unsafe-inline' nimbus-artifact:; img-src 'self' data: blob: file: https: nimbus-artifact:; media-src 'self' data: blob: file: nimbus-artifact:; font-src 'self' data: nimbus-artifact:; connect-src 'self' http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:*; frame-src 'self' data: blob: file: nimbus-artifact:; object-src 'none'; base-uri 'none'; form-action 'none'"
+        : "default-src 'self'; script-src 'self' nimbus-artifact:; style-src 'self' 'unsafe-inline' nimbus-artifact:; img-src 'self' data: blob: file: https: nimbus-artifact:; media-src 'self' data: blob: file: nimbus-artifact:; font-src 'self' nimbus-artifact:; connect-src 'self'; frame-src 'self' data: blob: file: nimbus-artifact:; object-src 'none'; base-uri 'none'; form-action 'none'"
+      return html.replace('</head>', '  <meta http-equiv="Content-Security-Policy" content="' + csp + '">\n  </head>')
+    }
+  }
+}
+
 export default defineConfig({
   main: {
     plugins: [externalizeDepsPlugin()],
@@ -19,6 +34,6 @@ export default defineConfig({
     build: {
       rollupOptions: { input: { index: 'index.html' } }
     },
-    plugins: [react()]
+    plugins: [react(), nimbusCspPlugin()]
   }
 })

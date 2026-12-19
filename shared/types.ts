@@ -298,7 +298,7 @@ export interface PermissionRequest {
   id: string
   runId: string
   tool: string
-  kind: 'bash' | 'write' | 'edit' | 'read-outside' | 'network' | 'mcp' | 'plan' | 'simulator' | 'computer'
+  kind: 'bash' | 'write' | 'edit' | 'read-outside' | 'network' | 'mcp' | 'plan' | 'simulator' | 'computer' | 'android'
   summary: string // human readable, e.g. the command line or file path
   input: Record<string, unknown>
 }
@@ -469,6 +469,8 @@ export interface AppConfig {
     /** per-MCP-server per-tool permission: serverId -> toolName -> policy (default 'ask') */
     mcpToolPolicies: Record<string, Record<string, 'allow' | 'ask' | 'deny'>>
     computerUse: boolean
+    /** opt-in: register Nimbus's Chrome native-messaging host and start the local bridge (default false) */
+    chromeBridge?: boolean
     computerAllowedApps?: { bundleId: string; name: string }[]
     iosSimulator: boolean
     androidEmulator?: boolean
@@ -560,6 +562,7 @@ export interface AppConfig {
     shortcuts: Record<string, string> // action id -> accelerator override
     locale: string // '' = system language, else 'en'|'de'|'es'|'fr'|'ja'|'zh'
     autoCheckUpdates: boolean
+    autoDownloadUpdates: boolean
     updateFeedUrl: string // '' = default GitHub releases generic feed
     spotlightIndexing: boolean
   }
@@ -631,4 +634,28 @@ export interface ModNode {
   children?: Array<ModNode | string>
   press?: { plugin: string; handle: number }
   on?: Record<string, number>
+}
+
+
+// Desktop extension (.dxt/.mcpb) install request shown for consent before anything is installed.
+export interface ExtensionUserConfigField {
+  key: string
+  title?: string
+  description?: string
+  required?: boolean
+  sensitive?: boolean
+  default?: string
+  type?: string
+}
+export interface ExtensionInstallRequest {
+  id: string
+  filePath: string
+  name: string
+  version?: string
+  author?: string
+  description?: string
+  sha256: string
+  kind: 'dxt' | 'mcpb' | 'nimbus'
+  userConfig: ExtensionUserConfigField[]
+  serverNames: string[]
 }

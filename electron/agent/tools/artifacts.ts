@@ -50,7 +50,7 @@ export const CreateArtifact: Tool = {
   parallel: false,
   available,
   description: () =>
-    'Create a live artifact: a self-contained page/report in its own folder under the artifacts root. The user opens it from the artifact library; later runs can ReadArtifact + UpdateArtifact the same id to evolve it in place. Use for substantial standalone output (reports, dashboards, interactive pages, routine digests) instead of dumping everything into chat. Pages can persist state via window.ArtifactStore (get/set/remove/keys; auto-injected in previews, include the snippet for Browser-pane use, localStorage fallback). Fails if the id already exists — use UpdateArtifact.',
+    'Create a live artifact: a self-contained page/report in its own folder under the artifacts root. The user opens it from the artifact library; later runs can ReadArtifact + UpdateArtifact the same id to evolve it in place. Use for substantial standalone output (reports, dashboards, interactive pages, routine digests) instead of dumping everything into chat. Pages persist state via window.ArtifactStore (get/set/remove/keys) and can use window.NimbusArtifacts: db.collection(name) CRUD + batch/history/restore, files under data/ (with user permission), messages.send(text) to message you, and download(). All APIs are auto-injected in previews. OFFLINE LIBRARIES AND FONTS ARE PRELOADED in previews — do NOT add CDN/script/link tags (CreateArtifact/UpdateArtifact reject external URLs): use window.Chart (Chart.js 4: new Chart(canvas, {type, data, options})), window.Grid or window.gridjs.Grid (Grid.js 6 + theme CSS: new Grid({columns, data}).render(el)), and window.mermaid (Mermaid 13: mermaid.initialize({startOnLoad:false}) then await mermaid.render(id, code), or <pre class="mermaid">text</pre>). Fonts are available offline via font-family: Inter / "JetBrains Mono" / "Source Serif 4" (@font-face rules are preloaded; no webfont links). Globals are injected before your scripts run; window.NimbusArtifacts.loadLibrary("chart"|"gridjs"|"mermaid") also loads one on demand. Fails if the id already exists — use UpdateArtifact.',
   schema: {
     type: 'object',
     properties: {
@@ -98,7 +98,7 @@ export const UpdateArtifact: Tool = {
   parallel: false,
   available,
   description: () =>
-    'Update a live artifact created earlier (often by a previous run). Give either content (replace index.html wholesale) or old_str/new_str (replace one exact snippet; falls back to trimmed match). Optionally retitle. Read it back with ReadArtifact before patching.',
+    'Update a live artifact created earlier (often by a previous run). Give either content (replace index.html wholesale) or old_str/new_str (replace one exact snippet; falls back to trimmed match). Optionally retitle. Read it back with ReadArtifact before patching. Keep artifacts self-contained: offline window.Chart, window.Grid and window.mermaid plus the Inter / JetBrains Mono / Source Serif 4 fonts are preloaded in previews (no CDN or external script/style/font links).',
   schema: {
     type: 'object',
     properties: {
@@ -183,7 +183,47 @@ export const ReadArtifact: Tool = {
       let html = fs.readFileSync(path.join(meta.dir, 'index.html'), 'utf8')
       const MAX = 200_000
       if (html.length > MAX) html = html.slice(0, MAX) + '\n…[truncated, ' + html.length + ' chars total]'
-      return { output: JSON.stringify({ id: meta.id, kind: meta.kind, title: meta.title, createdAt: meta.createdAt, updatedAt: meta.updatedAt, dir: meta.dir }) + '\n--- index.html ---\n' + html }
+      let unread = 0
+      try {
+        const msgs = JSON.parse(fs.readFileSync(path.join(meta.dir, '.artifact-messages.json'), 'utf8'))
+        if (Array.isArray(msgs)) unread = msgs.filter((m: any) => m && !m.read).length
+      } catch { /* none */ }
+      return { output: JSON.stringify({ id: meta.id, kind: meta.kind, title: meta.title, createdAt: meta.createdAt, updatedAt: meta.updatedAt, dir: meta.dir, unreadMessages: unread }) + '\n--- index.html ---\n' + html }
     } catch (e) { return { output: 'ReadArtifact failed: ' + errText(e), isError: true } }
+  }
+}
+
+export const ReadArtifactMessages: Tool = {
+  name: 'ReadArtifactMessages',
+  group: 'files',
+  readOnly: true,
+  parallel: true,
+  available,
+  description: () => 'Read messages that an interactive artifact sent to you through window.NimbusArtifacts.messages.send(text) (e.g. a button the user clicked or a comment on the page). Unread messages are returned and marked read by default; pass mark_read:false to peek. Use before updating an artifact the user interacted with.',
+  schema: {
+    type: 'object',
+    properties: {
+      id: { type: 'string', description: 'Artifact id' },
+      mark_read: { type: 'boolean', description: 'Mark returned unread messages as read (default true)' }
+    },
+    required: ['id']
+  },
+  async run(inst, input) {
+    const root = rootOf(inst)
+    if (!root) return { output: 'Artifacts root is not configured.', isError: true }
+    const id = slugId(String(input.id || ''), '')
+    const meta = readArtifact(root, id)
+    if (!meta) return { output: 'Artifact not found: ' + id + '. Use ListArtifacts.', isError: true }
+    const file = path.join(meta.dir, '.artifact-messages.json')
+    let list: any[] = []
+    try { const j = JSON.parse(fs.readFileSync(file, 'utf8')); list = Array.isArray(j) ? j : [] } catch { return { output: 'No messages from artifact "' + id + '".' } }
+    const unread = list.filter((m) => m && !m.read)
+    if (!unread.length) return { output: 'No unread messages from artifact "' + id + '".' }
+    const mark = input.mark_read !== false
+    if (mark) {
+      for (const m of unread) m.read = true
+      try { fs.writeFileSync(file, JSON.stringify(list, null, 1), 'utf8') } catch { /* best effort */ }
+    }
+    return { output: JSON.stringify({ artifact: { id: meta.id, title: meta.title }, messages: unread.map((m) => ({ id: m.id, text: m.text, anchor: m.anchor, createdAt: m.createdAt })) }, null, 2) }
   }
 }

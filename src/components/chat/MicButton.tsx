@@ -3,10 +3,12 @@ import { Loader2, Mic, Square } from 'lucide-react'
 import { IconButton, toast } from '../common'
 import { api } from '../../lib/api'
 import { startLiveDictation, startRecording, supportsSpeechRecognition, type LiveDictation, type Recorder, type VoiceCfg } from '../../lib/voice'
+import { useT } from '../../lib/i18n/useT'
 
 type Mode = 'idle' | 'recording' | 'live' | 'busy'
 
 export function MicButton({ cfg, onText, className }: { cfg: VoiceCfg; onText(text: string): void; className?: string }) {
+  const t = useT()
   const [mode, setMode] = useState<Mode>('idle')
   const [engine, setEngine] = useState<string | null>(null)
   const recRef = useRef<Recorder | null>(null)
@@ -36,8 +38,8 @@ export function MicButton({ cfg, onText, className }: { cfg: VoiceCfg; onText(te
     const msg = e instanceof Error ? e.message : String(e)
     const denied = /permission|notallowed|denied/i.test(msg) || (e as { name?: string })?.name === 'NotAllowedError'
     toast({
-      title: denied ? 'Microphone access denied' : 'Dictation failed',
-      body: denied ? 'Allow microphone access for Nimbus in System Settings, Privacy & Security, Microphone.' : msg,
+      title: denied ? t('chat.mic.accessDenied') : t('chat.mic.failed'),
+      body: denied ? t('chat.mic.accessBody') : msg,
       kind: 'error',
       duration: 9000
     })
@@ -80,7 +82,7 @@ export function MicButton({ cfg, onText, className }: { cfg: VoiceCfg; onText(te
   const recording = mode === 'recording' || mode === 'live'
   return (
     <IconButton
-      label={mode === 'busy' ? 'Transcribing…' : recording ? 'Stop dictation' : 'Dictate'}
+      label={mode === 'busy' ? t('chat.mic.transcribing') : recording ? t('chat.mic.stopDictation') : t('chat.mic.dictate')}
       icon={mode === 'busy' ? <Loader2 size={16} className="nb-spin" /> : recording ? <Square size={14} fill="currentColor" /> : <Mic size={16} />}
       onClick={() => { void (recording ? stop() : start()) }}
       disabled={mode === 'busy'}

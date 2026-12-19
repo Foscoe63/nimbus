@@ -4,6 +4,7 @@ import { accelFor, type MenuAction } from '../shared/shortcuts'
 import type { AppConfig, AppMode, ArtifactInfo, ArtifactKind, ArtifactTemplateInfo, Attachment, Conversation, Effort, PermissionMode, Project, RoutineInfo } from './lib/types'
 import { PROVIDERS_INFO } from './lib/providers'
 import { applyAppearance, watchSystemAppearance } from './lib/appearance'
+import { setActiveLocale } from './lib/i18n'
 import { ConfirmDialog, ToastHost, toast } from './components/common'
 import { SettingsModal } from './components/settings'
 import { ErrorBoundary } from './components/common/ErrorBoundary'
@@ -12,7 +13,10 @@ import { ModsOverlay } from './components/mods/ModsChrome'
 import { CodeMode, type PaneTab } from './components/code'
 import { ChatHome, ChatView, SideChat, useChatEngine, type ComposerHandle } from './components/chat'
 import { basename, conversationToMarkdown, fileNameSafe, isEditableTarget, titleFrom } from './components/chat/util'
+import { parseChatSlash, resolveChatSkill, runChatSlashCommand, type ChatSlashHandler, type ChatSlashName } from './components/chat/slash'
+import { useSkills } from './components/code/hooks'
 import { ARTIFACT_KIND_META, DesignPage, ExplorePage, FindBar, LibraryPage, ManageTemplatesModal, NewProjectModal, QuickEntry, RoutineDialog, Sidebar, TitleBar, clampSidebarWidth, convMenuItems, notifyUser, SearchModal, type RoutineCreateInput, type RoutineTemplate } from './components/shell'
+import { ExtensionInstallModal } from './components/shell/ExtensionInstallModal'
 import type { FindSignal, PageId, ProjectDraft } from './components/shell'
 
 
@@ -54,6 +58,7 @@ function MainWindow() {
   const [draftIncognito, setDraftIncognito] = useState(false)
   const configRef = useRef<AppConfig | null>(null)
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const chatSkills = useSkills()
 
   const updateConfig = useCallback((next: AppConfig | ((c: AppConfig) => AppConfig)) => {
     const cur = configRef.current
@@ -365,6 +370,12 @@ function MainWindow() {
   }, [conversations, go])
 
   // ---------------------------------------------------------------- appearance
+  useEffect(() => { setActiveLocale(config?.desktop.locale ?? '') }, [config?.desktop.locale])
+  useEffect(() => {
+    const onLang = (): void => setActiveLocale(configRef.current?.desktop.locale ?? '')
+    window.addEventListener('languagechange', onLang)
+    return () => window.removeEventListener('languagechange', onLang)
+  }, [])
   useEffect(() => { if (config) applyAppearance(config) }, [config])
   useEffect(() => watchSystemAppearance(() => configRef.current), [])
 
@@ -434,12 +445,11 @@ function MainWindow() {
 
   // ---------------------------------------------------------------- conversation operations
   const modInfo = useModsInfo()
-  const modSlashHit = (text: string, atts: Attachment[]): { plugin: string; name: string; args: string } | null => {
-    if (atts.length) return null
-    const mm = /^\/([\w-]+)(?:\s+([\s\S]*))?$/.exec(text.trim())
-    if (!mm) return null
-    const mc = modInfo.commands.find((c) => c.name === mm[1])
-    return mc ? { plugin: mc.plugin, name: mc.name, args: (mm[2] || '').trim() } : null
+  const modSlashHit = (text: string): { plugin: string; name: string; args: string } | null => {
+    const slash = parseChatSlash(text)
+    if (!slash) return null
+    const mc = modInfo.commands.find((c) => c.name.toLowerCase() === slash.name)
+    return mc ? { plugin: mc.plugin, name: mc.name, args: slash.args } : null
   }
   const runModSlash = (hit: { plugin: string; name: string; args: string }): boolean => {
     void runModCommand(hit.plugin, hit.name, hit.args).then((r) => {
@@ -448,21 +458,52 @@ function MainWindow() {
     return true
   }
 
+  const clearChat = useCallback(
+    (convId: string | null): boolean => {
+      if (!convId) {
+        toast({ title: 'Nothing to clear', body: 'Open a chat to clear its context.', kind: 'info', duration: 2500 })
+        return true
+      }
+      const conv = convsRef.current.find((c) => c.id === convId)
+      if (!conv) return false
+      if (engine.isStreaming(convId)) {
+        toast({ title: 'A response is in progress', body: 'Stop it first, then try /clear.', kind: 'warning' })
+        return false
+      }
+      const now = Date.now()
+      const messages = [{ role: 'system' as const, content: 'Context cleared', id: 'clear:' + uid(), ts: now }]
+      setConvs((l) => l.map((c) => (c.id === convId ? { ...c, messages, updatedAt: now } : c)))
+      persist(convId)
+      toast({ title: 'Context cleared', kind: 'info', duration: 2000 })
+      return true
+    },
+    [engine, setConvs, persist]
+  )
+  const chatSlashHandlers: Record<ChatSlashName, ChatSlashHandler> = {
+    clear: (_args, ctx) => clearChat(ctx.conversationId)
+  }
+  const runChatBuiltin = (text: string, attachments: Attachment[], convId: string | null): boolean | null => {
+    return runChatSlashCommand(text, { conversationId: convId, attachments }, chatSlashHandlers)
+  }
+
   const startChat = useCallback(
     (text: string, attachments: Attachment[], projectId: string | null): boolean => {
-      const hit = modSlashHit(text, attachments)
+      const builtin = runChatBuiltin(text, attachments, null)
+      if (builtin !== null) return builtin
+      const hit = modSlashHit(text)
       if (hit) return runModSlash(hit)
       const cfg = configRef.current
       if (!cfg) return false
       const { providerId, model } = resolveModel()
       if (!model) { needModel(); return false }
       const now = Date.now()
+      const skill = resolveChatSkill(text, chatSkills)
       const conv: Conversation = {
         id: uid(),
         title: titleFrom(text || attachments[0]?.name || ''),
         providerId,
         model,
-        messages: [{ id: uid(), role: 'user', content: text, ts: now, attachments: attachments.length ? attachments : undefined }],
+        messages: [{ id: skill ? 'cmd:skill:' + skill.name + ':' + uid() : uid(), role: 'user', content: text, ts: now, attachments: attachments.length ? attachments : undefined }],
         createdAt: now,
         updatedAt: now,
         mode: 'chat',
@@ -480,12 +521,14 @@ function MainWindow() {
       void engine.run(conv.id)
       return true
     },
-    [resolveModel, needModel, setConvs, persist, go, engine, modInfo.commands, draftIncognito]
+    [resolveModel, needModel, setConvs, persist, go, engine, modInfo.commands, draftIncognito, clearChat, chatSkills]
   )
 
   const sendInConv = useCallback(
     (convId: string, text: string, attachments: Attachment[]): boolean => {
-      const hit = modSlashHit(text, attachments)
+      const builtin = runChatBuiltin(text, attachments, convId)
+      if (builtin !== null) return builtin
+      const hit = modSlashHit(text)
       if (hit) return runModSlash(hit)
       const conv = convsRef.current.find((c) => c.id === convId)
       if (!conv || engine.isStreaming(convId)) return false
@@ -497,13 +540,14 @@ function MainWindow() {
         if (!model) { needModel(); return false }
       }
       const now = Date.now()
-      const msg = { id: uid(), role: 'user' as const, content: text, ts: now, attachments: attachments.length ? attachments : undefined }
+      const skill = resolveChatSkill(text, chatSkills)
+      const msg = { id: skill ? 'cmd:skill:' + skill.name + ':' + uid() : uid(), role: 'user' as const, content: text, ts: now, attachments: attachments.length ? attachments : undefined }
       setConvs((l) => l.map((c) => (c.id === convId ? { ...c, providerId, model, messages: [...c.messages, msg], updatedAt: now } : c)))
       persist(convId)
       void engine.run(convId)
       return true
     },
-    [engine, resolveModel, needModel, setConvs, persist, modInfo.commands]
+    [engine, resolveModel, needModel, setConvs, persist, modInfo.commands, clearChat, chatSkills]
   )
 
   const newChat = useCallback(
@@ -789,6 +833,14 @@ function MainWindow() {
     return () => window.removeEventListener('nimbus:open-browser-url', h)
   }, [go, setSidePanelOpen])
 
+  // Main-process browser_repl "browser.show()": surface the agent's active tab in the visible Browser pane.
+  useEffect(() => {
+    const off = api.onBrowserOpenUrl((url) => {
+      if (url) window.dispatchEvent(new CustomEvent('nimbus:open-browser-url', { detail: { url } }))
+    })
+    return () => off?.()
+  }, [])
+
   const gotoSession = useCallback(
     (id: string) => {
       const c = convsRef.current.find((x) => x.id === id)
@@ -920,8 +972,19 @@ function MainWindow() {
       const link = parseDeepLink(raw)
       if (!link) return
       const prompt = link.params.get('prompt') || ''
-      if (link.path === 'chat/new') newChat({ prompt: prompt || undefined })
-      else if (link.path === 'code/new') {
+      if (link.path === 'chat/new') {
+        const files = link.params.getAll('file').filter(Boolean)
+        const folders = link.params.getAll('folder').filter(Boolean)
+        if (files.length) {
+          const fallback = [prompt || 'Help me with these files', ...files, ...folders].join('\n')
+          void api.attachmentsFromPaths(files).then((atts) => {
+            newChat({ prompt: prompt || 'Help me with these files', attachments: atts, send: false })
+            if (folders.length) toast({ title: 'Folders', body: folders.join(', '), kind: 'info', duration: 4000 })
+          }).catch(() => newChat({ prompt: fallback }))
+        } else if (folders.length) {
+          newChat({ prompt: prompt || ('Work with these folders:\n' + folders.join('\n')) })
+        } else newChat({ prompt: prompt || undefined })
+      } else if (link.path === 'code/new') {
         const cwd = link.params.get('cwd')
         if (cwd) {
           const s = createSession({ cwd })
@@ -1215,6 +1278,7 @@ function MainWindow() {
             interaction={engine.interactions[activeChat.id] || null}
             onInteractionDone={(kind) => engine.clearInteraction(activeChat.id, kind)}
             models={models}
+            skills={chatSkills}
             loadingModels={loadingModels}
             menuItems={chatMenu}
             sideChatOpen={sideChat.open}
@@ -1244,6 +1308,7 @@ function MainWindow() {
           config={config}
           projects={projects}
           models={models}
+          skills={chatSkills}
           loadingModels={loadingModels}
           providerId={defaultsModel.providerId}
           model={defaultsModel.model}
@@ -1448,6 +1513,7 @@ function MainWindow() {
         initialPage={settings.page}
       />
       <ModsOverlay inCode={loc.mode === 'code' && !loc.page} />
+      <ExtensionInstallModal />
       <ToastHost />
     </div>
   )

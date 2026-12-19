@@ -11,6 +11,8 @@ import { DiffLines } from './DiffView'
 import { countDiff, diffLines, editToDiff, type DiffLine } from './diff'
 import { IconButton } from '../common'
 import { MAX_OUTPUT_CHARS, canonTool, clip, fmtDuration, isHtmlPath, isSvgPath, relPath, str, toolFilePath } from './util'
+import { getT } from '../../lib/i18n'
+import { useT } from '../../lib/i18n/useT'
 
 export type ViewLevel = 'normal' | 'focus' | 'thinking' | 'verbose'
 
@@ -49,6 +51,7 @@ function iconFor(name: string): ReactNode {
 }
 
 export function Output({ text, className = '', defaultAll = false }: { text: string; className?: string; defaultAll?: boolean }) {
+  const t = useT()
   const [all, setAll] = useState(defaultAll)
   const long = text.length > MAX_OUTPUT_CHARS
   return (
@@ -56,7 +59,7 @@ export function Output({ text, className = '', defaultAll = false }: { text: str
       <pre>{all || !long ? text : text.slice(0, MAX_OUTPUT_CHARS) + '\n…'}</pre>
       {long && (
         <button type="button" className="cd-more" onClick={() => setAll(!all)}>
-          {all ? 'Show less' : 'Show more (' + (text.length - MAX_OUTPUT_CHARS).toLocaleString() + ' more characters)'}
+          {all ? t('code.output.showLess') : t('code.output.showMore', { count: (text.length - MAX_OUTPUT_CHARS).toLocaleString() })}
         </button>
       )}
     </div>
@@ -68,24 +71,25 @@ function prettify(s: string): string {
 }
 
 function summaryOf(call: ToolCall, cwd?: string): { label: string; detail: string } {
+  const t = getT()
   const c = canonTool(call.name)
   const i = call.input || {}
   if (call.name.startsWith('computer_')) {
     const op = call.name.slice('computer_'.length)
-    const label = op === 'screenshot' ? 'Screenshot' : prettify(op)
+    const label = op === 'screenshot' ? t('code.tool.screenshot') : prettify(op)
     const detail = str(i.text || i.prompt || i.description || (i.keys ? (Array.isArray(i.keys) ? i.keys.join('+') : str(i.keys)) : '') || (i.x != null ? Math.round(Number(i.x)) + ', ' + Math.round(Number(i.y)) : '') || str(i.path || i.file_path))
     return { label, detail }
   }
   if (call.name.startsWith('simulator_')) {
     const op = call.name.slice('simulator_'.length)
     const dev = str(i.device || i.deviceName || i.name || '')
-    const label = op === 'screenshot' ? 'Simulator screenshot' : 'Simulator · ' + prettify(op) + (dev ? ' ' + dev : '')
+    const label = op === 'screenshot' ? t('code.tool.simulatorScreenshot') : t('code.tool.simulatorLabel', { op: prettify(op) + (dev ? ' ' + dev : '') })
     const detail = str(i.appPath || i.path || i.bundleId || i.url || i.udid || dev)
     return { label, detail }
   }
   if (call.name.startsWith('browser_')) {
     const op = call.name.slice('browser_'.length)
-    const label = 'Browser ' + prettify(op)
+    const label = t('code.tool.browserLabel', { op: prettify(op) })
     const detail = str(i.url || i.selector || i.text || i.script || i.prompt || i.query || '')
     return { label, detail: clip(detail, 90) }
   }
@@ -95,39 +99,39 @@ function summaryOf(call: ToolCall, cwd?: string): { label: string; detail: strin
       const range = i.offset || i.limit ? ' (' + (i.offset ?? 1) + (i.limit ? '–' + (Number(i.offset ?? 1) + Number(i.limit)) : '+') + ')' : ''
       return { label: 'Read', detail: relPath(toolFilePath(call), cwd) + range }
     }
-    case 'Glob': return { label: 'Glob', detail: str(i.pattern) + (i.path ? ' in ' + relPath(str(i.path), cwd) : '') }
-    case 'Grep': return { label: 'Grep', detail: str(i.pattern) + (i.path ? ' in ' + relPath(str(i.path), cwd) : '') + (i.glob ? ' (' + str(i.glob) + ')' : '') }
+    case 'Glob': return { label: 'Glob', detail: str(i.pattern) + (i.path ? t('code.tool.inPath', { path: relPath(str(i.path), cwd) }) : '') }
+    case 'Grep': return { label: 'Grep', detail: str(i.pattern) + (i.path ? t('code.tool.inPath', { path: relPath(str(i.path), cwd) }) : '') + (i.glob ? ' (' + str(i.glob) + ')' : '') }
     case 'Edit': return { label: 'Edit', detail: relPath(toolFilePath(call), cwd) }
     case 'Write': return { label: 'Write', detail: relPath(toolFilePath(call), cwd) }
     case 'NotebookEdit': return { label: 'Notebook', detail: relPath(toolFilePath(call), cwd) + (i.edit_mode ? ' · ' + str(i.edit_mode) : '') }
     case 'WebFetch': return { label: 'Fetch', detail: str(i.url) }
     case 'WebSearch': return { label: 'Search', detail: str(i.query) }
-    case 'TodoWrite': return { label: 'Tasks', detail: 'Updated task list' + (Array.isArray(i.todos) ? ' (' + i.todos.length + ')' : '') }
-    case 'TaskCreate': return { label: 'Task', detail: 'Created: ' + str(i.subject) }
-    case 'TaskUpdate': return { label: 'Task', detail: 'Updated #' + str(i.taskId) + (i.status ? ' → ' + str(i.status) : '') }
-    case 'TaskGet': case 'TaskList': return { label: 'Task', detail: c === 'TaskGet' ? 'Looked up #' + str(i.taskId) : 'Listed tasks' }
+    case 'TodoWrite': return { label: 'Tasks', detail: t('code.tool.updatedTaskList') + (Array.isArray(i.todos) ? ' (' + i.todos.length + ')' : '') }
+    case 'TaskCreate': return { label: 'Task', detail: t('code.tool.created', { subject: str(i.subject) }) }
+    case 'TaskUpdate': return { label: 'Task', detail: t('code.tool.updatedTask', { id: str(i.taskId) }) + (i.status ? ' → ' + str(i.status) : '') }
+    case 'TaskGet': case 'TaskList': return { label: 'Task', detail: c === 'TaskGet' ? t('code.tool.lookedUp', { id: str(i.taskId) }) : t('code.tool.listedTasks') }
     case 'TaskStop': return { label: 'Stop', detail: str(i.task_id ?? i.shell_id) }
     case 'Skill': return { label: 'Skill', detail: str(i.skill) + (i.args ? ' ' + str(i.args) : '') }
-    case 'AskUserQuestion': return { label: 'Question', detail: Array.isArray(i.questions) ? i.questions.length + (i.questions.length === 1 ? ' question' : ' questions') + ' for you' : 'Asked you' }
-    case 'EnterPlanMode': return { label: 'Plan mode', detail: 'Entered plan mode' }
-    case 'ExitPlanMode': return { label: 'Plan mode', detail: 'Presented a plan' }
-    case 'SendMessage': return { label: 'Message', detail: 'to ' + str(i.to) + ': ' + clip(str(i.message), 80) }
+    case 'AskUserQuestion': return { label: 'Question', detail: Array.isArray(i.questions) ? (i.questions.length === 1 ? t('code.tool.questionOne', { count: i.questions.length }) : t('code.tool.questionsMany', { count: i.questions.length })) : t('code.tool.askedYou') }
+    case 'EnterPlanMode': return { label: 'Plan mode', detail: t('code.tool.enteredPlanMode') }
+    case 'ExitPlanMode': return { label: 'Plan mode', detail: t('code.tool.presentedPlan') }
+    case 'SendMessage': return { label: 'Message', detail: t('code.tool.messageTo', { to: str(i.to), message: clip(str(i.message), 80) }) }
     case 'Monitor': return { label: 'Monitor', detail: str(i.description || i.command) }
-    case 'ListAgents': return { label: 'Agents', detail: Array.isArray(i.types) ? i.types.join(', ') : 'Listed subagents' }
+    case 'ListAgents': return { label: 'Agents', detail: Array.isArray(i.types) ? i.types.join(', ') : t('code.tool.listedSubagents') }
     case 'PushNotification': return { label: 'Notify', detail: str(i.title || i.message || i.body) }
     case 'LSP': return { label: 'LSP', detail: str(i.operation || i.method || '') + (toolFilePath(call) ? ' ' + relPath(toolFilePath(call), cwd) : '') + (i.line ? ':' + str(i.line) : '') }
-    case 'SimulatorList': return { label: 'Simulator · List devices', detail: str(i.runtime || '') }
-    case 'SimulatorBoot': return { label: 'Simulator · Boot ' + (str(i.device || i.deviceName || i.name) || 'device'), detail: str(i.udid || '') }
-    case 'SimulatorShutdown': return { label: 'Simulator · Shutdown', detail: str(i.udid || str(i.device || i.deviceName || '')) }
-    case 'SimulatorErase': return { label: 'Simulator · Erase', detail: str(i.udid || '') }
-    case 'SimulatorInstall': return { label: 'Simulator · Install app', detail: str(i.appPath || i.path || '') }
-    case 'SimulatorLaunch': return { label: 'Simulator · Launch app', detail: str(i.bundleId || i.bundle_id || '') }
-    case 'SimulatorScreenshot': return { label: 'Simulator screenshot', detail: str(i.udid || '') }
-    case 'SimulatorOpenUrl': return { label: 'Simulator · Open URL', detail: str(i.url || '') }
+    case 'SimulatorList': return { label: t('code.tool.simListDevices'), detail: str(i.runtime || '') }
+    case 'SimulatorBoot': return { label: t('code.tool.simBoot', { device: str(i.device || i.deviceName || i.name) || t('code.tool.device') }), detail: str(i.udid || '') }
+    case 'SimulatorShutdown': return { label: t('code.tool.simShutdown'), detail: str(i.udid || str(i.device || i.deviceName || '')) }
+    case 'SimulatorErase': return { label: t('code.tool.simErase'), detail: str(i.udid || '') }
+    case 'SimulatorInstall': return { label: t('code.tool.simInstall'), detail: str(i.appPath || i.path || '') }
+    case 'SimulatorLaunch': return { label: t('code.tool.simLaunch'), detail: str(i.bundleId || i.bundle_id || '') }
+    case 'SimulatorScreenshot': return { label: t('code.tool.simulatorScreenshot'), detail: str(i.udid || '') }
+    case 'SimulatorOpenUrl': return { label: t('code.tool.simOpenUrl'), detail: str(i.url || '') }
     case 'Workflow': {
       const name = str(i.name || i.title || i.description || '')
       const phases = (call.output || '').match(/phase/gi)?.length
-      return { label: 'Workflow', detail: (name || 'Ran a workflow') + (phases ? ' · ' + phases + ' phases' : '') }
+      return { label: 'Workflow', detail: (name || t('code.tool.ranWorkflow')) + (phases ? t('code.tool.phases', { count: phases }) : '') }
     }
     default: {
       if (call.name.startsWith('mcp__')) {
@@ -163,13 +167,15 @@ const flat = (c: { add: number; del: number }) => ({ add: c.add, del: c.del })
 
 export function StatusGlyph({ status }: { status: ToolCall['status'] }) {
   if (status === 'running' || status === 'pending') return <Spinner size={13} />
-  if (status === 'awaiting') return <span className="cd-tl-await" title="Waiting for your approval">Waiting</span>
-  if (status === 'error') return <X size={14} className="cd-st-err" aria-label="Failed" />
-  if (status === 'denied') return <span className="cd-tl-denied"><Ban size={12} /> Denied</span>
-  return <Check size={14} className="cd-st-ok" aria-label="Done" />
+  const t = getT()
+  if (status === 'awaiting') return <span className="cd-tl-await" title={t('code.tool.waitingApproval')}>{t('code.tool.waiting')}</span>
+  if (status === 'error') return <X size={14} className="cd-st-err" aria-label={t('code.tool.failed')} />
+  if (status === 'denied') return <span className="cd-tl-denied"><Ban size={12} /> {t('code.tool.denied')}</span>
+  return <Check size={14} className="cd-st-ok" aria-label={t('code.tool.done')} />
 }
 
 export function ToolLine({ call, cwd, view = 'normal', compact, onOpenPreview }: { call: ToolCall; cwd?: string; view?: ViewLevel; compact?: boolean; onOpenPreview?: (path: string) => void }) {
+  const t = useT()
   const c = canonTool(call.name)
   // Mods may redraw this row's input/output (e.g. screen-share masking) via ui.render ToolUse.
   const settled = call.status === 'done' || call.status === 'error' || call.status === 'denied'
@@ -223,7 +229,7 @@ export function ToolLine({ call, cwd, view = 'normal', compact, onOpenPreview }:
               <div className="cd-edit-path" title={filePath}>
                 <span className="nb-truncate">{relPath(filePath, cwd)}</span>
                 {onOpenPreview && filePath && isHtmlPath(filePath) && (
-                  <IconButton label="Open preview" icon={<Eye size={13} />} onClick={() => onOpenPreview(filePath)} />
+                  <IconButton label={t('code.tool.openPreview')} icon={<Eye size={13} />} onClick={() => onOpenPreview(filePath)} />
                 )}
               </div>
               <DiffLines lines={edit.lines} max={160} />
@@ -236,7 +242,7 @@ export function ToolLine({ call, cwd, view = 'normal', compact, onOpenPreview }:
             <InputPreview call={shownCall} />
           )}
           {out && (!edit || call.status === 'error' || call.status === 'denied') && <Output text={out} className={call.status === 'error' ? 'is-error' : ''} defaultAll={view === 'verbose' && out.length < 6000} />}
-          {call.status === 'running' && !out && <div className="cd-muted-line">Running…</div>}
+          {call.status === 'running' && !out && <div className="cd-muted-line">{t('code.tool.running')}</div>}
         </div>
       )}
     </div>

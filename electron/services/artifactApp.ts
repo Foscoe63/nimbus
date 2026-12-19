@@ -62,7 +62,7 @@ export function uninstallArtifactApp(artifactId: string, home: string = os.homed
   return true
 }
 
-export function installArtifactApp(input: { id: string; title: string; entry: string; standalone?: boolean; capabilities?: ArtifactAppCapabilities }, home: string = os.homedir()): ArtifactAppRecord {
+export function installArtifactApp(input: { id: string; title: string; entry: string; standalone?: boolean; capabilities?: ArtifactAppCapabilities; html?: string }, home: string = os.homedir()): ArtifactAppRecord {
   if (!input || !input.id) throw new Error('Artifact id is required')
   if (!fs.existsSync(input.entry)) throw new Error('Artifact entry file is missing: ' + input.entry)
   const dir = artifactAppsDir(home)
@@ -99,7 +99,8 @@ export function installArtifactApp(input: { id: string; title: string; entry: st
   fs.writeFileSync(path.join(contents, 'Info.plist'), plist, 'utf8')
   const url = 'nimbus://artifact?id=' + encodeURIComponent(input.id)
   const launcherPath = path.join(macos, 'launcher')
-  fs.copyFileSync(input.entry, path.join(resources, 'artifact.html'))
+  if (typeof input.html === 'string' && input.html) fs.writeFileSync(path.join(resources, 'artifact.html'), input.html, 'utf8')
+  else fs.copyFileSync(input.entry, path.join(resources, 'artifact.html'))
   fs.writeFileSync(path.join(resources, 'artifact-app.json'), JSON.stringify({ notifications: true, tray: true, floating: false, ...(input.capabilities || {}) }, null, 2), 'utf8')
   let standalone = false
   if (input.standalone === true) {

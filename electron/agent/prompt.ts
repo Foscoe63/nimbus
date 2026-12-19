@@ -89,7 +89,7 @@ export function artifactInstructions(inst: AgentInstance): string {
     '- Do not use artifacts for short answers, snippets the user asked to see inline, or content that belongs in project files (use files/tools instead).',
     '- To revise an artifact, re-emit the whole block with the SAME identifier and the newer complete content — the app shows it as the next version. Never emit old_str/new_str patches for inline artifacts.'
   ]
-  if (caps.charts !== false) lines.push('- For charts and diagrams, prefer an interactive text/html artifact (e.g. Chart.js via CDN) or application/vnd.ant.mermaid for flow/architecture diagrams.')
+  if (caps.charts !== false) lines.push('- For charts and diagrams, prefer an interactive text/html artifact using the preloaded offline libraries window.Chart (Chart.js), window.Grid (Grid.js) and window.mermaid — no CDN/external scripts — or application/vnd.ant.mermaid for flow/architecture diagrams. Fonts Inter, JetBrains Mono and Source Serif 4 are bundled offline.')
   if (caps.createFiles !== false) lines.push('- Artifacts can be downloaded by the user (docs, sheets, decks, PDFs, reports): when they ask for a downloadable file, make the closest artifact type (text/markdown for documents) and mention they can download it from the artifact window.')
   return lines.join('\n')
 }

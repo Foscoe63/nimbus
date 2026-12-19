@@ -13,13 +13,15 @@ import { Scheduler } from '../agent/scheduler'
 import { copySkillFolder, createSkillFile, discoverSkills, ensureBuiltinSkills, isInsideSkillsRoot, readSkill } from '../agent/skills'
 import { listModels } from '../providers/registry'
 import { updateConfig } from './appConfig'
-import { sendToMain } from './windows'
+import { broadcast, sendToMain } from './windows'
 import { notify } from './notify'
 import { setActiveRuns } from './power'
 import { ElectronBrowserDriver, capturePrimaryScreen } from './browserDriver'
 import { electronComputerDriver } from './computer'
 import { simulatorDriver } from './simulator'
 import { artifactsDir } from './artifacts'
+import { windowLayoutDriver } from './windowLayout'
+import { resolveConnectorConfig } from './connectors'
 import { routinesHost } from './routines'
 import { googleCreds, loadGoogleTokens, saveGoogleTokens } from './google'
 import { postBuddy } from './buddy'
@@ -31,6 +33,7 @@ import { memoryIndexAsInstruction, readMemoryFiles, writeMemoryFile } from '../a
 import { log } from './log'
 
 export const mcpManager = new McpManager()
+mcpManager.connectorResolver = resolveConnectorConfig
 
 export function skillDirs(): string[] {
   return [
@@ -223,6 +226,7 @@ export const scheduler: Scheduler = new Scheduler({
 
 function makeBrowserDriver(): ElectronBrowserDriver { return new ElectronBrowserDriver() }
 ;(globalThis as any).__nimbusMakeBrowser = makeBrowserDriver
+;(globalThis as any).__nimbusShowBrowser = (url: string) => { try { broadcast('browser:open-url', String(url || '')) } catch { /* no window */ } }
 
 export function toolOutputsDir(): string {
   return path.join(app.getPath('userData'), 'tool-outputs')
@@ -254,15 +258,20 @@ export const agentHost: AgentHost = new AgentHost({
   browser: undefined,
   captureScreen: capturePrimaryScreen,
   computer: electronComputerDriver,
+  layout: windowLayoutDriver,
   simulator: simulatorDriver,
   artifactsDir: () => artifactsDir(),
   searchChats: (query: string, excludeConversationId?: string): string => {
     const words = query.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 3)
     if (!words.length) return ''
     const scored: Array<{ score: number; text: string; title: string }> = []
+    let scanned = 0
+    const MAX_SCAN = 20000
     for (const c of getConversationsSync()) {
+      if (scanned >= MAX_SCAN) break
       if (c.id === excludeConversationId || c.ephemeral) continue
       for (const m of c.messages || []) {
+        if (++scanned > MAX_SCAN) break
         if (m.role !== 'user' && m.role !== 'assistant') continue
         const body = (m.content || '').trim()
         if (!body) continue

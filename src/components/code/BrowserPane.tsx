@@ -3,6 +3,8 @@ import { ArrowLeft, ArrowRight, Copy, ExternalLink, Globe, MoreHorizontal, Rotat
 import { EmptyState, IconButton, Menu, Spinner } from '../common'
 import { api } from '../../lib/api'
 import { copyText } from './util'
+import { useT } from '../../lib/i18n/useT'
+import { getT } from '../../lib/i18n'
 
 export function normalizeUrl(input: string): string {
   const t = input.trim()
@@ -15,6 +17,7 @@ export function normalizeUrl(input: string): string {
 }
 
 export function BrowserPane({ tabId, initialUrl, partition, active, onMeta }: { tabId: string; initialUrl?: string; partition: string; active: boolean; onMeta(m: { url?: string; title?: string }): void }) {
+  const t = useT()
   const wv = useRef<any>(null)
   const ready = useRef(false)
   const [started, setStarted] = useState(!!initialUrl)
@@ -37,7 +40,7 @@ export function BrowserPane({ tabId, initialUrl, partition, active, onMeta }: { 
       'did-navigate': (e: any) => { setShown(e.url); setUrl(e.url); onMeta({ url: e.url }); upd() },
       'did-navigate-in-page': (e: any) => { if (e.isMainFrame) { setShown(e.url); setUrl(e.url); onMeta({ url: e.url }); upd() } },
       'page-title-updated': (e: any) => onMeta({ title: e.title }),
-      'did-fail-load': (e: any) => { if (e.errorCode !== -3 && e.isMainFrame) setFail(e.errorDescription || 'Could not load the page') }
+      'did-fail-load': (e: any) => { if (e.errorCode !== -3 && e.isMainFrame) setFail(e.errorDescription || getT()('code.browser.loadFailed')) }
     } as Record<string, (e: any) => void>
     for (const [k, f] of Object.entries(on)) el.addEventListener(k, f)
     return () => { for (const [k, f] of Object.entries(on)) el.removeEventListener(k, f) }
@@ -58,14 +61,14 @@ export function BrowserPane({ tabId, initialUrl, partition, active, onMeta }: { 
   return (
     <div className="cd-pane-body cd-browser">
       <div className="cd-urlbar">
-        <IconButton label="Back" icon={<ArrowLeft size={15} />} disabled={!nav.back} onClick={() => wv.current?.goBack()} />
-        <IconButton label="Forward" icon={<ArrowRight size={15} />} disabled={!nav.fwd} onClick={() => wv.current?.goForward()} />
-        <IconButton label={loading ? 'Stop' : 'Reload'} icon={loading ? <X size={15} /> : <RotateCw size={15} />} disabled={!started} onClick={() => (loading ? wv.current?.stop() : wv.current?.reload())} />
+        <IconButton label={t('code.browser.back')} icon={<ArrowLeft size={15} />} disabled={!nav.back} onClick={() => wv.current?.goBack()} />
+        <IconButton label={t('code.browser.forward')} icon={<ArrowRight size={15} />} disabled={!nav.fwd} onClick={() => wv.current?.goForward()} />
+        <IconButton label={loading ? t('code.browser.stop') : t('code.browser.reload')} icon={loading ? <X size={15} /> : <RotateCw size={15} />} disabled={!started} onClick={() => (loading ? wv.current?.stop() : wv.current?.reload())} />
         <input
           className="cd-url"
           value={url}
-          placeholder="Type a URL"
-          aria-label="Address"
+          placeholder={t('code.browser.urlPlaceholder')}
+          aria-label={t('code.browser.addressAria')}
           spellCheck={false}
           autoFocus={active && !started}
           onChange={(e) => setUrl(e.target.value)}
@@ -76,18 +79,18 @@ export function BrowserPane({ tabId, initialUrl, partition, active, onMeta }: { 
         <Menu
           placement="bottom-end"
           items={[
-            { id: 'ext', label: 'Open in default browser', icon: <ExternalLink size={14} />, disabled: !shown, onSelect: () => void api.openExternal(shown) },
-            { id: 'copy', label: 'Copy URL', icon: <Copy size={14} />, disabled: !shown, onSelect: () => copyText(shown) },
-            { id: 'dev', label: 'Open developer tools', icon: <Wrench size={14} />, disabled: !started, onSelect: () => { try { wv.current?.openDevTools() } catch { /* ignore */ } } }
+            { id: 'ext', label: t('code.browser.openDefault'), icon: <ExternalLink size={14} />, disabled: !shown, onSelect: () => void api.openExternal(shown) },
+            { id: 'copy', label: t('code.browser.copyUrl'), icon: <Copy size={14} />, disabled: !shown, onSelect: () => copyText(shown) },
+            { id: 'dev', label: t('code.browser.devTools'), icon: <Wrench size={14} />, disabled: !started, onSelect: () => { try { wv.current?.openDevTools() } catch { /* ignore */ } } }
           ]}
-          trigger={(t) => <IconButton label="More" icon={<MoreHorizontal size={15} />} {...t} />}
+          trigger={(tp) => <IconButton label={t('code.browser.more')} icon={<MoreHorizontal size={15} />} {...tp} />}
         />
       </div>
       <div className="cd-webview-wrap">
-        {!started && <EmptyState compact icon={<Globe size={22} />} title="New tab" description="Enter a URL above, or search the web." />}
+        {!started && <EmptyState compact icon={<Globe size={22} />} title={t('code.browser.newTab')} description={t('code.browser.newTabDesc')} />}
         {started && createElement('webview', { ref: wv, className: 'cd-webview', src: src || 'about:blank', partition, key: tabId })}
         {fail && started && (
-          <div className="cd-webview-fail"><EmptyState compact title="Couldn’t load this page" description={fail} /></div>
+          <div className="cd-webview-fail"><EmptyState compact title={t('code.browser.pageLoadFailed')} description={fail} /></div>
         )}
       </div>
     </div>

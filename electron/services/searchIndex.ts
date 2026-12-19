@@ -3,6 +3,7 @@ import { app } from 'electron'
 import path from 'path'
 import fs from 'fs'
 import type { Conversation } from '../../shared/types'
+import { WorkerPool } from './workerPool'
 
 interface Db { exec(sql: string): void; prepare(sql: string): { run(...a: unknown[]): unknown; all(...a: unknown[]): unknown[]; get(...a: unknown[]): unknown }; close(): void }
 let db: Db | null = null
@@ -31,7 +32,18 @@ function open(): Db | null {
 }
 
 function bodyOf(c: Conversation): string {
-  return (c.messages || []).map((m) => (m.role === 'user' || m.role === 'assistant') ? (m.content || '') : '').filter(Boolean).join('\n').slice(0, 60000)
+  // Same content as map/filter/join('\n').slice(0, 60000), but stops accumulating once the cap is reached.
+  const MAX = 60000
+  let out = ''
+  for (const m of c.messages || []) {
+    if (m.role !== 'user' && m.role !== 'assistant') continue
+    const content = m.content || ''
+    if (!content) continue
+    if (out.length >= MAX) break
+    if (out.length) out += '\n'
+    out += content.slice(0, Math.max(0, MAX - out.length))
+  }
+  return out.slice(0, MAX)
 }
 
 export function indexConversation(c: Conversation): void {
@@ -75,6 +87,51 @@ export function searchConversationsFts(query: string, limit = 20): Array<{ id: s
     return rows.map((r) => { const i = String(r.body || '').toLowerCase().indexOf(q.toLowerCase()); return { id: String(r.id), title: String(r.title || ''), snippet: i >= 0 ? String(r.body).slice(Math.max(0, i - 40), i + 100).replace(/\s+/g, ' ').trim() : '' } })
   } catch { return [] }
 }
+
+// ---------------------------------------------------------------- worker-backed async API (main-thread offload)
+const searchPool = new WorkerPool('search.cjs', { size: 1, timeoutMs: 60000 })
+let searchWorkerUnavailable = false
+
+function searchDbPath(): string {
+  return path.join(app.getPath('userData'), 'nimbus-search.sqlite')
+}
+
+async function viaSearchWorker<T>(type: string, payload: Record<string, unknown>, fallback: () => T): Promise<T> {
+  if (searchWorkerUnavailable) return fallback()
+  try {
+    return await searchPool.request<T>(type, { ...payload, dbPath: searchDbPath() })
+  } catch (e) {
+    const code = (e as { code?: string }).code
+    if (code === 'WORKER_NOT_FOUND') { searchWorkerUnavailable = true; return fallback() }
+    if (code === 'WORKER_HANDLER_ERROR') throw e
+    // crash/timeout: worker restarts on the next request; serve this call from the direct path
+    return fallback()
+  }
+}
+
+export async function indexConversationAsync(c: Conversation): Promise<void> {
+  if (c.ephemeral) return
+  await viaSearchWorker('indexConversation', { id: c.id, title: c.title || '', body: bodyOf(c), ephemeral: false }, () => { indexConversation(c) })
+}
+
+export async function removeConversationFromIndexAsync(id: string): Promise<void> {
+  await viaSearchWorker('removeConversation', { id }, () => { removeConversationFromIndex(id) })
+}
+
+export async function rebuildConversationIndexAsync(list: Conversation[]): Promise<void> {
+  const items = list.filter((c) => c && !c.ephemeral).map((c) => ({ id: c.id, title: c.title || '', body: bodyOf(c) }))
+  await viaSearchWorker('rebuildIndex', { items }, () => { rebuildConversationIndex(list) })
+}
+
+export async function searchConversationsFtsAsync(query: string, limit = 20): Promise<Array<{ id: string; title: string; snippet: string }>> {
+  return viaSearchWorker('searchConversationsFts', { query, limit }, () => searchConversationsFts(query, limit))
+}
+
+export async function searchFileContentsAsync(root: string, query: string, limit = 50): Promise<Array<{ path: string; line: number; text: string }>> {
+  return viaSearchWorker('searchFileContents', { root, query, limit }, () => searchFileContents(root, query, limit))
+}
+
+// ---------------------------------------------------------------- direct/sync implementations (fallback + tests)
 
 export function searchFileContents(root: string, query: string, limit = 50): Array<{ path: string; line: number; text: string }> {
   const q = String(query || '').trim().toLowerCase()

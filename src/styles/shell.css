@@ -462,6 +462,7 @@ html.is-quick, html.is-quick body { background: transparent; }
 .cd-toolgroup-head:hover .cd-toolgroup-caret, .cd-toolgroup-head:focus-visible .cd-toolgroup-caret { opacity: 1; }
 .cd-toolgroup-body { padding-left: 10px; }
 .ch-empty-chat { padding: 40px 0; text-align: center; color: var(--c-muted); font-size: var(--fs-md); }
+.ch-divider { display: flex; align-items: center; justify-content: center; gap: 7px; padding: 8px 0; color: var(--c-faint); font-size: var(--fs-sm); }
 .ch-empty-artifact { display: flex; flex-direction: column; gap: 10px; min-height: 60vh; }
 .ch-empty-artifact-head { display: flex; align-items: center; gap: 8px; }
 .ch-empty-artifact-frame { flex: 1; width: 100%; min-height: 420px; border: 1px solid var(--c-border); border-radius: 12px; background: #fff; }

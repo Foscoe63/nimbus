@@ -1,18 +1,20 @@
 import { forwardRef, useImperativeHandle, useRef } from 'react'
 import { ArrowDown, Ghost, MessageCircle } from 'lucide-react'
 import { IconButton, Menu, greetingFor, type MenuItem } from '../common'
-import type { AppConfig, Attachment, Conversation, Effort, PermissionMode, Project } from '../../lib/types'
+import type { AppConfig, Attachment, Conversation, Effort, PermissionMode, Project, SkillInfo } from '../../lib/types'
 import { PageHeader } from '../shell/PageHeader'
 import { suggestionPrompts } from '../shell/exploreData'
 import { Composer, type ComposerHandle } from './Composer'
 import { ModBand, ModStatusLine } from '../mods/ModsChrome'
 import { ModelPicker, PermissionPicker, ProjectPicker } from './Pickers'
 import { NimbusMark } from './NimbusMark'
+import { useT } from '../../lib/i18n/useT'
 
 export interface ChatHomeProps {
   config: AppConfig
   projects: Project[]
   models: Record<string, string[]>
+  skills: SkillInfo[]
   loadingModels: boolean
   providerId: string
   model: string
@@ -40,6 +42,7 @@ export interface ChatHomeProps {
 
 /** New-chat screen: greeting, big composer, project / model / permission pickers, Recents. */
 export const ChatHome = forwardRef<ComposerHandle, ChatHomeProps>(function ChatHome(p, ref) {
+  const t = useT()
   const inner = useRef<ComposerHandle>(null)
   useImperativeHandle(ref, () => ({
     focus: () => inner.current?.focus(),
@@ -56,14 +59,14 @@ export const ChatHome = forwardRef<ComposerHandle, ChatHomeProps>(function ChatH
     icon: <MessageCircle size={15} />,
     onSelect: () => p.onOpenConversation(c.id)
   }))
-  if (recentItems.length) recentItems.push({ id: 'sep', type: 'separator' }, { id: 'all', label: 'Show all', onSelect: p.onShowAll })
+  if (recentItems.length) recentItems.push({ id: 'sep', type: 'separator' }, { id: 'all', label: t('chat.home.showAll'), onSelect: p.onShowAll })
 
   return (
     <div className="ch-home">
       <PageHeader
         right={
           <IconButton
-            label={incognito ? 'Incognito on: chats are not saved' : 'Incognito chat (do not save history)'}
+            label={incognito ? t('chat.home.incognitoOn') : t('chat.home.incognitoOff')}
             icon={<Ghost size={17} />}
             active={incognito}
             size="md"
@@ -80,14 +83,15 @@ export const ChatHome = forwardRef<ComposerHandle, ChatHomeProps>(function ChatH
             {name && <span data-sensitive>{name}</span>}
           </span>
         </h1>
-        {incognito && <div className="ch-incognito">Incognito: chats are not saved on this Mac.</div>}
+        {incognito && <div className="ch-incognito">{t('chat.home.incognitoNotice')}</div>}
         <div className="ch-home-box">
           <ModBand />
           <Composer
             ref={inner}
             variant="home"
-            placeholder="How can I help you today?"
+            placeholder={t('chat.home.placeholder')}
             config={p.config}
+            skills={p.skills}
             seedText={p.seed?.text}
             seedKey={p.seed?.nonce}
             autoFocus
@@ -122,7 +126,7 @@ export const ChatHome = forwardRef<ComposerHandle, ChatHomeProps>(function ChatH
             <PermissionPicker value={p.permissionMode} onChange={p.onPermission} />
           </div>
           {suggestions.length > 0 && (
-            <div className="ch-suggest" role="list" aria-label="Prompt suggestions">
+            <div className="ch-suggest" role="list" aria-label={t('chat.home.suggestionsAria')}>
               {suggestions.map((s) => (
                 <button
                   key={s.title}
@@ -143,12 +147,12 @@ export const ChatHome = forwardRef<ComposerHandle, ChatHomeProps>(function ChatH
           placement="top"
           minWidth={280}
           items={recentItems}
-          emptyText="No chats yet."
+          emptyText={t('chat.home.noChats')}
           disabled={!recentItems.length}
-          trigger={(t) => (
-            <button type="button" className="ch-recents-btn" {...t} disabled={!recentItems.length}>
+          trigger={(tp) => (
+            <button type="button" className="ch-recents-btn" {...tp} disabled={!recentItems.length}>
               <span className="ch-recents-thumb" aria-hidden="true"><i /><i /><i /></span>
-              Recents
+              {t('chat.home.recents')}
               <ArrowDown size={14} />
             </button>
           )}

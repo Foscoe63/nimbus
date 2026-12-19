@@ -3,6 +3,7 @@ import { promises as fs, readFileSync, unlinkSync } from 'fs'
 import path from 'path'
 import { DEFAULT_CONFIG, mergeConfig } from '../shared/defaults'
 import type { AppConfig, Conversation, Project, ProviderConfig } from '../shared/types'
+import { ConversationFiles, readConversationSyncFromDisk, wipeConversationFilesSync } from './services/convFiles'
 
 export type { AppConfig, Conversation, Project, ProviderConfig }
 
@@ -73,7 +74,8 @@ function needsSecretMigration(cfg: AppConfig): boolean {
 
 let persist = true
 let cfgCache: AppConfig | null = null
-let convosCache: Conversation[] | null = null
+let convFiles: ConversationFiles | null = null
+let convFilesDir = ''
 let projectsCache: Project[] | null = null
 
 /** Config always lives in userData (it holds the storage-folder setting itself). */
@@ -85,11 +87,29 @@ export function dataDir(): string {
   const dir = cfgCache && cfgCache.desktop && cfgCache.desktop.storageFolder
   return dir ? dir : app.getPath('userData')
 }
-function convoPath(): string {
-  return path.join(dataDir(), 'nimbus-conversations.json')
-}
 function projectsPath(): string {
   return path.join(dataDir(), 'nimbus-projects.json')
+}
+/** Conversation storage is per-session files in <dataDir>/conversations + <dataDir>/conversations-index.json. */
+function getConvFiles(): ConversationFiles {
+  const dir = dataDir()
+  const ud = app.getPath('userData')
+  if (!convFiles || convFilesDir !== dir) {
+    const prev = convFiles
+    convFiles = new ConversationFiles({
+      dir,
+      fallbackLegacyPath: path.resolve(dir) !== path.resolve(ud) ? path.join(ud, 'nimbus-conversations.json') : undefined
+    })
+    if (prev) convFiles.seed(prev.peek())
+    convFilesDir = dir
+  }
+  return convFiles
+}
+export function conversationsDir(): string {
+  return path.join(dataDir(), 'conversations')
+}
+export function conversationsIndexPath(): string {
+  return path.join(dataDir(), 'conversations-index.json')
 }
 
 export async function loadConfig(): Promise<AppConfig> {
@@ -124,16 +144,17 @@ export function getConfigSync(): AppConfig {
   return cfgCache || mergeConfig({})
 }
 
-// When chat history saving is off, erase the on-disk history at quit.
+// When chat history saving is off, erase the on-disk history at quit (legacy file, per-session dir, index).
 export function wipeConversationsIfEphemeral(): void {
   if (persist) return
-  for (const p of [convoPath(), projectsPath()]) {
-    try {
-      unlinkSync(p)
-    } catch {
-      /* nothing to wipe */
-    }
+  const dirs = new Set([dataDir(), app.getPath('userData')])
+  for (const d of dirs) wipeConversationFilesSync(d)
+  try {
+    unlinkSync(projectsPath())
+  } catch {
+    /* nothing to wipe */
   }
+  if (convFiles) convFiles.seed([])
 }
 
 async function readJsonList<T>(p: string): Promise<T[]> {
@@ -159,43 +180,35 @@ async function readListWithFallback<T>(primary: string, fallbackName: string): P
 }
 
 export async function loadConversations(): Promise<Conversation[]> {
-  if (!convosCache) convosCache = await readListWithFallback<Conversation>(convoPath(), 'nimbus-conversations.json')
-  return convosCache
+  return getConvFiles().load({ write: persist })
 }
 /** The in-memory conversation list (kept current by every upsert, even when history-saving is off and nothing reaches disk). */
 export function getConversationsSync(): Conversation[] {
-  return convosCache || []
+  return convFiles?.peek() || []
+}
+/** Synchronous conversation lookup that also works before loadConversations() (reads the per-session file / index / legacy fallback). */
+export function readConversationSync(id: string): Conversation | null {
+  const cf = getConvFiles()
+  const cached = cf.peek()
+  if (cached && cached.length) return cached.find((c) => c.id === id) || null
+  const base = dataDir()
+  const found = readConversationSyncFromDisk(base, id)
+  if (found) return found
+  const ud = app.getPath('userData')
+  if (path.resolve(base) !== path.resolve(ud)) return readConversationSyncFromDisk(ud, id)
+  return null
 }
 export async function saveConversations(list: Conversation[]): Promise<void> {
-  convosCache = list
-  if (persist) { await fs.mkdir(path.dirname(convoPath()), { recursive: true }); await backupFile(convoPath()); await writeJsonAtomic(convoPath(), list.filter((c) => !c.ephemeral)) }
+  await getConvFiles().saveAll(list, { write: persist })
 }
 export async function upsertConversation(conv: Conversation): Promise<Conversation[]> {
-  const list = await loadConversations()
-  const idx = list.findIndex((c) => c.id === conv.id)
-  if (idx >= 0) {
-    // Safety net: an empty-messages write must never clobber a stored non-empty
-    // conversation (observed 2026-12-15: a stale empty in-memory conv was
-    // persisted over a full transcript). Keep the stored messages.
-    const stored = list[idx]
-    if ((!conv.messages || conv.messages.length === 0) && stored.messages && stored.messages.length > 0) {
-      conv = { ...conv, messages: stored.messages }
-    }
-    list[idx] = conv
-  }
-  else list.push(conv)
-  list.sort((a, b) => b.updatedAt - a.updatedAt)
-  await saveConversations(list)
-  return list
+  return getConvFiles().upsert(conv, { write: persist })
 }
 export async function deleteConversation(id: string): Promise<Conversation[]> {
-  const next = (await loadConversations()).filter((c) => c.id !== id)
-  await saveConversations(next)
-  return next
+  return getConvFiles().remove(id, { write: persist })
 }
 export async function clearConversations(): Promise<Conversation[]> {
-  await saveConversations([])
-  return []
+  return getConvFiles().clear({ write: persist })
 }
 
 export async function loadProjects(): Promise<Project[]> {

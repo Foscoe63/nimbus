@@ -4,12 +4,13 @@ import { Button, IconButton, Menu, Tooltip, type MenuItem } from '../common'
 import { api } from '../../lib/api'
 import type { AppConfig, Attachment, Effort, PermissionMode, SkillInfo } from '../../lib/types'
 import { ModelPicker, PermissionPicker } from './Pickers'
-import { filterCommands, type SlashCommand } from './slash'
+import { filterCommands, resolveSlashCommand, slashQuery, type SlashCommand } from './slash'
 import type { QueuedMessage } from './useAgentRun'
 import { basename, fmtTokens, readAsDataURL, readAsText } from './util'
 import { MicButton } from '../chat/MicButton'
 import { SkillPresetPicker } from '../chat/SkillPresetPicker'
 import { appendDictation } from '../../lib/voice'
+import { useT } from '../../lib/i18n/useT'
 
 export interface ComposerHandle {
   focus(): void
@@ -41,7 +42,7 @@ export interface ComposerProps {
   onStop(): void
   commands: SlashCommand[]
   skills: SkillInfo[]
-  onSkill(name: string, args: string): void
+  onSkill(name: string, args: string, attachments?: Attachment[]): void
   onOpenSettings(page?: string): void
   placeholder: string
   disabled?: boolean
@@ -57,6 +58,7 @@ export interface ComposerProps {
 const MAX_TEXT = 1_000_000
 
 export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Composer(p, ref) {
+  const tr = useT()
   const [text, setText] = useState('')
   const [atts, setAtts] = useState<Attachment[]>([])
   const [menuIdx, setMenuIdx] = useState(0)
@@ -96,14 +98,14 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
 
   // ---- slash menu ----
   const allCmds = useMemo(() => {
-    const names = new Set(p.commands.map((c) => c.name))
-    const skillCmds: SlashCommand[] = p.skills.filter((s) => s.enabled && !names.has(s.name)).map((s) => ({ name: s.name, description: s.description || 'Run this skill', arg: 'arguments', skill: true, run: () => undefined }))
+    const names = new Set(p.commands.map((c) => c.name.toLowerCase()))
+    const skillCmds: SlashCommand[] = p.skills.filter((s) => s.enabled && !names.has(s.name.toLowerCase())).map((s) => ({ name: s.name, description: s.description || tr('code.composer.runSkill'), arg: tr('code.composer.arguments'), skill: true, run: () => undefined }))
     return [...p.commands, ...skillCmds]
-  }, [p.commands, p.skills])
-  const m = /^\s*\/([\w:.-]*)$/.exec(text)
-  const matches = useMemo(() => (m ? filterCommands(allCmds, m[1]) : []), [allCmds, m ? m[1] : null]) // eslint-disable-line react-hooks/exhaustive-deps
-  const slashOpen = !!m && !slashClosed && matches.length > 0
-  useEffect(() => { setMenuIdx(0); setSlashClosed(false) }, [m ? m[1] : null]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [p.commands, p.skills, tr])
+  const q = slashQuery(text)
+  const matches = useMemo(() => (q === undefined ? [] : filterCommands(allCmds, q)), [allCmds, q])
+  const slashOpen = q !== undefined && !slashClosed && matches.length > 0
+  useEffect(() => { setMenuIdx(0); setSlashClosed(false) }, [q])
   useEffect(() => {
     if (!slashOpen) return
     document.querySelector('.cd-slash-item.is-active')?.scrollIntoView({ block: 'nearest' })
@@ -112,7 +114,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const runCommand = (cmd: SlashCommand, arg: string): void => {
     if (cmd.skill) {
       setText('')
-      p.onSkill(cmd.name, arg)
+      setAtts([])
+      p.onSkill(cmd.name, arg, atts)
       return
     }
     setText('')
@@ -125,13 +128,10 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
 
   const submit = (queue = false): void => {
     const t = text.trim()
+    // Slash commands run even when sending a prompt is disabled (e.g. settings/model commands before choosing an environment).
+    const hit = resolveSlashCommand(allCmds, t)
+    if (hit) { runCommand(hit.cmd, hit.args); return }
     if (p.disabled) return
-    // /command with an argument
-    const mm = /^\/([\w:.-]+)\s+([\s\S]*)$/.exec(t) || /^\/([\w:.-]+)$/.exec(t)
-    if (mm) {
-      const cmd = allCmds.find((c) => c.name.toLowerCase() === mm[1].toLowerCase())
-      if (cmd) { runCommand(cmd, (mm[2] || '').trim()); return }
-    }
     if (!t && !atts.length) return
     p.onSend(t, atts, { queue })
     setText('')
@@ -244,14 +244,14 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   }
 
   const plusItems: MenuItem[] = [
-    { id: 'files', label: 'Add files or photos', icon: <Paperclip size={15} />, shortcut: 'CommandOrControl+U', onSelect: () => void pickFiles() },
-    { id: 'folder', label: 'Add folder', icon: <FolderPlus size={15} />, onSelect: () => void addFolder() },
-    { id: 'slash', label: 'Slash commands', icon: <Slash size={15} />, onSelect: () => { setText('/'); setTimeout(() => ta.current?.focus(), 0) } },
+    { id: 'files', label: tr('code.composer.addFiles'), icon: <Paperclip size={15} />, shortcut: 'CommandOrControl+U', onSelect: () => void pickFiles() },
+    { id: 'folder', label: tr('code.composer.addFolder'), icon: <FolderPlus size={15} />, onSelect: () => void addFolder() },
+    { id: 'slash', label: tr('code.composer.slashCommands'), icon: <Slash size={15} />, onSelect: () => { setText('/'); setTimeout(() => ta.current?.focus(), 0) } },
     {
-      id: 'plugins', label: 'Plugins', icon: <Plug size={15} />,
+      id: 'plugins', label: tr('code.composer.plugins'), icon: <Plug size={15} />,
       submenu: [
         ...p.skills.filter((s) => s.enabled).slice(0, 12).map((s) => ({ id: 'sk-' + s.id, label: '/' + s.name, description: s.description ? s.description.slice(0, 80) : undefined, icon: <Sparkles size={14} />, onSelect: () => { setText('/' + s.name + ' '); setTimeout(() => ta.current?.focus(), 0) } })),
-        { id: 'plug-manage', label: 'Manage plugins…', onSelect: () => p.onOpenSettings('plugins') }
+        { id: 'plug-manage', label: tr('code.composer.managePlugins'), onSelect: () => p.onOpenSettings('plugins') }
       ]
     }
   ]
@@ -264,26 +264,26 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   return (
     <div className={'cd-composer is-' + p.variant}>
       {p.queue && p.queue.length > 0 && (
-        <div className="cd-queue" aria-label="Queued messages">
+        <div className="cd-queue" aria-label={tr('code.composer.queuedMessagesAria')}>
           {p.queue.map((q) => (
             <div key={q.id} className="cd-queue-item">
-              <span className="cd-queue-label">Queued</span>
+              <span className="cd-queue-label">{tr('code.composer.queued')}</span>
               <span className="cd-queue-text">{q.text}</span>
-              <Button size="sm" variant="ghost" onClick={() => p.onSendQueued?.(q.id)} title="Stop the current run and send this now">Send now</Button>
-              <IconButton label="Remove" size="sm" icon={<X size={13} />} onClick={() => p.onRemoveQueued?.(q.id)} />
+              <Button size="sm" variant="ghost" onClick={() => p.onSendQueued?.(q.id)} title={tr('code.composer.sendNowTitle')}>{tr('code.composer.sendNow')}</Button>
+              <IconButton label={tr('code.composer.remove')} size="sm" icon={<X size={13} />} onClick={() => p.onRemoveQueued?.(q.id)} />
             </div>
           ))}
         </div>
       )}
       {ctx && (
         <div className="cd-ctxbar">
-          <Tooltip label={'≈ ' + fmtTokens(ctx.used) + ' of ' + fmtTokens(ctx.window) + ' tokens (estimate)'} side="top">
+          <Tooltip label={tr('code.composer.ctxTooltip', { used: fmtTokens(ctx.used), window: fmtTokens(ctx.window) })} side="top">
             <span className="cd-ctx-meter" tabIndex={0}>
               <Ring ratio={ctx.ratio} />
-              <strong>{pct}%</strong> context
+              <strong>{pct}%</strong> {tr('code.composer.context')}
             </span>
           </Tooltip>
-          <button type="button" className="cd-compact" disabled={!ctx.canCompact} onClick={ctx.onCompact} title="Summarize older messages to free context">Compact</button>
+          <button type="button" className="cd-compact" disabled={!ctx.canCompact} onClick={ctx.onCompact} title={tr('code.composer.compactTitle')}>{tr('code.composer.compact')}</button>
         </div>
       )}
       <div
@@ -293,7 +293,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         onDrop={onDrop}
       >
         {slashOpen && (
-          <div className="cd-slash" role="listbox" aria-label="Slash commands">
+          <div className="cd-slash" role="listbox" aria-label={tr('code.composer.slashCommands')}>
             <div className="cd-slash-list">
               {matches.map((c, i) => (
                 <div
@@ -305,8 +305,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                   onMouseDown={(e) => { e.preventDefault(); pickCommand(c) }}
                 >
                   <span className="cd-slash-name">{c.name}</span>
-                  {c.skill && <span className="cd-slash-tag">skill</span>}
-                  {c.mod && <span className="cd-slash-tag">mod</span>}
+                  {c.skill && <span className="cd-slash-tag">{tr('chat.composer.tagSkill')}</span>}
+                  {c.mod && <span className="cd-slash-tag">{tr('chat.composer.tagMod')}</span>}
                 </div>
               ))}
             </div>
@@ -324,7 +324,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
               <span key={i} className="cd-att" title={a.path || a.name}>
                 {a.kind === 'image' ? <img src={a.data} alt="" /> : <Paperclip size={12} />}
                 <span className="cd-att-name">{a.name}</span>
-                <button type="button" aria-label={'Remove ' + a.name} onClick={() => setAtts((x) => x.filter((_, j) => j !== i))}><X size={12} /></button>
+                <button type="button" aria-label={tr('code.composer.removeAttachment', { name: a.name })} onClick={() => setAtts((x) => x.filter((_, j) => j !== i))}><X size={12} /></button>
               </span>
             ))}
           </div>
@@ -334,8 +334,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             placement="top-start"
             minWidth={230}
             items={plusItems}
-            trigger={(t) => (
-              <button type="button" className="cd-plus" aria-label="Add" {...t}><Plus size={18} /></button>
+            trigger={(tp) => (
+              <button type="button" className="cd-plus" aria-label={tr('code.composer.add')} {...tp}><Plus size={18} /></button>
             )}
           />
           <textarea
@@ -357,13 +357,13 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           <div className="cd-send-group">
             <MicButton cfg={p.config.capabilities.voice} onText={(t) => { setText((cur) => appendDictation(cur, t)); requestAnimationFrame(() => ta.current?.focus()) }} />
             {p.running && (
-              <Tooltip label="Stop" shortcut="Escape" side="top">
-                <button type="button" className="cd-send is-stop" aria-label="Stop" onClick={p.onStop}><Square size={12} fill="currentColor" /></button>
+              <Tooltip label={tr('code.composer.stop')} shortcut="Escape" side="top">
+                <button type="button" className="cd-send is-stop" aria-label={tr('code.composer.stop')} onClick={p.onStop}><Square size={12} fill="currentColor" /></button>
               </Tooltip>
             )}
             {(!p.running || hasText) && (
-              <Tooltip label={p.running ? 'Queue message' : 'Send'} shortcut={p.running ? 'Alt+Shift+CommandOrControl+Enter' : p.config.desktop.enterSendsMessage ? 'Enter' : 'CommandOrControl+Enter'} side="top">
-                <button type="button" className="cd-send" aria-label={p.running ? 'Queue message' : 'Send'} disabled={!hasText || disabled} onClick={() => submit(p.running)}>
+              <Tooltip label={p.running ? tr('code.composer.queueMessage') : tr('code.composer.send')} shortcut={p.running ? 'Alt+Shift+CommandOrControl+Enter' : p.config.desktop.enterSendsMessage ? 'Enter' : 'CommandOrControl+Enter'} side="top">
+                <button type="button" className="cd-send" aria-label={p.running ? tr('code.composer.queueMessage') : tr('code.composer.send')} disabled={!hasText || disabled} onClick={() => submit(p.running)}>
                   {p.running ? <Send size={14} /> : <ArrowUp size={16} />}
                 </button>
               </Tooltip>
@@ -374,9 +374,9 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       <div className="cd-footer">
         <div className="cd-footer-left">{p.footerLeft}</div>
         <div className="cd-footer-right">
-          <Tooltip label={p.planMode ? 'Plan mode on: read-only until you approve a plan' : 'Plan mode'} side="top">
+          <Tooltip label={p.planMode ? tr('code.composer.planModeOnTitle') : tr('code.composer.planModeTitle')} side="top">
             <button type="button" className={'cd-chip-btn' + (p.planMode ? ' is-on' : '')} aria-pressed={p.planMode} onClick={p.onTogglePlan}>
-              <MapIcon size={13} /> Plan
+              <MapIcon size={13} /> {tr('code.composer.plan')}
             </button>
           </Tooltip>
           <SkillPresetPicker />

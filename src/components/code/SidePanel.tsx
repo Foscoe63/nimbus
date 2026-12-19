@@ -13,6 +13,8 @@ import type { LiveState } from './useAgentRun'
 import { basename } from './util'
 import { accelFor } from '../../../shared/shortcuts'
 import { ModPaneView } from '../mods/ModsChrome'
+import { getT } from '../../lib/i18n'
+import { useT } from '../../lib/i18n/useT'
 
 export type PaneKind = 'changes' | 'browser' | 'files' | 'terminal' | 'file' | 'artifact' | 'simulator' | 'mod'
 export interface PanelTab { id: string; kind: PaneKind; title: string; url?: string; path?: string }
@@ -22,18 +24,19 @@ export const newPanelState = (hasSession: boolean): PanelState => ({ tabs: [], a
 
 let seq = 0
 export function makeTab(kind: PaneKind, extra: Partial<PanelTab> = {}): PanelTab {
-  const titles: Record<PaneKind, string> = { changes: 'Changes', browser: 'New tab', files: 'Files', terminal: 'Terminal', file: 'File', artifact: 'Artifact preview', simulator: 'iOS Simulator', mod: 'Mod pane' }
+  const t = getT()
+  const titles: Record<PaneKind, string> = { changes: t('code.tab.changes'), browser: t('code.tab.newTab'), files: t('code.tab.files'), terminal: t('code.tab.terminal'), file: t('code.tab.file'), artifact: t('code.tab.artifactPreview'), simulator: t('code.tab.iosSimulator'), mod: t('code.tab.modPane') }
   return { id: kind + '-' + Date.now().toString(36) + (seq++).toString(36), kind, title: titles[kind], ...extra }
 }
 
 const ICONS: Record<PaneKind, React.ReactNode> = {
   changes: <FileDiff size={15} />, browser: <Globe size={15} />, files: <Folder size={15} />, terminal: <TerminalIcon size={15} />, file: <FileText size={15} />, artifact: <AppWindow size={15} />, simulator: <Smartphone size={15} />, mod: <LayoutPanelLeft size={15} />
 }
-const LAUNCH: Array<{ kind: Exclude<PaneKind, 'file'>; label: string; shortcutId: string }> = [
-  { kind: 'changes', label: 'Changes', shortcutId: 'show-changes' },
-  { kind: 'browser', label: 'Browser', shortcutId: 'show-browser' },
-  { kind: 'files', label: 'Files', shortcutId: 'show-files' },
-  { kind: 'terminal', label: 'Terminal', shortcutId: 'show-terminal' }
+const LAUNCH: Array<{ kind: Exclude<PaneKind, 'file'>; labelKey: string; shortcutId: string }> = [
+  { kind: 'changes', labelKey: 'code.tab.changes', shortcutId: 'show-changes' },
+  { kind: 'browser', labelKey: 'code.tab.browser', shortcutId: 'show-browser' },
+  { kind: 'files', labelKey: 'code.tab.files', shortcutId: 'show-files' },
+  { kind: 'terminal', labelKey: 'code.tab.terminal', shortcutId: 'show-terminal' }
 ]
 
 export interface SidePanelProps {
@@ -64,6 +67,7 @@ export function clampPanelWidth(w: number | undefined | null): number {
 }
 
 export function SidePanel(p: SidePanelProps) {
+  const t = useT()
   const { state, onState } = p
   const hasSession = !!p.session
   const active = state.active
@@ -121,8 +125,8 @@ export function SidePanel(p: SidePanelProps) {
   }, [p.config.capabilities.keepCookies, p.sessionKey])
 
   const open = (kind: PaneKind, extra?: Partial<PanelTab>): void => {
-    const t = makeTab(kind, extra)
-    onState({ tabs: [...state.tabs, t], active: t.id })
+    const tab = makeTab(kind, extra)
+    onState({ tabs: [...state.tabs, tab], active: tab.id })
   }
   const close = (id: string): void => {
     const t = state.tabs.find((x) => x.id === id)
@@ -138,28 +142,28 @@ export function SidePanel(p: SidePanelProps) {
   const patch = (id: string, m: Partial<PanelTab>): void => onState({ ...state, tabs: state.tabs.map((t) => (t.id === id ? { ...t, ...m } : t)) })
 
   const plus: MenuItem[] = [
-    ...LAUNCH.map((l) => ({ id: l.kind, label: l.label, icon: ICONS[l.kind], shortcut: accelFor(l.shortcutId, p.config.desktop.shortcuts) || undefined, onSelect: () => open(l.kind) })),
-    { id: 'artifact', label: 'Artifact preview', icon: <AppWindow size={15} />, onSelect: () => open('artifact') },
-    { id: 'simulator', label: 'iOS Simulator', icon: <Smartphone size={15} />, onSelect: () => open('simulator') },
-    ...(hasSession ? [{ id: 'sep', type: 'separator' as const }, { id: 'details', label: 'Details', icon: <LayoutPanelLeft size={15} />, onSelect: () => onState({ ...state, active: 'details' }) }] : [])
+    ...LAUNCH.map((l) => ({ id: l.kind, label: t(l.labelKey), icon: ICONS[l.kind], shortcut: accelFor(l.shortcutId, p.config.desktop.shortcuts) || undefined, onSelect: () => open(l.kind) })),
+    { id: 'artifact', label: t('code.tab.artifactPreview'), icon: <AppWindow size={15} />, onSelect: () => open('artifact') },
+    { id: 'simulator', label: t('code.tab.iosSimulator'), icon: <Smartphone size={15} />, onSelect: () => open('simulator') },
+    ...(hasSession ? [{ id: 'sep', type: 'separator' as const }, { id: 'details', label: t('code.tab.details'), icon: <LayoutPanelLeft size={15} />, onSelect: () => onState({ ...state, active: 'details' }) }] : [])
   ]
   const overflow: MenuItem[] = state.tabs.map((t) => ({ id: t.id, label: t.title, icon: ICONS[t.kind], checked: t.id === active, onSelect: () => onState({ ...state, active: t.id }) }))
   const showLauncher = active === 'launcher' || (active !== 'details' && state.tabs.length === 0)
 
   return (
-    <aside className={'cd-panel' + (p.expanded ? ' is-expanded' : '')} aria-label="Side panel" style={p.expanded ? undefined : { width }}>
+    <aside className={'cd-panel' + (p.expanded ? ' is-expanded' : '')} aria-label={t('code.panel.sidePanelAria')} style={p.expanded ? undefined : { width }}>
       {!p.expanded && (
         <div
           className={'cd-resize-handle' + (dragging ? ' is-dragging' : '')}
           role="separator"
           aria-orientation="vertical"
-          aria-label="Resize side panel"
+          aria-label={t('code.panel.resizeAria')}
           aria-valuemin={PANEL_MIN_W}
           aria-valuemax={PANEL_MAX_W}
           aria-valuenow={width}
-          aria-valuetext={width + ' pixels'}
+          aria-valuetext={t('code.panel.widthPixels', { width })}
           tabIndex={0}
-          title="Drag to resize · double-click to reset"
+          title={t('code.panel.resizeTitle')}
           onPointerDown={onHandleDown}
           onPointerMove={onHandleMove}
           onPointerUp={endDrag}
@@ -170,24 +174,24 @@ export function SidePanel(p: SidePanelProps) {
       )}
       <div className="cd-panel-head">
         <div className="cd-tabstrip" role="tablist">
-          {state.tabs.map((t) => (
-            <div key={t.id} role="tab" aria-selected={t.id === active} className={'cd-tab' + (t.id === active ? ' is-active' : '')}>
-              <button type="button" className="cd-tab-main" onClick={() => onState({ ...state, active: t.id })} title={t.title}>
-                {ICONS[t.kind]}<span className="cd-tab-title">{t.title}</span>
+          {state.tabs.map((tab) => (
+            <div key={tab.id} role="tab" aria-selected={tab.id === active} className={'cd-tab' + (tab.id === active ? ' is-active' : '')}>
+              <button type="button" className="cd-tab-main" onClick={() => onState({ ...state, active: tab.id })} title={tab.title}>
+                {ICONS[tab.kind]}<span className="cd-tab-title">{tab.title}</span>
               </button>
-              <button type="button" className="cd-tab-x" aria-label={'Close ' + t.title} onClick={() => close(t.id)}><X size={13} /></button>
+              <button type="button" className="cd-tab-x" aria-label={t('code.panel.closeTab', { title: tab.title })} onClick={() => close(tab.id)}><X size={13} /></button>
             </div>
           ))}
           {state.tabs.length > 1 && (
-            <Menu items={overflow} placement="bottom-start" trigger={(t) => <IconButton label="All tabs" icon={<ChevronDown size={14} />} {...t} />} />
+            <Menu items={overflow} placement="bottom-start" trigger={(tp) => <IconButton label={t('code.panel.allTabs')} icon={<ChevronDown size={14} />} {...tp} />} />
           )}
-          <Menu items={plus} placement="bottom-start" minWidth={220} trigger={(t) => <IconButton label="New tab" icon={<Plus size={17} />} {...t} />} />
+          <Menu items={plus} placement="bottom-start" minWidth={220} trigger={(tp) => <IconButton label={t('code.panel.newTab')} icon={<Plus size={17} />} {...tp} />} />
         </div>
         <div className="cd-panel-actions">
-          {hasSession && <IconButton label="Details" icon={<LayoutPanelLeft size={16} />} active={active === 'details'} onClick={() => onState({ ...state, active: 'details' })} />}
-          {hasSession && p.onExport && <IconButton label="Export transcript" icon={<Share size={16} />} onClick={p.onExport} />}
-          {state.tabs.length > 0 && <IconButton label={p.expanded ? 'Shrink panel' : 'Expand panel'} icon={p.expanded ? <Minimize2 size={15} /> : <Maximize2 size={15} />} onClick={() => p.onExpand(!p.expanded)} />}
-          <IconButton label="Hide side panel" shortcut={accelFor('toggle-side-panel', p.config.desktop.shortcuts)} icon={<PanelRight size={16} />} onClick={p.onClose} />
+          {hasSession && <IconButton label={t('code.tab.details')} icon={<LayoutPanelLeft size={16} />} active={active === 'details'} onClick={() => onState({ ...state, active: 'details' })} />}
+          {hasSession && p.onExport && <IconButton label={t('code.panel.exportTranscript')} icon={<Share size={16} />} onClick={p.onExport} />}
+          {state.tabs.length > 0 && <IconButton label={p.expanded ? t('code.panel.shrink') : t('code.panel.expand')} icon={p.expanded ? <Minimize2 size={15} /> : <Maximize2 size={15} />} onClick={() => p.onExpand(!p.expanded)} />}
+          <IconButton label={t('code.panel.hide')} shortcut={accelFor('toggle-side-panel', p.config.desktop.shortcuts)} icon={<PanelRight size={16} />} onClick={p.onClose} />
         </div>
       </div>
 
@@ -211,14 +215,14 @@ export function SidePanel(p: SidePanelProps) {
               const acc = accelFor(l.shortcutId, p.config.desktop.shortcuts)
               return (
                 <button key={l.kind} type="button" className="cd-launch-row" onClick={() => open(l.kind)}>
-                  {ICONS[l.kind]}<span>{l.label}</span>{acc && <Kbd accelerator={acc} />}
+                  {ICONS[l.kind]}<span>{t(l.labelKey)}</span>{acc && <Kbd accelerator={acc} />}
                 </button>
               )
             })}
             <button type="button" className="cd-launch-row" onClick={() => open('simulator')}>
-              <Smartphone size={15} /><span>iOS Simulator</span>
+              <Smartphone size={15} /><span>{t('code.tab.iosSimulator')}</span>
             </button>
-            {!p.cwd && <div className="cd-hint cd-launch-hint"><SquarePlus size={13} /> Pick an environment first to give these a folder.</div>}
+            {!p.cwd && <div className="cd-hint cd-launch-hint"><SquarePlus size={13} /> {t('code.panel.pickEnvFirst')}</div>}
           </div>
         )}
         {state.tabs.map((t) => (
@@ -230,7 +234,7 @@ export function SidePanel(p: SidePanelProps) {
               {t.kind === 'browser' && <BrowserPane tabId={t.id} initialUrl={t.url} partition={partition} active={t.id === active} onMeta={(m) => patch(t.id, { ...(m.url ? { url: m.url } : {}), ...(m.title ? { title: m.title.slice(0, 40) } : {}) })} />}
               {t.kind === 'terminal' && <TerminalPane tabId={t.id} cwd={p.cwd} active={t.id === active} config={p.config} />}
               {t.kind === 'artifact' && <ArtifactPane path={t.path || ''} active={t.id === active} />}
-              {t.kind === 'simulator' && <SimulatorPane active={t.id === active} enabled={p.config.capabilities.iosSimulator} onOpenSettings={p.onOpenSettings} />}
+              {t.kind === 'simulator' && <SimulatorPane active={t.id === active} enabled={p.config.capabilities.iosSimulator} androidEnabled={p.config.capabilities.androidEmulator !== false} onOpenSettings={p.onOpenSettings} />}
               {t.kind === 'mod' && <ModPaneView bare />}
             </div>
           </Fragment>

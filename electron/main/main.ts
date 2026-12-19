@@ -1,25 +1,28 @@
-import { app, BrowserWindow, session } from 'electron'
+import { app, session } from 'electron'
 import fs from 'fs'
 import path from 'path'
 import { readConfigSync, loadConfig, getConfigSync, wipeConversationsIfEphemeral, loadConversations } from '../store'
 import { checkpointRoot, pruneOrphans } from '../agent/checkpoints'
 import { loadShellPath } from '../agent/env'
 import { initLogging, log } from '../services/log'
-import { createMainWindow, mainWindows, sendToMain, showMainWindow } from '../services/windows'
+import { createMainWindow, isTrustedUiWebContents, mainWindows, sendToMain, showMainWindow } from '../services/windows'
 import { applySideEffects } from '../services/appConfig'
 import { initMenu } from '../menu'
 import { registerIpc } from './ipc'
+import { registerArtifactLibScheme, registerArtifactLibProtocol } from './ipcArtifactLibs'
 import { deepLinksReady, findDeepLink, handleDeepLink, registerProtocol } from '../services/deeplink'
 import { enqueueOpenFile, flushOpenFiles, isImportableFile } from '../services/openImport'
 import { initPower } from '../services/power'
 import { disposeQuick } from '../services/quick'
 import { disposeDictationHud } from '../services/dictationHud'
 import { initChromeBridge } from '../services/chromeBridge'
+import { syncQuickActions } from '../services/quickAction'
 import { closeAllTerminals } from '../services/terminal'
 import { initAgentHost, shutdownAgents, startMcpFromConfig } from '../services/agentHost'
 import { initMods, shutdownMods } from '../services/modsGlue'
 import { initRoutines } from '../services/routines'
-import { rebuildConversationIndex } from '../services/searchIndex'
+import { rebuildConversationIndexAsync } from '../services/searchIndex'
+import { terminateWorkerPools } from '../services/workerPool'
 import { APP_PROTOCOL } from '../constants'
 
 // Settings > Desktop app > Hardware acceleration. Must be decided before the app is ready.
@@ -85,8 +88,15 @@ app.on('web-contents-created', (_e, contents) => {
   contents.on('will-attach-webview', (e, webPreferences, params) => {
     delete (webPreferences as { preload?: string }).preload
     delete (webPreferences as { preloadURL?: string }).preloadURL
+    delete (webPreferences as { webpreferences?: string }).webpreferences
     webPreferences.nodeIntegration = false
+    webPreferences.nodeIntegrationInSubFrames = false
     webPreferences.contextIsolation = true
+    webPreferences.sandbox = true
+    webPreferences.webSecurity = true
+    webPreferences.allowRunningInsecureContent = false
+    webPreferences.webviewTag = false
+    webPreferences.plugins = false
     if (!/^(https?:|about:|file:)/i.test(params.src || 'about:blank')) e.preventDefault()
   })
   if (contents.getType() === 'webview') {
@@ -95,8 +105,22 @@ app.on('web-contents-created', (_e, contents) => {
       if (/^https?:/i.test(url)) void contents.loadURL(url)
       return { action: 'deny' }
     })
+    contents.on('will-navigate', (e, url) => {
+      if (!/^(https?:|about:|file:|data:|blob:)/i.test(url)) e.preventDefault()
+    })
   }
 })
+
+// --- renderer permissions: first-party UI windows only, audio-only media, no device access by default.
+function allowRendererPermission(wc: Electron.WebContents | null, permission: string, details?: { mediaTypes?: string[] }): boolean {
+  if (!wc || !isTrustedUiWebContents(wc.id)) return false
+  if (permission === 'media') {
+    const types = details?.mediaTypes || []
+    return types.length === 0 || (types.includes('audio') && !types.includes('video'))
+  }
+  // Nimbus uses native menus/tray notifications; clipboard writes are allowed for first-party UI copy buttons.
+  return permission === 'fullscreen' || permission === 'clipboard-sanitized-write'
+}
 
 app.on('window-all-closed', () => {
   // macOS: stay alive in the Dock / menu bar
@@ -113,21 +137,25 @@ app.on('before-quit', () => {
   void shutdownMods()
   disposeQuick()
   disposeDictationHud()
+  void terminateWorkerPools()
 })
 
 registerProtocol()
+registerArtifactLibScheme()
 
 app.whenReady().then(async () => {
-  // Voice dictation: grant microphone access to our own windows only (audio, never video).
-  session.defaultSession.setPermissionRequestHandler((_wc, permission, callback, details) => {
-    if (permission !== 'media') { callback(true); return }
-    const types = (details as { mediaTypes?: string[] } | undefined)?.mediaTypes || []
-    callback(types.length === 0 || (types.includes('audio') && !types.includes('video')))
+  // Voice dictation: grant microphone access to our own UI windows only (audio, never video); deny everything else.
+  session.defaultSession.setPermissionRequestHandler((wc, permission, callback, details) => {
+    callback(allowRendererPermission(wc, permission, details as { mediaTypes?: string[] } | undefined))
+  })
+  session.defaultSession.setPermissionCheckHandler((wc, permission, _origin, details) => {
+    return allowRendererPermission(wc, permission, details as { mediaTypes?: string[] } | undefined)
   })
   registerIpc()
+  registerArtifactLibProtocol()
   const cfg = await loadConfig()
   // Rewind checkpoints of long-deleted sessions are not needed any more
-  void loadConversations().then((cs) => { pruneOrphans(checkpointRoot(), cs.map((c) => c.id), 14 * 86400000); rebuildConversationIndex(cs) }).catch(() => undefined)
+  void loadConversations().then((cs) => { pruneOrphans(checkpointRoot(), cs.map((c) => c.id), 14 * 86400000); void rebuildConversationIndexAsync(cs) }).catch(() => undefined)
   // resolve the login-shell PATH in the background (needed by git/gh/rg/MCP when launched from Finder)
   void loadShellPath().then((p) => log.info('login shell PATH', p ? 'resolved' : 'unavailable'))
   initPower()
@@ -137,10 +165,10 @@ app.whenReady().then(async () => {
   initMenu()
   createMainWindow()
   applySideEffects(cfg)
+  try { syncQuickActions() } catch { /* services are best effort */ }
   startMcpFromConfig()
   flushOpenFiles()
   deepLinksReady()
-  void initChromeBridge().catch((e) => log.warn('chrome bridge init failed', e))
-  void BrowserWindow
-  void session
+  // Chrome bridge is opt-in: never touch Chrome's NativeMessagingHosts directory unless the user enabled it.
+  if (cfg.capabilities?.chromeBridge) void initChromeBridge().catch((e) => log.warn('chrome bridge init failed', e))
 })
