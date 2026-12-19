@@ -1,6 +1,6 @@
 // Subagent runner: the Agent tool, SendMessage, background agents, worktree isolation.
 import type { AgentDef } from '../../shared/types'
-import { AgentInstance, type AgentHandle, type RunContext, type ToolHandle, type ToolResult } from './instance'
+import { AgentInstance, MAX_AGENT_DEPTH, type AgentHandle, type RunContext, type ToolHandle, type ToolResult } from './instance'
 import { findAgent } from './agents'
 import { buildChildSystem, buildSystemPrompt } from './prompt'
 import { PermissionPolicy } from './permissions'
@@ -47,7 +47,10 @@ function linkAbort(parentSignal: AbortSignal, child: AbortController): void {
 
 /** Runs the child's loop to completion and finalizes the handle. */
 async function execute(h: AgentHandle, ctx: RunContext, notify: AgentInstance, emitParent: AgentInstance['emit'], initial: boolean): Promise<void> {
-  const release = await ctx.limiter.acquire()
+  // Root's children share the main cap. Children of a fork use the nested pool so a fork holding a main slot
+  // can never deadlock waiting for its own child.
+  const limiter = h.inst.parent && !h.inst.parent.isRoot ? ctx.nestedLimiter : ctx.limiter
+  const release = await limiter.acquire()
   const inst = h.inst
   {
     const hooks = ctx.effectiveHooks || ctx.deps.config().hooks
@@ -133,12 +136,15 @@ async function execute(h: AgentHandle, ctx: RunContext, notify: AgentInstance, e
   }
 }
 
-export async function spawnAgent(parent: AgentInstance, input: Record<string, any>, _h: ToolHandle): Promise<ToolResult> {
+export async function spawnAgent(parent: AgentInstance, input: Record<string, any>, _h: ToolHandle, opts?: { id?: string; callId?: string; phase?: string; signal?: AbortSignal }): Promise<ToolResult> {
   const ctx = parent.ctx
   const typeName = String(input.subagent_type || 'general-purpose')
   let def: AgentDef | undefined = findAgent(ctx.agentDefs, typeName)
   if (!def) {
     return { output: 'Unknown agent type "' + typeName + '". Available: ' + ctx.agentDefs.map((d) => d.name).join(', '), isError: true }
+  }
+  if (parent.depth >= MAX_AGENT_DEPTH) {
+    return { output: 'Subagents cannot be nested deeper than ' + MAX_AGENT_DEPTH + ' levels.', isError: true }
   }
   const offerRes: any = await modsBridge.agentOffer({ agent: def.name, description: def.description, source: def.source === 'builtin' ? 'built-in' : def.source, provider: def.source === 'builtin' ? { plugin: 'engine', tier: 'core' } : { plugin: 'engine', tier: 'community' } }).catch(() => ({ isOffered: true }))
   if (offerRes && offerRes.isOffered === false) {
@@ -167,7 +173,7 @@ export async function spawnAgent(parent: AgentInstance, input: Record<string, an
     return { output: 'An agent named "' + input.name + '" is already running; pick another name or use SendMessage.', isError: true }
   }
 
-  const id = ctx.newId('ag_')
+  const id = opts?.id || ctx.newId('ag_')
   let model = await resolveModel(ctx, parent, input.model || def.model)
   const effort = toEffort(input.effort, parent.effort)
   // permission mode (resolved before the spawn event so hooks see the effective mode)
@@ -192,8 +198,8 @@ export async function spawnAgent(parent: AgentInstance, input: Record<string, an
     }
   }
   const controller = new AbortController()
-  // background agents outlive the call that spawned them: tie them to the whole run
-  linkAbort(background ? ctx.abort.signal : parent.signal, controller)
+  // background agents outlive the call that spawned them: tie them to the whole run (or to the workflow that owns them)
+  linkAbort(opts?.signal ?? (background ? ctx.abort.signal : parent.signal), controller)
   const parentBypass = ctx.req.bypassPermissions
   const policy = new PermissionPolicy({
     toolAllow: new Set(ctx.deps.mcp.tools().filter((t) => ctx.deps.config().mcpToolPolicies?.[t.serverId]?.[t.tool] === 'allow').map((t) => t.name)),
@@ -238,7 +244,7 @@ export async function spawnAgent(parent: AgentInstance, input: Record<string, an
     system = buildSystemPrompt(parent)
   } else {
     messages = [{ role: 'user', content: def.initialPrompt ? def.initialPrompt.replace('{{intent}}', prompt) : prompt }]
-    system = buildChildSystem(def, ctx, cwd, worktree ? 'You are working in an isolated git worktree at ' + cwd + '.' : undefined)
+    system = buildChildSystem(def, ctx, cwd, worktree ? 'You are working in an isolated git worktree at ' + cwd + '.' : undefined, input.name ? String(input.name) : undefined)
   }
 
   const description = String(input.description || prompt.slice(0, 40))
@@ -282,6 +288,8 @@ export async function spawnAgent(parent: AgentInstance, input: Record<string, an
     startedAt: Date.now(),
     promise: Promise.resolve(),
     worktree,
+    callId: opts?.callId ?? opts?.id,
+    phase: opts?.phase,
     remoteWork: remoteTransport ? { remoteDir: remoteDest, localDir: remoteLocalDir } : undefined
   }
   ctx.handles.set(id, handle)
@@ -293,10 +301,13 @@ export async function spawnAgent(parent: AgentInstance, input: Record<string, an
   emitParent({
     type: 'subagent_start',
     id,
+    callId: handle.callId,
     parentId: parent.isRoot ? undefined : parent.id,
     agentType: def.name,
     description,
     name: inst.name,
+    team: handle.teamName,
+    phase: handle.phase,
     model,
     background,
     isolation: worktree ? 'worktree' : undefined,

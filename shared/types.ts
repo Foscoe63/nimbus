@@ -373,9 +373,11 @@ export type AgentEvent =
   | { type: 'usage'; inputTokens: number; outputTokens: number; cacheReadTokens?: number; cacheCreationTokens?: number }
   | { type: 'step'; index: number } // a new assistant turn begins (after tool results)
   // --- subagents (the Agent tool). Events of a subagent are wrapped and tagged with its id ---
-  | { type: 'subagent_start'; id: string; parentId?: string; agentType: string; description: string; name?: string; model?: string; background?: boolean; isolation?: 'worktree'; startedAt: number }
+  | { type: 'subagent_start'; id: string; callId?: string; parentId?: string; agentType: string; description: string; name?: string; team?: string; phase?: string; model?: string; background?: boolean; isolation?: 'worktree'; startedAt: number }
   | { type: 'subagent_event'; id: string; event: AgentEvent } // nested stream: text/thinking/tool_call/usage… of that subagent
   | { type: 'subagent_done'; id: string; status: SubagentStatus; result: string; durationMs: number; toolCount: number; inputTokens?: number; outputTokens?: number }
+  | { type: 'workflow_phase'; id: string; title: string } // a phase started inside a Workflow call (id = Workflow tool call id)
+  | { type: 'workflow_done'; id: string; status: 'done' | 'error' | 'stopped'; result: string } // background workflow finished
   // --- interactive / planning ---
   | { type: 'todos'; todos: TodoItem[] } // TodoWrite
   | { type: 'tasks'; tasks: TaskItem[] } // TaskCreate/TaskUpdate (task list with dependencies)

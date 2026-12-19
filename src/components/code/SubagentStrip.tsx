@@ -50,6 +50,12 @@ export function SubagentStrip({ subs, onStop }: { subs: Record<string, SubagentS
           <span className="cd-subchip-desc">{t('code.subagent.failedDesc', { description: s.description })}</span>
         </span>
       ))}
+      {active.length > 1 && (
+        <button type="button" className="cd-subchip cd-subchip-action" onClick={() => active.forEach((s) => onStop(s.id))}>
+          <Square size={11} />
+          <span>{t('code.subagent.stopAll')}</span>
+        </button>
+      )}
     </div>
   )
 }

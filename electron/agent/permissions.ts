@@ -557,6 +557,14 @@ export class PermissionPolicy {
       return { decision: 'ask', kind: 'mcp', summary: tool.replace(/^mcp__/, '').replace('__', ' → '), memo: { kind: 'mcp', keys: [key], risky: false } }
     }
 
+    if (tool === 'Workflow') {
+      if (this.isRemembered('bash', 'workflow')) return { decision: 'allow' }
+      const desc = String(input.description || input.title || input.name || '').trim()
+      const script = String(input.script || '').trim().split('\n')[0] || ''
+      const detail = desc || script
+      return { decision: 'ask', kind: 'bash', summary: 'Run a dynamic workflow' + (detail ? ': ' + trunc(detail, 240) : ' (parallel subagents)'), memo: { kind: 'bash', keys: ['workflow'], risky: false } }
+    }
+
     if (tool === 'EnterPlanMode') {
       if (auto || this.isRemembered('plan', 'plan')) return { decision: 'allow' }
       return { decision: 'ask', kind: 'plan', summary: 'Switch to plan mode (read-only exploration, no changes until you approve a plan)', memo: { kind: 'plan', keys: ['plan'], risky: false } }

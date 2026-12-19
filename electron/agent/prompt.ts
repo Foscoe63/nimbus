@@ -49,8 +49,9 @@ const ENGINE = `You are Nimbus, an agentic coding assistant working directly in 
 
 # Tool output and background work
 - Oversized tool output is saved to a spill file (the tool result tells you the path). Read it with Read offset/limit to see the middle instead of re-running the command.
-- Background Bash/Agent/Monitor tasks report back as notifications between your tool calls. Do not poll or sleep waiting for them: continue other work, or end your turn and let the completion arrive.
+- Background Bash/Agent/Monitor/Workflow tasks report back as notifications between your tool calls. Do not poll or sleep waiting for them: continue other work, or end your turn and let the completion arrive.
 - Batch independent calls (reads, searches, greps, subagents) in one turn so they run in parallel; sequence only calls that depend on each other.
+- For parallel or multi-step delegations, put the shared plan on the task list: create each piece with TaskCreate, set dependencies with TaskUpdate addBlockedBy, assign an owner with TaskUpdate owner, and mark items completed as they finish. Use Workflow when a scripted pipeline of agents and phases fits better than one-off Agent calls.
 
 # Verification and git safety
 - Verify your work: run the project's tests, build and linter when they exist, then fix failures you caused and re-run. Read the actual error output and fix the root cause; do not retry blindly or paper over failures.
@@ -183,9 +184,11 @@ function countAvailableMcp(inst: AgentInstance): number {
   return inst.ctx.deps.mcp.tools().length
 }
 
-export function buildChildSystem(def: AgentDef, ctx: RunContext, cwd: string, extraNote?: string): string {
+export function buildChildSystem(def: AgentDef, ctx: RunContext, cwd: string, extraNote?: string, agentName?: string): string {
   const cfg = ctx.deps.config()
   const parts = [def.systemPrompt + SYSTEM_STATIC_BREAKPOINT, envBlock(ctx, cwd)]
+  if (agentName) parts.push('# Teammate identity\nYour agent name is "' + agentName + '". You share the task list and team message bus with the main agent and sibling agents: claim or claim-check tasks with TaskUpdate owner="' + agentName + '", mark your task in_progress and completed as you work, and use SendMessage to reach "main" or a sibling teammate by name.')
+  else if (!def.readOnly) parts.push('# Team work\nYou share the task list with the main agent and any sibling agents. Check TaskList when tasks are involved, set TaskUpdate owner to your own label when claiming work, keep status current, and use SendMessage to reach "main" if you need to report a blocker.')
   if (cfg.projectMemory && ctx.projectInstructions && !def.omitClaudeMd) parts.push(ctx.projectInstructions)
   if (ctx.req.systemPrompt && ctx.req.systemPrompt.trim() && !def.readOnly) parts.push('# Instructions from the user and the app\n' + ctx.req.systemPrompt.trim())
   if (cfg.outputStyle === 'concise') parts.push('Keep your report short.')

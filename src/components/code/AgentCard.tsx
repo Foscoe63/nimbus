@@ -20,15 +20,17 @@ function typeIcon(t: string) {
 }
 
 /** Rebuild a SubagentState from the snapshot stored on the Agent tool call (after reload). */
+export function subagentFromSnapshot(id: string, call: ToolCall, s: any): SubagentState {
+  return {
+    id, agentType: s.agentType || str(call.input?.subagent_type) || 'general-purpose', description: s.description || str(call.input?.description),
+    name: s.name, team: s.team, phase: s.phase, model: s.model, background: s.background, startedAt: call.startedAt || 0, status: s.status || 'done', items: s.items || [],
+    result: s.result, durationMs: s.durationMs ?? call.durationMs, toolCount: s.toolCount || 0, inputTokens: s.inputTokens, outputTokens: s.outputTokens, cacheReadTokens: s.cacheReadTokens, cacheCreationTokens: s.cacheCreationTokens, finished: true
+  }
+}
+
 export function subFromCall(call: ToolCall): SubagentState | null {
   const s = (call.input as any)?.__sub
-  if (s && typeof s === 'object') {
-    return {
-      id: call.id, agentType: s.agentType || str(call.input.subagent_type) || 'general-purpose', description: s.description || str(call.input.description),
-      name: s.name, model: s.model, background: s.background, startedAt: call.startedAt || 0, status: s.status || 'done', items: s.items || [],
-      result: call.output, durationMs: s.durationMs ?? call.durationMs, toolCount: s.toolCount || 0, inputTokens: s.inputTokens, outputTokens: s.outputTokens, cacheReadTokens: s.cacheReadTokens, cacheCreationTokens: s.cacheCreationTokens, finished: true
-    }
-  }
+  if (s && typeof s === 'object') return subagentFromSnapshot(call.id, call, { ...s, result: call.output ?? s.result })
   return null
 }
 
@@ -102,6 +104,9 @@ export function AgentCard({ call, sub, view, cwd, onStop, onOpenPreview }: { cal
             <span className="cd-agent-desc">{s.description}</span>
             <span className="cd-agent-meta">
               <span className="cd-chip">{s.agentType}</span>
+              {s.name && <span className="cd-chip is-soft">@{s.name}</span>}
+              {s.team && <span className="cd-chip is-soft">{s.team}</span>}
+              {s.phase && <span className="cd-chip is-soft">{s.phase}</span>}
               {s.model && <span className="cd-chip is-soft">{s.model}</span>}
               {s.background && <Badge variant="accent" size="sm">{t('code.agent.background')}</Badge>}
               {s.isolation === 'worktree' && <span className="cd-chip is-soft">{t('code.agent.worktree')}</span>}

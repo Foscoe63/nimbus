@@ -1,4 +1,4 @@
-import type { Tool } from '../instance'
+import { MAX_AGENT_DEPTH, type Tool } from '../instance'
 import { deliverMessage, spawnAgent } from '../subagents'
 
 export const Agent: Tool = {
@@ -9,11 +9,13 @@ export const Agent: Tool = {
     const def = inst.ctx.agentDefs.find((d) => d.name.toLowerCase() === String(input.subagent_type || 'general-purpose').toLowerCase())
     return Boolean(input.run_in_background) || Boolean(def && (def.readOnly || def.name === 'fork')) || Boolean(inst.ctx.req.parallelAgents)
   },
-  available: (inst) => inst.isRoot || inst.isFork,
+  available: (inst) => (inst.isRoot || inst.isFork) && inst.depth < MAX_AGENT_DEPTH,
   description: (inst) =>
     'Launch a subagent: a separate agent with its own empty context that works on a task and returns ONE final message. Use it for open-ended searches that need several rounds, broad "how does X work" questions, independent subtasks you can run in parallel (several Agent calls in one turn), and to keep bulky output out of your context. ' +
     'Do not use it for a single known file or symbol lookup or a tiny edit - do those directly. Brief the agent fully: it knows nothing about this conversation (except type "fork"). ' +
-    'Set run_in_background to continue working meanwhile; the result arrives on a later turn. Give it a name to message it later with SendMessage. isolation "worktree" runs it in a throwaway git worktree. Examples: Agent{description:\'find auth code\', prompt:\'Find where session tokens are validated. Report file:line.\', subagent_type:\'Explore\'}; Agent{description:\'add tests\', prompt:\'Add unit tests for src/cart.ts covering empty-cart checkout.\', subagent_type:\'general-purpose\'}.\n\nAgent types:\n' +
+    'Set run_in_background to continue working meanwhile; the result arrives on a later turn. Give it a name (and optionally team_name) to make it a teammate you can message with SendMessage and address in TaskUpdate owner. ' +
+    'Teammates share this run\'s task list: create tasks with TaskCreate, assign owners and dependencies with TaskUpdate, then delegate. isolation "worktree" runs it in a throwaway git worktree. ' +
+    'Examples: Agent{description:\'find auth code\', prompt:\'Find where session tokens are validated. Report file:line.\', subagent_type:\'Explore\'}; Agent{description:\'add tests\', prompt:\'Add unit tests for src/cart.ts covering empty-cart checkout.\', subagent_type:\'general-purpose\', name:\'tests\', team_name:\'cart\'}.\n\nAgent types:\n' +
     inst.ctx.agentDefs.map((d) => '- ' + d.name + ': ' + d.description + ' (Tools: ' + (d.tools === 'all' ? 'all except Agent' : d.tools.join(', ')) + ')').join('\n'),
   schema: {
     type: 'object',
@@ -31,7 +33,7 @@ export const Agent: Tool = {
     },
     required: ['description', 'prompt']
   },
-  run: (inst, input, h) => spawnAgent(inst, input, h)
+  run: (inst, input, h) => spawnAgent(inst, input, h, { id: h.id })
 }
 
 export const SendMessage: Tool = {
@@ -40,7 +42,7 @@ export const SendMessage: Tool = {
   readOnly: false,
   parallel: false,
   description: () =>
-    'Send a message to a named agent (the name you gave it in Agent) or to "main". A running agent receives it on its next step; a finished agent is resumed with the message appended to its conversation.',
+    'Send a message to a named agent or teammate (the name you gave it in Agent), to "main", or to any agent id. A running agent receives it on its next step; a finished agent is resumed with the message appended to its conversation.',
   schema: {
     type: 'object',
     properties: {

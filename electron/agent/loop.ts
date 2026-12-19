@@ -493,8 +493,12 @@ export async function runLoop(inst: AgentInstance): Promise<LoopResult> {
         if (inst.inbox.length) continue
         if (inst.isRoot) {
           const running = Array.from(ctx.handles.values()).filter((h) => h.background && h.status === 'running')
-          if (running.length) {
-            inst.emit({ type: 'notice', level: 'info', message: 'Waiting for ' + running.length + ' background agent' + (running.length === 1 ? '' : 's') + ' to finish…' })
+          const jobs = Array.from(ctx.bgJobs).filter((j) => j.running())
+          if (running.length || jobs.length) {
+            const parts: string[] = []
+            if (running.length) parts.push(running.length + ' background agent' + (running.length === 1 ? '' : 's'))
+            if (jobs.length) parts.push(jobs.length + ' background workflow' + (jobs.length === 1 ? '' : 's'))
+            inst.emit({ type: 'notice', level: 'info', message: 'Waiting for ' + parts.join(' and ') + ' to finish…' })
             await inst.waitForInbox()
             if (inst.signal.aborted) return { reason: 'aborted', text: lastText }
             continue

@@ -5,6 +5,8 @@ import { PermissionPolicy, type Memo } from './permissions'
 import { Semaphore } from './types'
 
 export const MAX_PARALLEL_AGENTS = 4
+export const MAX_AGENT_DEPTH = 2
+const MAX_NESTED_AGENTS = 8
 
 export interface ToolHandle {
   id: string
@@ -46,6 +48,10 @@ export interface AgentHandle {
   worktree?: { path: string; branch: string; base: string }
   teamName?: string
   team?: string
+  /** Tool call id this agent belongs to (Agent tool call id, or the Workflow call id for workflow-spawned agents). */
+  callId?: string
+  /** Phase title for workflow-spawned agents. */
+  phase?: string
   remoteWork?: { remoteDir: string; localDir: string }
 }
 
@@ -54,7 +60,13 @@ export class RunContext {
   originalCwd: string
   trusted: string[]
   limiter = new Semaphore(MAX_PARALLEL_AGENTS)
+  /** Separate limiter for agents spawned by a subagent (fork) so nesting cannot deadlock the main pool. */
+  nestedLimiter = new Semaphore(MAX_NESTED_AGENTS)
   handles = new Map<string, AgentHandle>()
+  /** Abort callbacks for running tool-managed jobs (e.g. a foreground Workflow), keyed by tool call id. */
+  stopCallbacks = new Map<string, () => void>()
+  /** Running background jobs the root loop waits for (background workflows). */
+  bgJobs = new Set<{ description: string; running(): boolean }>()
   names = new Map<string, string>()
   remembered: Memo[] = []
   agentDefs: AgentDef[] = []
@@ -227,7 +239,14 @@ export class AgentInstance {
   waitForInbox(extra?: Promise<unknown>): Promise<void> {
     return new Promise((resolve) => {
       if (this.inbox.length || this.signal.aborted) return resolve()
-      const done = (): void => resolve()
+      let settled = false
+      const done = (): void => {
+        if (settled) return
+        settled = true
+        this.signal.removeEventListener('abort', done)
+        this.wakers = this.wakers.filter((f) => f !== done)
+        resolve()
+      }
       this.wakers.push(done)
       this.signal.addEventListener('abort', done, { once: true })
       if (extra) void extra.then(done, done)

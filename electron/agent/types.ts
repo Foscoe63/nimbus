@@ -296,7 +296,7 @@ export type EmitFn = (e: AgentEvent) => void
 // ---------------------------------------------------------------- background tasks (global registry)
 export interface BgTask {
   id: string
-  kind: 'shell' | 'agent' | 'monitor'
+  kind: 'shell' | 'agent' | 'monitor' | 'workflow'
   description: string
   status: 'running' | 'done' | 'error' | 'stopped'
   output: string

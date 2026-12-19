@@ -1,6 +1,6 @@
 {
   "name": "nimbus",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "description": "Nimbus — a local-first AI chat desktop app with LM Studio, Ollama, custom OpenAI-compatible, and Anthropic providers.",
   "author": "Nimbus",
   "license": "MIT",
@@ -12,7 +12,8 @@
     "typecheck:node": "tsc --noEmit -p tsconfig.node.json --composite false",
     "typecheck:web": "tsc --noEmit -p tsconfig.json --composite false",
     "typecheck": "npm run typecheck:node && npm run typecheck:web",
-    "test": "node tests/run.mjs",
+    "test": "node tests/run.mjs && node tests/agentTeam.mjs",
+    "test:agents": "node tests/agentTeam.mjs",
     "dist:app": "node scripts/build-artifact-libs.cjs && node scripts/build-connectors.cjs && node scripts/build-helpers.cjs && electron-vite build && electron-builder --mac --arm64 --dir",
     "dist": "node scripts/build-artifact-libs.cjs && node scripts/build-connectors.cjs && node scripts/build-helpers.cjs && electron-vite build && electron-builder --mac --arm64",
     "verify:release": "node scripts/verify-release.cjs",

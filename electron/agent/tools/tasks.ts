@@ -100,6 +100,7 @@ export const TaskUpdate: Tool = {
   async run(inst, input) {
     const t = inst.tasks.find((x) => x.id === String(input.taskId))
     if (!t) return { output: 'No task with id ' + input.taskId, isError: true }
+    const wasCompleted = t.status === 'completed'
     if (input.subject) t.subject = String(input.subject)
     if (input.description != null) t.description = String(input.description)
     if (input.activeForm) t.activeForm = String(input.activeForm)
@@ -117,7 +118,7 @@ export const TaskUpdate: Tool = {
       const o = inst.tasks.find((x) => x.id === String(id))
       if (o) link(o, t)
     }
-    const becameCompleted = input.status === 'completed' && t.status === 'completed'
+    const becameCompleted = !wasCompleted && t.status === 'completed'
     if (t.status === 'deleted') inst.tasks = inst.tasks.filter((x) => x.id !== t.id)
     emitTasks(inst)
     if (becameCompleted) await fireHooks(inst.ctx.effectiveHooks || inst.ctx.deps.config().hooks, 'TaskCompleted', { ...hookPayloadBase(inst, inst.ctx.req.runId, inst.def?.name), task_id: t.id, subject: t.subject }, inst.emit, inst.ctx.hookWarned)
@@ -148,7 +149,7 @@ export const TaskGet: Tool = {
   readOnly: true,
   parallel: true,
   description: () =>
-    'Get one task by id. For a background shell, monitor or agent task (ids like sh_… / ag_…) this returns its status and the latest output; for a task-list entry it returns the full details.',
+    'Get one task by id. For a background shell, monitor, agent or workflow task (ids like sh_… / ag_… / wf_…, or a Workflow call id) this returns its status and the latest output; for a task-list entry it returns the full details.',
   schema: { type: 'object', properties: { taskId: { type: 'string' } }, required: ['taskId'] },
   async run(inst, input) {
     const id = String(input.taskId || '')

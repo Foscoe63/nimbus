@@ -141,9 +141,23 @@ export class AgentHost {
     root.planMode = on
     root.emit({ type: 'mode', planMode: on })
   }
-  stopTask(_runId: string, taskId: string): void {
+  stopTask(runId: string, taskId: string): void {
     const t = this.tasks.get(taskId)
-    if (t && t.status === 'running') t.stop()
+    if (t) {
+      if (t.status === 'running') t.stop()
+      return
+    }
+    const run = this.runs.get(runId)
+    if (!run) return
+    const h = run.ctx.handles.get(taskId)
+    if (h && (h.status === 'running' || h.status === 'background')) {
+      try { h.inst.controller.abort() } catch { /* already gone */ }
+      return
+    }
+    const stop = run.ctx.stopCallbacks.get(taskId)
+    if (stop) {
+      try { stop() } catch { /* already gone */ }
+    }
   }
   async sendToAgent(runId: string, to: string, message: string): Promise<void> {
     const run = this.runs.get(runId)

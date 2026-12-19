@@ -14,10 +14,13 @@ import { appendTextSegment, upsertToolSegment } from '../../lib/segments'
 export interface SubItem { kind: 'text' | 'thinking' | 'tool'; text?: string; call?: ToolCall }
 export interface SubagentState {
   id: string
+  callId?: string
   parentId?: string
   agentType: string
   description: string
   name?: string
+  team?: string
+  phase?: string
   model?: string
   background?: boolean
   isolation?: string
@@ -258,13 +261,16 @@ function applySubItem(sub: SubagentState, e: AgentEvent): SubagentState {
 
 function snapshotForPersist(sub: SubagentState): Record<string, unknown> {
   const items = sub.items.slice(-60).map((it) => (it.kind === 'tool' && it.call ? { ...it, call: { ...it.call, output: it.call.output ? it.call.output.slice(0, 1200) : undefined } } : { ...it, text: (it.text || '').slice(0, 4000) }))
-  return { agentType: sub.agentType, description: sub.description, name: sub.name, model: sub.model, background: sub.background, status: sub.status, toolCount: sub.toolCount, durationMs: sub.durationMs, inputTokens: sub.inputTokens, outputTokens: sub.outputTokens, cacheReadTokens: sub.cacheReadTokens, cacheCreationTokens: sub.cacheCreationTokens, items }
+  return { agentType: sub.agentType, description: sub.description, name: sub.name, team: sub.team, phase: sub.phase, model: sub.model, background: sub.background, status: sub.status, result: sub.result ? sub.result.slice(0, 6000) : undefined, toolCount: sub.toolCount, durationMs: sub.durationMs, inputTokens: sub.inputTokens, outputTokens: sub.outputTokens, cacheReadTokens: sub.cacheReadTokens, cacheCreationTokens: sub.cacheCreationTokens, items }
 }
 
-function linkSubToCall(rec: Rec, sub: SubagentState): string | null {
-  // preferred: the subagent id is the Agent tool call id; fallback: first Agent call with the same description and no snapshot
-  let hit = findCall(rec, sub.id) || (sub.parentId ? findCall(rec, sub.parentId) : null)
-  if (hit && canonTool(rec.work[hit.mi].toolCalls![hit.ci].name) !== 'Agent') hit = null
+function linkSubToCall(rec: Rec, sub: SubagentState): { mi: number; ci: number } | null {
+  // preferred: the subagent id / callId is the Agent or Workflow tool call id; fallback: first Agent call with the same description and no snapshot
+  let hit = findCall(rec, sub.id) || (sub.callId ? findCall(rec, sub.callId) : null) || (sub.parentId ? findCall(rec, sub.parentId) : null)
+  if (hit) {
+    const nm = canonTool(rec.work[hit.mi].toolCalls![hit.ci].name)
+    if (nm !== 'Agent' && nm !== 'Workflow') hit = null
+  }
   if (!hit) {
     for (let mi = rec.work.length - 1; mi >= 0 && !hit; mi--) {
       const cs = rec.work[mi].toolCalls || []
@@ -274,7 +280,7 @@ function linkSubToCall(rec: Rec, sub: SubagentState): string | null {
       }
     }
   }
-  return hit ? rec.work[hit.mi].toolCalls![hit.ci].id : null
+  return hit
 }
 
 function finishInFlight(rec: Rec, why: string): void {
@@ -338,7 +344,7 @@ function onEvent(rec: Rec, runId: string, e: AgentEvent): void {
       break
     case 'subagent_start': {
       const sub: SubagentState = {
-        id: e.id, parentId: e.parentId, agentType: e.agentType, description: e.description, name: e.name, model: e.model,
+        id: e.id, callId: e.callId, parentId: e.parentId, agentType: e.agentType, description: e.description, name: e.name, team: e.team, phase: e.phase, model: e.model,
         background: e.background, isolation: e.isolation, startedAt: e.startedAt, status: 'running', items: [], toolCount: 0, finished: false
       }
       commit(rec, { subagents: { ...rec.state.subagents, [e.id]: sub } })
@@ -353,7 +359,7 @@ function onEvent(rec: Rec, runId: string, e: AgentEvent): void {
         setStatus(rec, 'waiting')
         break
       }
-      if (inner.type === 'todos' || inner.type === 'tasks' || inner.type === 'question' || inner.type === 'plan') { onEvent(rec, runId, inner); break }
+      if (inner.type === 'todos' || inner.type === 'tasks' || inner.type === 'question' || inner.type === 'plan' || inner.type === 'subagent_start' || inner.type === 'subagent_done' || inner.type === 'subagent_event' || inner.type === 'workflow_phase' || inner.type === 'workflow_done') { onEvent(rec, runId, inner); break }
       commit(rec, { subagents: { ...rec.state.subagents, [e.id]: applySubItem(sub, inner) } }, false)
       break
     }
@@ -364,17 +370,58 @@ function onEvent(rec: Rec, runId: string, e: AgentEvent): void {
         ...sub, status: e.status, result: e.result, durationMs: e.durationMs, toolCount: e.toolCount,
         inputTokens: e.inputTokens ?? sub.inputTokens, outputTokens: e.outputTokens ?? sub.outputTokens, finished: e.status !== 'background' && e.status !== 'running'
       }
-      const cid = linkSubToCall(rec, next)
-      if (cid) {
-        const f = findCall(rec, cid)!
-        const m = rec.work[f.mi]
+      const hit = linkSubToCall(rec, next)
+      if (hit) {
+        const m = rec.work[hit.mi]
         const cs = m.toolCalls!.slice()
-        cs[f.ci] = { ...cs[f.ci], input: { ...cs[f.ci].input, __sub: snapshotForPersist(next) } }
-        rec.work[f.mi] = { ...m, toolCalls: cs }
+        const call = cs[hit.ci]
+        if (canonTool(call.name) === 'Workflow') {
+          const prev = (call.input && typeof (call.input as any).__subs === 'object' && (call.input as any).__subs) || {}
+          cs[hit.ci] = { ...call, input: { ...call.input, __subs: { ...prev, [next.id]: snapshotForPersist(next) } } }
+        } else {
+          cs[hit.ci] = { ...call, input: { ...call.input, __sub: snapshotForPersist(next) } }
+        }
+        rec.work[hit.mi] = { ...m, toolCalls: cs }
         rec.dirtyMsgs = true
       }
       commit(rec, { subagents: { ...rec.state.subagents, [e.id]: next } })
       persist(rec)
+      break
+    }
+    case 'workflow_phase': {
+      const f = findCall(rec, e.id)
+      if (f) {
+        const m = rec.work[f.mi]
+        const cs = m.toolCalls!.slice()
+        const call = cs[f.ci]
+        if (canonTool(call.name) === 'Workflow') {
+          const wf = (call.input && typeof (call.input as any).__wf === 'object' && (call.input as any).__wf) || {}
+          const phases: string[] = Array.isArray(wf.phases) ? wf.phases.slice() : []
+          if (phases[phases.length - 1] !== e.title) phases.push(e.title)
+          cs[f.ci] = { ...call, input: { ...call.input, __wf: { ...wf, phases } } }
+          rec.work[f.mi] = { ...m, toolCalls: cs }
+          rec.dirtyMsgs = true
+          commit(rec, {})
+          persist(rec)
+        }
+      }
+      break
+    }
+    case 'workflow_done': {
+      const f = findCall(rec, e.id)
+      if (f) {
+        const m = rec.work[f.mi]
+        const cs = m.toolCalls!.slice()
+        const call = cs[f.ci]
+        if (canonTool(call.name) === 'Workflow') {
+          const wf = (call.input && typeof (call.input as any).__wf === 'object' && (call.input as any).__wf) || {}
+          cs[f.ci] = { ...call, input: { ...call.input, __wf: { ...wf, status: e.status, result: e.result } } }
+          rec.work[f.mi] = { ...m, toolCalls: cs }
+          rec.dirtyMsgs = true
+          commit(rec, {})
+          persist(rec)
+        }
+      }
       break
     }
     case 'todos':

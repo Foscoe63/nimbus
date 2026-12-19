@@ -3,7 +3,8 @@ import { ArrowDown, ChevronRight, Copy, FileDiff, GitPullRequest, Info, Papercli
 import { Badge, Button, IconButton, Spinner } from '../common'
 import { Markdown } from '../../lib/markdown'
 import type { AppConfig, ChatMessage, Conversation, ToolCall } from '../../lib/types'
-import { AgentCard, Thinking } from './AgentCard'
+import { AgentCard, Thinking, subagentFromSnapshot } from './AgentCard'
+import { WorkflowCard } from './WorkflowCard'
 import { PermissionCard, PlanCard, QuestionCard } from './Cards'
 import { ToolLine, type ViewLevel } from './ToolLine'
 import { answerPermission, answerPlan, answerQuestion, stopTask, type LiveState, type SubagentState } from './useAgentRun'
@@ -35,22 +36,43 @@ function prUrlsOf(m: ChatMessage): string[] {
   return out
 }
 
-export function linkAgents(messages: ChatMessage[], subs: Record<string, SubagentState>): { byCall: Record<string, SubagentState>; orphans: SubagentState[] } {
+export function linkAgents(messages: ChatMessage[], subs: Record<string, SubagentState>): { byCall: Record<string, SubagentState>; byWorkflow: Record<string, SubagentState[]>; orphans: SubagentState[] } {
   const all = Object.values(subs)
   const used = new Set<string>()
   const byCall: Record<string, SubagentState> = {}
+  const byWorkflow: Record<string, SubagentState[]> = {}
   const calls: ToolCall[] = []
-  for (const m of messages) for (const c of m.toolCalls || []) if (canonTool(c.name) === 'Agent') calls.push(c)
-  for (const c of calls) {
+  for (const m of messages) for (const c of m.toolCalls || []) {
+    const nm = canonTool(c.name)
+    if (nm === 'Agent' || nm === 'Workflow') calls.push(c)
+  }
+  const agentCalls = calls.filter((c) => canonTool(c.name) === 'Agent')
+  for (const c of agentCalls) {
     const s = subs[c.id] || all.find((x) => x.parentId === c.id)
     if (s) { byCall[c.id] = s; used.add(s.id) }
   }
-  for (const c of calls) {
+  for (const c of agentCalls) {
     if (byCall[c.id] || (c.input as any)?.__sub) continue
     const s = all.find((x) => !used.has(x.id) && x.description === str(c.input?.description))
     if (s) { byCall[c.id] = s; used.add(s.id) }
   }
-  return { byCall, orphans: all.filter((s) => !used.has(s.id) && !s.finished) }
+  for (const c of calls) {
+    if (canonTool(c.name) !== 'Workflow') continue
+    const list: SubagentState[] = []
+    for (const s of all) {
+      if (s.callId === c.id) { list.push(s); used.add(s.id) }
+    }
+    for (const s of all) {
+      if (!used.has(s.id) && s.parentId === c.id) { list.push(s); used.add(s.id) }
+    }
+    const persisted = (c.input && typeof (c.input as any).__subs === 'object' && (c.input as any).__subs) || {}
+    for (const [id, snap] of Object.entries(persisted)) {
+      if (subs[id] || !snap || typeof snap !== 'object') continue
+      list.push(subagentFromSnapshot(id, c, snap))
+    }
+    byWorkflow[c.id] = list.sort((a, b) => (a.startedAt || 0) - (b.startedAt || 0))
+  }
+  return { byCall, byWorkflow, orphans: all.filter((s) => !used.has(s.id) && !s.finished) }
 }
 
 interface MsgProps {
@@ -58,6 +80,7 @@ interface MsgProps {
   view: ViewLevel
   cwd?: string
   agentSubs?: Record<string, SubagentState>
+  agentWf?: Record<string, SubagentState[]>
   streaming: boolean
   onStopTask(id: string): void
   onOpenPreview?(path: string): void
@@ -84,7 +107,7 @@ function CopyBtn({ text }: { text: string }) {
   )
 }
 
-const MessageView = memo(function MessageView({ m, view, cwd, agentSubs, streaming, onStopTask, onOpenPreview }: MsgProps) {
+const MessageView = memo(function MessageView({ m, view, cwd, agentSubs, agentWf, streaming, onStopTask, onOpenPreview }: MsgProps) {
   useT()
   if (m.role === 'user') {
     const cmd = (m.id || '').startsWith('cmd:') ? (m.id || '').split(':')[1] : ''
@@ -106,13 +129,12 @@ const MessageView = memo(function MessageView({ m, view, cwd, agentSubs, streami
   const showThink = (view === 'thinking' || view === 'verbose') && !!m.thinking
   const renderCalls = (cs: typeof calls): React.ReactNode => (
     <div className="cd-tools">
-      {cs.map((c) =>
-        canonTool(c.name) === 'Agent' ? (
-          <AgentCard key={c.id} call={c} sub={agentSubs?.[c.id]} view={view} cwd={cwd} onStop={onStopTask} onOpenPreview={onOpenPreview} />
-        ) : (
-          <ToolLine key={c.id} call={c} cwd={cwd} view={view} onOpenPreview={onOpenPreview} />
-        )
-      )}
+      {cs.map((c) => {
+        const nm = canonTool(c.name)
+        if (nm === 'Agent') return <AgentCard key={c.id} call={c} sub={agentSubs?.[c.id]} view={view} cwd={cwd} onStop={onStopTask} onOpenPreview={onOpenPreview} />
+        if (nm === 'Workflow') return <WorkflowCard key={c.id} call={c} subs={agentWf?.[c.id] || []} view={view} cwd={cwd} onStop={onStopTask} onOpenPreview={onOpenPreview} />
+        return <ToolLine key={c.id} call={c} cwd={cwd} view={view} onOpenPreview={onOpenPreview} />
+      })}
     </div>
   )
   return (
@@ -225,7 +247,7 @@ export function Transcript({ session, messages, live, view, config, cwd, onViewC
   const [limit, setLimit] = useState(PAGE)
   useEffect(() => { setLimit(PAGE); stick.current = true; setAway(false) }, [session.id])
 
-  const { byCall, orphans } = useMemo(() => linkAgents(messages, live.subagents), [messages, live.subagents])
+  const { byCall, byWorkflow, orphans } = useMemo(() => linkAgents(messages, live.subagents), [messages, live.subagents])
   const start = Math.max(0, messages.length - limit)
   const visible = foldToolOnlyMessages(messages.slice(start))
 
@@ -276,7 +298,7 @@ export function Transcript({ session, messages, live, view, config, cwd, onViewC
       }
       return
     }
-    const hasAgents = (m.toolCalls || []).some((c) => canonTool(c.name) === 'Agent')
+    const hasAgents = (m.toolCalls || []).some((c) => { const nm = canonTool(c.name); return nm === 'Agent' || nm === 'Workflow' })
     const isLastAssistant = m.role === 'assistant' && idx === messages.length - 1
     nodes.push(
       <MessageView
@@ -285,6 +307,7 @@ export function Transcript({ session, messages, live, view, config, cwd, onViewC
         view={view}
         cwd={cwd}
         agentSubs={hasAgents ? byCall : undefined}
+        agentWf={hasAgents ? byWorkflow : undefined}
         streaming={live.running && isLastAssistant}
         onStopTask={stop}
         onOpenPreview={onOpenPreview}

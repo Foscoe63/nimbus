@@ -86,7 +86,7 @@ export const DEFAULT_CONFIG: AppConfig = {
     quietHours: { days: [false, false, false, false, false, false, false], from: '22:00', to: '07:00' }
   },
   code: {
-    dynamicWorkflows: false,
+    dynamicWorkflows: true,
     promptSuggestions: true,
     summaryAndNextSteps: true,
     unrelatedTask: 'ask',
