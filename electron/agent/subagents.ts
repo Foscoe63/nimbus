@@ -372,7 +372,17 @@ export async function deliverMessage(ctx: RunContext, from: AgentInstance | null
   }
   const id = ctx.names.get(to) || (ctx.handles.has(to) ? to : undefined)
   const h = id ? ctx.handles.get(id) : undefined
-  if (!h) return { output: 'No agent named "' + to + '". Known: ' + (Array.from(ctx.names.keys()).join(', ') || '(none)'), isError: true }
+  if (!h) {
+    // Cross-session messaging: a session id, linked short name or "parent" delivered when no in-run agent matches.
+    const side = ctx.deps.sideSessions
+    const fromSessionId = ctx.req.conversationId
+    if (side && fromSessionId) {
+      const fromLabel = from ? (from.name || (from.def && from.def.name) || from.id) : 'main agent'
+      const res = await side.message(fromSessionId, fromLabel, to, text)
+      if (res.ok) return { output: res.status }
+    }
+    return { output: 'No agent named "' + to + '". Known: ' + (Array.from(ctx.names.keys()).join(', ') || '(none)'), isError: true }
+  }
   if (h.status === 'running' || h.status === 'background') {
     h.inst.push('[Message from ' + tag + '] ' + text)
     return { output: 'Message queued for "' + to + '"; it will see it on its next step.' }

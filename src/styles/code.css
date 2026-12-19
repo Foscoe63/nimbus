@@ -521,6 +521,10 @@ html[data-theme="light"] .cd-webview { background: #fff; }
 .cd-subchip-time { color: var(--c-muted); font-variant-numeric: tabular-nums; }
 .cd-subchip-action { cursor: pointer; border: 1px solid var(--c-border); background: var(--c-card); color: inherit; padding: 2px 10px; font: inherit; }
 .cd-subchip-action:hover { background: var(--c-row-hover); }
+.cd-side-note { margin: 6px 0; white-space: pre-wrap; }
+.cd-badge-linked { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-xs); font-weight: 600; color: var(--c-accent-text); background: var(--c-btn); border-radius: var(--r-pill); padding: 2px 8px; flex: none; }
+.cd-sb-linked { flex: none; color: var(--c-accent-text); }
+.cd-sb-linkedname { flex: none; color: var(--c-muted); font-size: var(--fs-xs); }
 
 /* diff review comments */
 .cd-dl, .cd-sc { position: relative; }

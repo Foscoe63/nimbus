@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 import type { NimbusApi } from '../../src/types/preload'
+import type { SideSessionEventPayload } from '../../shared/types'
 import type { MenuAction } from '../../shared/shortcuts'
 import { layoutBridge } from './layout'
 import { devicesApi } from './devices'
@@ -49,6 +50,7 @@ const api: NimbusApi = {
   deleteProject: (id) => invoke('projects:delete', id),
   onConfigUpdated: (cb) => subscribe('config:updated', cb),
   onConversationsChanged: (cb) => subscribe('conversations:changed', () => cb()),
+  onSideSessionEvent: (cb) => subscribe<[SideSessionEventPayload]>('side-session:event', (p) => cb(p)),
 
   // ---- providers / chat ----
   listModels: (id, cfg) => invoke('models:list', id, cfg),
@@ -91,6 +93,7 @@ const api: NimbusApi = {
       .finally(() => setTimeout(() => ipcRenderer.removeListener('agent:event', handler), 5000))
     return () => { void ipcRenderer.invoke('agent:abort', req.runId) }
   },
+  abortAgent: (runId) => invoke('agent:abort', runId),
   respondPermission: (id, decision) => invoke('agent:permission', id, decision),
   respondQuestion: (id, answers) => invoke('agent:question', id, answers),
   respondPlan: (id, decision, feedback) => invoke('agent:plan', id, decision, feedback),

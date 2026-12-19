@@ -47,7 +47,7 @@ export class AgentHost {
 
   constructor(private base: HostDeps) {}
 
-  private deps(): AgentDeps {
+  private deps(overrides?: Partial<AgentDeps>): AgentDeps {
     return {
       ...this.base,
       // one hidden browser window per run (closed when the run ends)
@@ -63,19 +63,20 @@ export class AgentHost {
       },
       askPermission: (req, signal) => this.permissions.ask(req.id, signal, 'deny'),
       askQuestion: (req, signal) => this.questions.ask(req.id, signal, null),
-      askPlan: (req, signal) => this.plans.ask(req.id, signal, { decision: 'reject', feedback: 'Cancelled' })
+      askPlan: (req, signal) => this.plans.ask(req.id, signal, { decision: 'reject', feedback: 'Cancelled' }),
+      ...(overrides || {})
     }
   }
 
-  /** Runs to completion; events are delivered through `emit`. */
-  async start(req: AgentRunRequest, emit: (e: AgentEvent) => void): Promise<void> {
+  /** Runs to completion; events are delivered through `emit`. Optional deps overrides are used for headless/linked runs. */
+  async start(req: AgentRunRequest, emit: (e: AgentEvent) => void, overrides?: Partial<AgentDeps>): Promise<void> {
     const enabledMap = this.base.config().providersEnabled
     if (enabledMap && enabledMap[req.providerId] === false) {
       emit({ type: 'error', error: 'This provider is turned off (Settings → Providers). Pick another model to continue.' })
       emit({ type: 'done', reason: 'error' })
       return
     }
-    const run = startAgentRun(req, this.deps(), emit)
+    const run = startAgentRun(req, this.deps(overrides), emit)
     const prevElicit = this.base.mcp.elicitationHandler
     const prevSampling = this.base.mcp.samplingHandler
     const prevNotice = this.base.mcp.onTaskNotice

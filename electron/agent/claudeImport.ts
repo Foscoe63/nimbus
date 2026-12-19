@@ -46,13 +46,33 @@ function convertHooks(hooksRaw: unknown): HookConfig[] {
     for (const g of groups) {
       const inner = g && Array.isArray(g.hooks) ? g.hooks : []
       for (const h of inner) {
-        if (!h || h.type !== 'command' || typeof h.command !== 'string' || !h.command.trim()) continue
-        out.push({
-          event: event as HookConfig['event'],
-          matcher: typeof g.matcher === 'string' && g.matcher ? g.matcher : undefined,
-          command: h.command,
-          timeoutMs: typeof h.timeout === 'number' ? h.timeout * 1000 : undefined
-        })
+        if (!h || typeof h !== 'object') continue
+        const matcher = typeof g.matcher === 'string' && g.matcher ? g.matcher : undefined
+        const timeoutMs = typeof h.timeout === 'number' ? h.timeout * 1000 : undefined
+        if (h.type === 'command') {
+          if (typeof h.command !== 'string' || !h.command.trim()) continue
+          out.push({ event: event as HookConfig['event'], matcher, command: h.command, timeoutMs })
+        } else if (h.type === 'agent' || h.type === 'prompt' || h.type === 'http' || h.type === 'mcp_tool') {
+          if (h.type === 'http' && typeof h.url !== 'string') continue
+          if (h.type === 'mcp_tool' && typeof h.tool !== 'string' && typeof h.toolName !== 'string') continue
+          out.push({
+            event: event as HookConfig['event'], matcher, timeoutMs,
+            type: h.type,
+            command: typeof h.command === 'string' ? h.command : '',
+            prompt: typeof h.prompt === 'string' ? h.prompt : undefined,
+            system: typeof h.system === 'string' ? h.system : undefined,
+            model: typeof h.model === 'string' ? h.model : undefined,
+            agentType: typeof h.agentType === 'string' ? h.agentType : typeof h.subagent_type === 'string' ? h.subagent_type : undefined,
+            agentName: typeof h.agentName === 'string' ? h.agentName : undefined,
+            description: typeof h.description === 'string' ? h.description : undefined,
+            background: typeof h.background === 'boolean' ? h.background : undefined,
+            url: typeof h.url === 'string' ? h.url : undefined,
+            method: typeof h.method === 'string' ? h.method : undefined,
+            headers: h.headers && typeof h.headers === 'object' ? h.headers as Record<string, string> : undefined,
+            tool: typeof h.tool === 'string' ? h.tool : typeof h.toolName === 'string' ? h.toolName : undefined,
+            arguments: h.arguments && typeof h.arguments === 'object' ? h.arguments as Record<string, unknown> : h.input && typeof h.input === 'object' ? h.input as Record<string, unknown> : undefined
+          })
+        }
       }
     }
   }

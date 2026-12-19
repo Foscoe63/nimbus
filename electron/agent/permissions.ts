@@ -557,6 +557,19 @@ export class PermissionPolicy {
       return { decision: 'ask', kind: 'mcp', summary: tool.replace(/^mcp__/, '').replace('__', ' → '), memo: { kind: 'mcp', keys: [key], risky: false } }
     }
 
+    if (tool === 'list_sessions' || tool === 'read_transcript' || tool === 'get_session' || tool === 'stop_session') return { decision: 'allow' }
+
+    if (tool === 'send_message') {
+      if (auto || this.isRemembered('bash', 'session_message')) return { decision: 'allow' }
+      return { decision: 'ask', kind: 'bash', summary: 'Send a message to session ' + trunc(String(input.session_id || ''), 60) + ': ' + trunc(String(input.message || ''), 160), memo: { kind: 'bash', keys: ['session_message'], risky: false } }
+    }
+
+    if (tool === 'start_session' || tool === 'hand_off_to_session') {
+      if (auto || this.isRemembered('bash', 'start_session')) return { decision: 'allow' }
+      const title = trunc(String(input.title || 'linked session'), 80)
+      return { decision: 'ask', kind: 'bash', summary: (tool === 'hand_off_to_session' ? 'Hand off to a new linked session: ' : 'Start a linked session: ') + title, memo: { kind: 'bash', keys: ['start_session'], risky: false } }
+    }
+
     if (tool === 'Workflow') {
       if (this.isRemembered('bash', 'workflow')) return { decision: 'allow' }
       const desc = String(input.description || input.title || input.name || '').trim()

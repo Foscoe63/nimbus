@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { api, uid } from './lib/api'
+import { handleSideSessionEvent } from './components/code/useAgentRun'
 import { accelFor, type MenuAction } from '../shared/shortcuts'
 import type { AppConfig, AppMode, ArtifactInfo, ArtifactKind, ArtifactTemplateInfo, Attachment, Conversation, Effort, PermissionMode, Project, RoutineInfo } from './lib/types'
 import { PROVIDERS_INFO } from './lib/providers'
@@ -335,6 +336,12 @@ function MainWindow() {
       configRef.current = cfg
       setConfigState(cfg)
     })
+    return () => off?.()
+  }, [])
+
+  // linked side-session notes/messages from the main process
+  useEffect(() => {
+    const off = api.onSideSessionEvent((p) => handleSideSessionEvent(p))
     return () => off?.()
   }, [])
 

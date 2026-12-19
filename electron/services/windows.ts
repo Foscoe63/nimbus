@@ -279,6 +279,8 @@ export function sendToMain(action: MenuAction, opts?: { focus?: boolean; target?
   }
 }
 
+export function mainWindowCount(): number { return mainWins.size }
+
 export function broadcast(channel: string, payload?: unknown): void {
   for (const w of BrowserWindow.getAllWindows()) {
     if (!w.isDestroyed()) w.webContents.send(channel, payload)

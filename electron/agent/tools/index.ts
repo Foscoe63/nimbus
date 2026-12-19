@@ -11,6 +11,7 @@ import {
   ReadMcpResource, ScheduleWakeup, Skill
 } from './misc'
 import { Agent, SendMessage } from './agent'
+import { GetSession, HandOffToSession, ListSessions, ReadTranscript, SendSessionMessage, StartSession, StopSession } from './sessions'
 import { LSP } from './lsp'
 import { Workflow } from './workflow'
 import { GetGoal, PauseGoal, SetGoal } from './goals'
@@ -77,6 +78,7 @@ export const STATIC_TOOLS: Tool[] = [
   MemoryList, MemoryRead, MemoryWrite,
   ListMcpResources, ReadMcpResource,
   SendMessage, Agent,
+  StartSession, HandOffToSession, ListSessions, ReadTranscript, GetSession, SendSessionMessage, StopSession,
   ToolSearch,
   LSP, Workflow, SetGoal, GetGoal, PauseGoal,
   BrowserOpen, BrowserText, BrowserScreenshot, ScreenCapture,

@@ -15,6 +15,7 @@ import { listModels } from '../providers/registry'
 import { updateConfig } from './appConfig'
 import { broadcast, sendToMain } from './windows'
 import { notify } from './notify'
+import { bindSideSessionHost, initSideSessions, sideSessions } from './sideSessions'
 import { setActiveRuns } from './power'
 import { ElectronBrowserDriver, capturePrimaryScreen } from './browserDriver'
 import { electronComputerDriver } from './computer'
@@ -294,6 +295,7 @@ export const agentHost: AgentHost = new AgentHost({
   buddy: (e) => postBuddy(e),
   rememberPermission: (memo) => persistRemembered(memo as Memo),
   workflowJournalDir: path.join(app.getPath('userData'), 'workflows'),
+  sideSessions,
   spillOutput,
   toolOutputsDir: toolOutputsDir(),
   skills: {
@@ -360,10 +362,12 @@ export const agentHost: AgentHost = new AgentHost({
   notify: (title, body) => notify(title, body, { bounce: true })
 })
 
+bindSideSessionHost(agentHost)
 mcpManager.googleProvider = { store: () => loadGoogleTokens(), save: (s) => saveGoogleTokens(s), creds: () => googleCreds() }
 
 export function initAgentHost(): void {
   try { ensureBuiltinSkills(path.join(app.getPath('userData'), 'skills')) } catch { /* best effort */ }
+  void initSideSessions()
   agentHost.onActiveChange = (n) => setActiveRuns(n)
   scheduler.load()
 }

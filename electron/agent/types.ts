@@ -3,6 +3,7 @@ import type {
   AgentEvent,
   AgentRunRequest,
   Attachment,
+  PermissionMode,
   MemoryItem,
   PermissionRequest,
   RememberedPermission,
@@ -81,6 +82,64 @@ export interface SkillsHost {
   /** enabled skills (name + description) */
   list(): Array<{ name: string; description: string }>
   read(name: string): SkillBundle | null
+}
+
+export interface SideSessionStartArgs {
+  title: string
+  prompt: string
+  context: 'fresh' | 'fork'
+  background?: string
+  useWorktree?: boolean
+  model?: string
+  effort?: string
+  name?: string
+  permissionMode?: string
+  initiation?: 'offer' | 'user_asked' | 'own_initiative'
+  handOff?: boolean
+  remainingPlan?: string
+  wakeWhenDone?: boolean
+}
+
+export interface SideSessionInfo {
+  sessionId: string
+  title: string
+  name?: string
+  startedBy?: string
+  state: string
+  running: boolean
+  archived?: boolean
+  cwd?: string
+  worktreePath?: string
+  branch?: string
+  updatedAt?: number
+  createdAt?: number
+  resultPreview?: string
+}
+
+export interface SideSessionParentContext {
+  sessionId: string
+  runId: string
+  title?: string
+  cwd: string
+  providerId: string
+  model: string
+  baseURL?: string
+  apiKey?: string
+  effort: 'low' | 'medium' | 'high'
+  tools: { files: boolean; shell: boolean; browser: boolean; mcp: boolean }
+  trustedFolders: string[]
+  bypassPermissions: boolean
+  systemPrompt?: string
+  permissionMode?: PermissionMode
+}
+
+export interface SideSessionsHost {
+  start(parent: SideSessionParentContext, args: SideSessionStartArgs): Promise<{ ok: true; session: SideSessionInfo } | { ok: false; error: string }>
+  list(fromSessionId: string, opts: { linked?: boolean; includeArchived?: boolean; limit?: number }): Promise<SideSessionInfo[]>
+  transcript(fromSessionId: string, ref: string, opts?: { limit?: number; before?: string }): Promise<{ ok: true; session: SideSessionInfo; text: string } | { ok: false; error: string }>
+  message(fromSessionId: string, fromName: string, ref: string, message: string): Promise<{ ok: true; status: string } | { ok: false; error: string }>
+  stop(fromSessionId: string, ref: string): Promise<{ ok: true; status: string } | { ok: false; error: string }>
+  get(fromSessionId: string, ref: string): Promise<SideSessionInfo | null>
 }
 
 export interface McpEventRecord { server: string; method: string; params?: unknown; at: number }
@@ -273,6 +332,8 @@ export interface AgentDeps {
   buddy?(e: { event: string; sessionId: string; title: string; status: string; time: string }): void
   /** workflow resume journal directory (services: userData/workflows) */
   workflowJournalDir?: string
+  /** linked side-session orchestration (services layer) */
+  sideSessions?: SideSessionsHost
   /** enabled-plugin hooks (computed per run by services; not persisted into config) */
   pluginHooksProvider?(): import('../../shared/types').HookConfig[]
   /** full agent definitions incl. plugins + disabledAgents filtering (services layer) */

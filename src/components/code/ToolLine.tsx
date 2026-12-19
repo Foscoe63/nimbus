@@ -2,7 +2,7 @@ import { useMemo, useState, type ReactNode } from 'react'
 import { useModMask } from '../mods/useModMask'
 import { ModTree } from '../mods/ModTree'
 import {
-  AlertCircle, Bell, Bot, Camera, Check, ChevronRight, Eye, FileCode2, FilePlus2, FileText, FolderSearch, Globe, HelpCircle, Keyboard, ListChecks, Map as MapIcon,
+  AlertCircle, Bell, Bot, Camera, Check, ChevronRight, Eye, FileCode2, FilePlus2, FileText, FolderSearch, GitFork, Globe, HelpCircle, Keyboard, ListChecks, Map as MapIcon,
   Monitor, MousePointerClick, Pencil, Plug, Search, Smartphone, Sparkles, Terminal, Users, Workflow, X, Ban, Wrench, BookOpen, Timer
 } from 'lucide-react'
 import { Spinner } from '../common'
@@ -45,6 +45,11 @@ function iconFor(name: string): ReactNode {
     case 'PushNotification': return <Bell {...p} />
     case 'LSP': return <FileCode2 {...p} />
     case 'Workflow': return <Workflow {...p} />
+    case 'start_session': case 'hand_off_to_session': return <GitFork {...p} />
+    case 'list_sessions': return <Users {...p} />
+    case 'read_transcript': case 'get_session': return <BookOpen {...p} />
+    case 'send_message': return <Bot {...p} />
+    case 'stop_session': return <Ban {...p} />
     case 'SimulatorList': case 'SimulatorBoot': case 'SimulatorShutdown': case 'SimulatorErase': case 'SimulatorInstall': case 'SimulatorLaunch': case 'SimulatorScreenshot': case 'SimulatorOpenUrl': return <Smartphone {...p} />
     default: return name.startsWith('mcp__') ? <Plug {...p} /> : <Wrench {...p} />
   }
@@ -133,6 +138,13 @@ function summaryOf(call: ToolCall, cwd?: string): { label: string; detail: strin
       const phases = (call.output || '').match(/phase/gi)?.length
       return { label: 'Workflow', detail: (name || t('code.tool.ranWorkflow')) + (phases ? t('code.tool.phases', { count: phases }) : '') }
     }
+    case 'start_session': return { label: 'Session', detail: str(i.title || i.prompt) }
+    case 'hand_off_to_session': return { label: 'Hand off', detail: str(i.title || i.remaining_plan) }
+    case 'list_sessions': return { label: 'Sessions', detail: i.linked ? t('code.sidebar.linked') : '' }
+    case 'read_transcript': return { label: 'Transcript', detail: str(i.session_id) }
+    case 'get_session': return { label: 'Session', detail: str(i.session_id) }
+    case 'send_message': return { label: 'Session message', detail: str(i.session_id) + (i.message ? ': ' + clip(str(i.message), 80) : '') }
+    case 'stop_session': return { label: 'Stop session', detail: str(i.session_id) }
     default: {
       if (call.name.startsWith('mcp__')) {
         const [, server, ...tool] = call.name.split('__')

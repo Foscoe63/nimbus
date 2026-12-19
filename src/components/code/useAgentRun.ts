@@ -6,7 +6,7 @@ import { toast } from '../common'
 import { api, uid } from '../../lib/api'
 import type {
   AgentEvent, AgentRunRequest, AppConfig, Attachment, ChatMessage, Conversation, PermissionRequest, PlanRequest,
-  QuestionRequest, SubagentStatus, TaskItem, TodoItem, ToolCall
+  QuestionRequest, SideSessionEventPayload, SubagentStatus, TaskItem, TodoItem, ToolCall
 } from '../../lib/types'
 import { activeContext, buildHistory, canonTool, contextWindowFor, estimateContextTokens, estimateTokens, isEditTool, isHtmlPath, isInFlight, isSvgPath, slugify, titleFromPrompt, toolFilePath } from './util'
 import { appendTextSegment, upsertToolSegment } from '../../lib/segments'
@@ -615,6 +615,56 @@ async function sendInternal(rec: Rec, text: string, attachments?: Attachment[], 
   await launch(rec)
 }
 
+function ensureRecForId(sessionId: string): Rec | null {
+  const existing = recs.get(sessionId)
+  if (existing) return existing
+  const found = host?.sessions.find((s) => s.id === sessionId)
+  if (!found) return null
+  const r = ensureRec(found)
+  r.baseSnapshot = found
+  return r
+}
+
+/** Apply a linked side-session event delivered by the main process: show the note and continue/queue the target session. */
+export function handleSideSessionEvent(p: SideSessionEventPayload): void {
+  if (!host || !p) return
+  if (p.kind === 'started' || p.kind === 'stopped') return
+  if (p.kind === 'finished') {
+    if (!p.parentSessionId || p.wakeParent === false) return
+    const rec = ensureRecForId(p.parentSessionId)
+    if (!rec) return
+    pushMsg(rec, { role: 'user', content: p.note, id: 'side-note:' + uid() })
+    rec.curIdx = -1
+    commit(rec, {})
+    persist(rec)
+    if (p.deliveredLive) return
+    if (rec.baseSnapshot.archived) return
+    if (rec.state.running || rec.state.prepping) {
+      if (rec.state.runId) void api.sendToAgent(rec.state.runId, 'main', p.note).catch(() => undefined)
+      else commit(rec, { queue: [...rec.state.queue, { id: uid(), text: p.note }] })
+    } else {
+      void launch(rec)
+    }
+    return
+  }
+  if (p.kind === 'message') {
+    if (!p.targetSessionId) return
+    const rec = ensureRecForId(p.targetSessionId)
+    if (!rec) return
+    pushMsg(rec, { role: 'user', content: p.note, id: 'side-note:' + uid() })
+    rec.curIdx = -1
+    commit(rec, {})
+    persist(rec)
+    if (p.deliveredLive) return
+    if (rec.state.running || rec.state.prepping) {
+      if (rec.state.runId) void api.sendToAgent(rec.state.runId, 'main', p.note).catch(() => undefined)
+      else commit(rec, { queue: [...rec.state.queue, { id: uid(), text: p.note }] })
+    } else {
+      void launch(rec)
+    }
+  }
+}
+
 export interface SendOptions { msgId?: string; planMode?: boolean }
 
 /** Send a user message to the session's agent; queues when a run is active. */
@@ -753,6 +803,8 @@ export function replaceMessages(session: Conversation, messages: ChatMessage[]):
 /** After an app restart: mark runs that were in flight as interrupted. */
 export function recoverInterrupted(session: Conversation): void {
   if (recs.has(session.id)) return
+  // Linked side sessions are driven by the main process while running; opening one must not mark it interrupted.
+  if (session.sideSession && session.sideState === 'running') return
   const hasInFlight = session.messages.some((m) => (m.toolCalls || []).some(isInFlight))
   if (session.status !== 'running' && session.status !== 'waiting' && !hasInFlight) return
   const rec = ensureRec(session)

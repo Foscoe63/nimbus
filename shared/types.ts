@@ -96,6 +96,19 @@ export interface Conversation {
   usage?: { inputTokens: number; outputTokens: number; cacheReadTokens?: number; cacheCreationTokens?: number }
   goal?: Goal
   autoRenamed?: boolean
+  // --- linked side sessions (Code sessions started by another session's agent) ---
+  /** parent session id that started this side session */
+  startedBy?: string
+  /** short handle used by the linked family (SendMessage/list_sessions/read_transcript) */
+  linkedName?: string
+  /** true when this Code session is a linked side session */
+  sideSession?: boolean
+  sideState?: 'running' | 'done' | 'error' | 'stopped'
+  sideRunId?: string
+  sideResult?: string
+  sideWakeParent?: boolean
+  sideCreatedAt?: number
+  sideEndedAt?: number
 }
 
 export interface Project {
@@ -245,14 +258,37 @@ export interface Goal {
   status: 'active' | 'paused' | 'met'
 }
 
+export type HookActionType = 'command' | 'http' | 'mcp_tool' | 'prompt' | 'agent'
+
 export interface HookConfig {
   event: 'PreToolUse' | 'PostToolUse' | 'SessionStart' | 'SessionEnd' | 'StopFailure' | 'Setup' | 'UserPromptSubmit' | 'Stop' | 'SubagentStart' | 'SubagentStop' | 'PermissionRequest' | 'Notification' | 'PreCompact' | 'PostCompact' | 'TaskCreated' | 'TaskCompleted' | 'FileChanged' | 'InstructionsLoaded' | 'CwdChanged' | 'Elicitation'
   /** regex matched against the tool name (Pre/Post) or agent type (Subagent*) */
   matcher?: string
-  command: string
+  /** action type; omitted = command (shell command with JSON payload on stdin) */
+  type?: HookActionType
+  /** command action: shell command (also kept required-ish for legacy configs) */
+  command?: string
   timeoutMs?: number
   /** plugin id this hook came from (plugin hooks only run while the plugin is enabled) */
   source?: string
+  /** http action */
+  url?: string
+  method?: string
+  headers?: Record<string, string>
+  body?: string
+  /** mcp_tool action */
+  tool?: string
+  arguments?: Record<string, unknown>
+  /** prompt or agent action */
+  prompt?: string
+  system?: string
+  model?: string
+  /** agent action */
+  agentType?: string
+  agentName?: string
+  description?: string
+  /** agent action: run in background (default true). Set false to await the agent inside the hook. */
+  background?: boolean
 }
 
 export interface AgentRunRequest {
@@ -660,4 +696,19 @@ export interface ExtensionInstallRequest {
   kind: 'dxt' | 'mcpb' | 'nimbus'
   userConfig: ExtensionUserConfigField[]
   serverNames: string[]
+}
+
+export interface SideSessionEventPayload {
+  kind: 'finished' | 'message' | 'started' | 'stopped'
+  parentSessionId?: string
+  targetSessionId?: string
+  fromSessionId?: string
+  sessionId: string
+  title?: string
+  name?: string
+  state?: string
+  report?: string
+  note: string
+  wakeParent?: boolean
+  deliveredLive?: boolean
 }

@@ -12,6 +12,7 @@ import { maybeGenerateMemory } from './memoryGen'
 import { currentBranch, repoRoot } from '../services/git'
 import { collectProjectInstructions, renderProjectInstructions } from './projectMemory'
 import { hookPayloadBase, runHooks } from './hooks'
+import './hookActions' // registers the agent/prompt/mcp hook-action runtime
 import { oneShot } from './oneshot'
 import { isSshCwd, parseSshUrl, SshTransport } from './ssh'
 

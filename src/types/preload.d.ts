@@ -24,7 +24,8 @@ import type {
   ModNode,
   ModOpResult,
   ModsUiInfo,
-  ExtensionInstallRequest
+  ExtensionInstallRequest,
+  SideSessionEventPayload
 } from '../../shared/types'
 import type { MenuAction } from '../../shared/shortcuts'
 
@@ -67,6 +68,8 @@ export interface NimbusApi {
   deleteProject(id: string): Promise<Project[]>
   onConfigUpdated(cb: (cfg: AppConfig) => void): () => void
   onConversationsChanged(cb: () => void): () => void
+  /** linked side-session lifecycle notes (finished/message/started/stopped) */
+  onSideSessionEvent(cb: (p: SideSessionEventPayload) => void): () => void
 
   // ---- providers / chat (Chat mode, no tools) ----
   listModels(id: string, cfg: { baseURL?: string; apiKey?: string }): Promise<string[]>
@@ -78,6 +81,8 @@ export interface NimbusApi {
 
   // ---- agent (Code mode, with tools) ----
   agentRun(req: AgentRunRequest, onEvent: (e: AgentEvent) => void): () => void // returns cancel
+  /** abort a live run by runId (e.g. a linked side session run shown in the sidebar) */
+  abortAgent(runId: string): Promise<void>
   respondPermission(permissionId: string, decision: 'allow' | 'allow-always' | 'deny'): Promise<void>
   /** answer an AskUserQuestion card; answers[question text] = chosen label (or labels joined by ', ' when multiSelect, or free text for "Other"); null = dismissed */
   respondQuestion(questionId: string, answers: Record<string, string> | null): Promise<void>

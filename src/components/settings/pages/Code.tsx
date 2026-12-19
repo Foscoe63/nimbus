@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Plus, Server, Trash2, TriangleAlert, X } from 'lucide-react'
 import { Badge, Button, ConfirmDialog, IconButton, LocalOnlyBadge, Modal, Section, Segmented, Select, TextField, Toggle, toast } from '../../common'
 import { api, uid } from '../../../lib/api'
-import type { AppConfig, HookConfig, SshHostConfig } from '../../../lib/types'
+import type { AppConfig, HookActionType, HookConfig, SshHostConfig } from '../../../lib/types'
 import { DText, Dot, Mono, NumberField, Notice, SRow, errMsg, type PageCtx } from '../kit'
 import { AllowedSitesModal, TrustedFoldersModal, siteSummary } from '../managers'
 import { cookieOptions } from './Capabilities'
@@ -139,47 +139,86 @@ function SshHostsSection({ ctx }: { ctx: PageCtx }) {
 
 /* ---------------------------------- hooks --------------------------------- */
 
+const HOOK_ACTIONS: HookActionType[] = ['command', 'agent', 'prompt', 'http', 'mcp_tool']
+
 function HooksSection({ ctx }: { ctx: PageCtx }) {
   const t = useT()
   const hooks = ctx.config.code.hooks ?? []
   const [event, setEvent] = useState<HookConfig['event']>('PostToolUse')
   const [matcher, setMatcher] = useState('')
+  const [kind, setKind] = useState<HookActionType>('command')
   const [command, setCommand] = useState('')
+  const [agentType, setAgentType] = useState('')
+  const [prompt, setPrompt] = useState('')
+  const [url, setUrl] = useState('')
+  const [tool, setTool] = useState('')
   const [err, setErr] = useState('')
 
   const add = () => {
     const cmd = command.trim()
-    if (!cmd) { setErr(t('settings.code.enterCommandToRun')); return }
-    const hook: HookConfig = { event, matcher: matcher.trim() || undefined, command: cmd }
+    if (kind === 'command' && !cmd) { setErr(t('settings.code.enterCommandToRun')); return }
+    if ((kind === 'agent' || kind === 'prompt') && !prompt.trim()) { setErr(t('settings.code.hookNeedPrompt')); return }
+    if (kind === 'http' && !url.trim()) { setErr(t('settings.code.hookNeedUrl')); return }
+    if (kind === 'mcp_tool' && !tool.trim()) { setErr(t('settings.code.hookNeedTool')); return }
+    const base: HookConfig = { event, matcher: matcher.trim() || undefined, command: '', ...(kind !== 'command' ? { type: kind } : {}) }
+    let hook: HookConfig
+    if (kind === 'command') hook = { event, matcher: matcher.trim() || undefined, command: cmd }
+    else if (kind === 'agent') hook = { ...base, prompt: prompt.trim(), agentType: agentType.trim() || 'general-purpose' }
+    else if (kind === 'prompt') hook = { ...base, prompt: prompt.trim() }
+    else if (kind === 'http') hook = { ...base, url: url.trim() }
+    else hook = { ...base, tool: tool.trim() }
     ctx.patch('code.hooks', [...hooks, hook])
-    setCommand('')
+    setCommand(''); setPrompt(''); setUrl(''); setTool('')
     setErr('')
   }
   const remove = (i: number) => ctx.patch('code.hooks', hooks.filter((_, j) => j !== i))
+  const canAdd = kind === 'command' ? !!command.trim() : kind === 'http' ? !!url.trim() : kind === 'mcp_tool' ? !!tool.trim() : !!prompt.trim()
+  const summaryOf = (h: HookConfig): string => {
+    const k = h.type || 'command'
+    if (k === 'command') return h.command || ''
+    if (k === 'agent') return (h.agentType || 'general-purpose') + (h.prompt ? ' · ' + h.prompt : '')
+    if (k === 'prompt') return h.prompt || ''
+    if (k === 'http') return (h.method || 'POST') + ' ' + (h.url || '')
+    return h.tool || ''
+  }
 
   return (
-    <Section title={t('settings.code.hooks')} description={t('settings.code.commandsNimbusRunsAtLifecycle')}>
+    <Section title={t('settings.code.hooks')} description={t('settings.code.hookActionDesc')}>
       {hooks.length === 0 ? (
         <div className="st-hint">{t('settings.code.noHooksYet')}</div>
       ) : (
         <ul className="st-ssh-list">
-          {hooks.map((h, i) => (
-            <li key={i} className="st-ssh-row">
-              <Badge>{h.event}</Badge>
-              <div className="st-mgr-text">
-                <div className="st-hook-cmd"><Mono>{h.command}</Mono></div>
-                {h.matcher && <div className="st-mgr-sub">{t('settings.code.when')} <Mono>{h.matcher}</Mono> {t('settings.code.matches')}</div>}
-              </div>
-              <IconButton label={t('settings.code.removeHook')} icon={<X size={15} />} danger onClick={() => remove(i)} />
-            </li>
-          ))}
+          {hooks.map((h, i) => {
+            const k = h.type || 'command'
+            return (
+              <li key={i} className="st-ssh-row">
+                <Badge>{h.event}</Badge>
+                {k !== 'command' && <Badge>{t('settings.code.hookType.' + k)}</Badge>}
+                <div className="st-mgr-text">
+                  <div className="st-hook-cmd"><Mono>{summaryOf(h)}</Mono></div>
+                  {h.matcher && <div className="st-mgr-sub">{t('settings.code.when')} <Mono>{h.matcher}</Mono> {t('settings.code.matches')}</div>}
+                </div>
+                <IconButton label={t('settings.code.removeHook')} icon={<X size={15} />} danger onClick={() => remove(i)} />
+              </li>
+            )
+          })}
         </ul>
       )}
       <div className="st-hooks-add">
         <Select<HookConfig['event']> searchable width="100%" value={event} aria-label={t('settings.code.hookEvent')} options={HOOK_EVENTS.map((e) => ({ value: e, label: e }))} onChange={setEvent} />
         <TextField value={matcher} placeholder={t('settings.code.matcherOptional')} aria-label={t('settings.code.hookMatcher')} mono onValueChange={setMatcher} onKeyDown={(e) => { if (e.key === 'Enter') add() }} />
-        <TextField value={command} placeholder={t('settings.code.commandEGGitDiff')} aria-label={t('settings.code.hookCommand')} mono error={err || undefined} onValueChange={(v) => { setCommand(v); setErr('') }} onKeyDown={(e) => { if (e.key === 'Enter') add() }} />
-        <Button variant="primary" icon={<Plus size={14} />} disabled={!command.trim()} onClick={add}>{t('settings.code.add')}</Button>
+        <Select<HookActionType> width="100%" value={kind} aria-label={t('settings.code.hookAction')} options={HOOK_ACTIONS.map((k) => ({ value: k, label: t('settings.code.hookType.' + k) }))} onChange={(v) => { setKind(v); setErr('') }} />
+        {kind === 'command' && <TextField value={command} placeholder={t('settings.code.commandEGGitDiff')} aria-label={t('settings.code.hookCommand')} mono error={err || undefined} onValueChange={(v) => { setCommand(v); setErr('') }} onKeyDown={(e) => { if (e.key === 'Enter') add() }} />}
+        {kind === 'agent' && (
+          <>
+            <TextField value={agentType} placeholder={t('settings.code.hookAgentType')} aria-label={t('settings.code.hookAgentType')} mono onValueChange={setAgentType} onKeyDown={(e) => { if (e.key === 'Enter') add() }} />
+            <TextField value={prompt} placeholder={t('settings.code.hookAgentPrompt')} aria-label={t('settings.code.hookAgentPrompt')} mono error={err || undefined} onValueChange={(v) => { setPrompt(v); setErr('') }} onKeyDown={(e) => { if (e.key === 'Enter') add() }} />
+          </>
+        )}
+        {kind === 'prompt' && <TextField value={prompt} placeholder={t('settings.code.hookPrompt')} aria-label={t('settings.code.hookPrompt')} mono error={err || undefined} onValueChange={(v) => { setPrompt(v); setErr('') }} onKeyDown={(e) => { if (e.key === 'Enter') add() }} />}
+        {kind === 'http' && <TextField value={url} placeholder={t('settings.code.hookUrl')} aria-label={t('settings.code.hookUrl')} mono error={err || undefined} onValueChange={(v) => { setUrl(v); setErr('') }} onKeyDown={(e) => { if (e.key === 'Enter') add() }} />}
+        {kind === 'mcp_tool' && <TextField value={tool} placeholder={t('settings.code.hookTool')} aria-label={t('settings.code.hookTool')} mono error={err || undefined} onValueChange={(v) => { setTool(v); setErr('') }} onKeyDown={(e) => { if (e.key === 'Enter') add() }} />}
+        <Button variant="primary" icon={<Plus size={14} />} disabled={!canAdd} onClick={add}>{t('settings.code.add')}</Button>
       </div>
     </Section>
   )

@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react'
-import { Archive, Check, ChevronDown, ChevronRight, CircleAlert, Copy, Folder, FolderOpen, GitBranch, History, ListFilter, Pencil, Pin, PinOff, Plus, Trash2 } from 'lucide-react'
+import { Archive, Check, ChevronDown, ChevronRight, CircleAlert, Copy, Folder, FolderOpen, GitBranch, GitFork, History, ListFilter, Pencil, Pin, PinOff, Plus, Trash2 } from 'lucide-react'
 import { ConfirmDialog, IconButton, Menu, Spinner, useContextMenu, type MenuItem } from '../common'
 import { api } from '../../lib/api'
 import type { Conversation, Project } from '../../lib/types'
@@ -44,13 +44,40 @@ function StatusGlyph({ s }: { s: Conversation }) {
   }
 }
 
+/** Order a folder's sessions as a tree: linked side sessions nest under the session that started them. */
+function orderSessionsForTree(list: Conversation[]): Array<{ s: Conversation; depth: number }> {
+  const inList = new Map(list.map((s) => [s.id, s]))
+  const children = new Map<string, Conversation[]>()
+  const roots: Conversation[] = []
+  for (const s of list) {
+    if (s.startedBy && s.startedBy !== s.id && inList.has(s.startedBy)) {
+      const arr = children.get(s.startedBy) || []
+      arr.push(s)
+      children.set(s.startedBy, arr)
+    } else roots.push(s)
+  }
+  const out: Array<{ s: Conversation; depth: number }> = []
+  const seen = new Set<string>()
+  const walk = (s: Conversation, depth: number): void => {
+    if (seen.has(s.id)) return
+    seen.add(s.id)
+    out.push({ s, depth })
+    for (const c of (children.get(s.id) || []).slice().sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0))) walk(c, depth + 1)
+  }
+  for (const r of roots) walk(r, 0)
+  for (const s of list) if (!seen.has(s.id)) walk(s, 0)
+  return out
+}
+
 interface RowProps extends Pick<CodeSidebarProps, 'onSelect' | 'onDelete' | 'onPin' | 'onRename' | 'onArchive'> {
   s: Conversation
   active: boolean
   folderLabel?: string
+  depth?: number
+  parentTitle?: string
 }
 
-function SessionRow({ s, active, onSelect, onDelete, onPin, onRename, onArchive, folderLabel }: RowProps) {
+function SessionRow({ s, active, onSelect, onDelete, onPin, onRename, onArchive, folderLabel, depth = 0, parentTitle }: RowProps) {
   const t = useT()
   const [renaming, setRenaming] = useState(false)
   const [draft, setDraft] = useState('')
@@ -73,7 +100,8 @@ function SessionRow({ s, active, onSelect, onDelete, onPin, onRename, onArchive,
   }
   return (
     <div
-      className={'cd-sb-session' + (active ? ' is-active' : '')}
+      className={'cd-sb-session' + (active ? ' is-active' : '') + (s.sideSession || s.startedBy ? ' is-side' : '')}
+      style={depth ? { marginLeft: depth * 14 } : undefined}
       role="treeitem"
       aria-selected={active}
       tabIndex={0}
@@ -101,7 +129,9 @@ function SessionRow({ s, active, onSelect, onDelete, onPin, onRename, onArchive,
       ) : (
         <>
           {s.pinned && <Pin size={11} className="cd-sb-pin" aria-label={t('code.sidebar.pinned')} />}
+          {(s.sideSession || s.startedBy) && <span className="cd-sb-linked" title={parentTitle ? t('code.sidebar.startedFrom', { title: parentTitle }) : t('code.sidebar.linked')}><GitFork size={11} aria-label={t('code.sidebar.linked')} /></span>}
           <span className="cd-sb-title" title={s.title}>{s.title || t('code.sidebar.untitled')}</span>
+          {s.linkedName && (s.sideSession || s.startedBy) && <span className="cd-sb-linkedname">@{s.linkedName}</span>}
           {folderLabel && <span className="cd-sb-folder-tag">{folderLabel}</span>}
           <span className="cd-sb-glyphs">
             <StatusGlyph s={s} />
@@ -244,12 +274,12 @@ export function CodeSidebar(props: CodeSidebarProps) {
                   <Menu items={fitems} placement="bottom-start" minWidth={200} trigger={(tp) => <IconButton label={t('code.sidebar.folderActions')} icon={<span className="cd-dots">···</span>} {...tp} />} />
                 </span>
               </div>
-              {open && f.list.map((s) => <SessionRow key={s.id} s={s} active={s.id === activeId} {...rowProps} />)}
+              {open && orderSessionsForTree(f.list).map(({ s, depth }) => <SessionRow key={s.id} s={s} active={s.id === activeId} depth={depth} parentTitle={s.startedBy ? sessions.find((p) => p.id === s.startedBy)?.title : undefined} {...rowProps} />)}
               {open && f.list.length === 0 && <div className="cd-sb-empty">{t('code.sidebar.noSessions')}</div>}
             </div>
           )
         })}
-        {mode === 'recents' && recents.map((s) => <SessionRow key={s.id} s={s} active={s.id === activeId} folderLabel={basename(s.cwd || '')} {...rowProps} />)}
+        {mode === 'recents' && recents.map((s) => <SessionRow key={s.id} s={s} active={s.id === activeId} folderLabel={basename(s.cwd || '')} parentTitle={s.startedBy ? sessions.find((p) => p.id === s.startedBy)?.title : undefined} {...rowProps} />)}
         {sessions.length === 0 && pinnedFolders.length === 0 && !(props.projects && props.projects.length > 0) && (
           <div className="cd-sb-blank">
             <p>{t('code.sidebar.noSessionsDesc')}</p>

@@ -11,13 +11,16 @@ import { fileURLToPath } from 'url'
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'nimbus-agent-tests-'))
 const tsc = path.join(root, 'node_modules', '.bin', 'tsc')
-const files = ['electron/agent/run.ts', 'shared/defaults.ts']
+const files = ['electron/agent/run.ts', 'shared/defaults.ts', 'electron/agent/sideTranscript.ts']
 execFileSync(tsc, [...files, '--ignoreConfig', '--module', 'commonjs', '--target', 'es2022', '--esModuleInterop', '--skipLibCheck', '--types', 'node', '--outDir', tmp + '/out'], { cwd: root, stdio: 'inherit' })
 try { fs.symlinkSync(path.join(root, 'node_modules'), path.join(tmp, 'node_modules'), 'dir') } catch { /* exists */ }
 const req = createRequire(import.meta.url)
 const runMod = req(tmp + '/out/electron/agent/run.js')
 const defaults = req(tmp + '/out/shared/defaults.js')
 const perms = req(tmp + '/out/electron/agent/permissions.js')
+const sideTranscriptMod = req(tmp + '/out/electron/agent/sideTranscript.js')
+const sessTools = req(tmp + '/out/electron/agent/tools/sessions.js')
+const hooksMod = req(tmp + '/out/electron/agent/hooks.js')
 
 let fails = 0
 const t = (name, cond) => { console.log((cond ? 'PASS' : 'FAIL') + ' ' + name); if (!cond) fails++ }
@@ -68,6 +71,7 @@ function decide(body) {
   }
   if (isChild) {
     serverState.childCalls++
+    if (lastUser.includes('HOOK_AGENT_TASK')) return { delay: 80, text: 'HOOK_AGENT_DONE' }
     if (lastUser.includes('SLOW_WF')) return { delay: 3000, text: 'SLOW_WF_OK' }
     if (lastUser.includes('SLOW_AGENT')) return { delay: 3000, text: 'SLOW_AGENT_OK' }
     if (lastUser.includes('FOLLOW_UP')) return { text: 'TALK_FOLLOWED' }
@@ -126,6 +130,11 @@ function decide(body) {
         description: 'workflow test',
         script: "phase('P1'); const rs = await parallel([async () => agent('WF_A', {description:'wf a'}), async () => agent('WF_B', {description:'wf b'})]); phase('P2'); return 'WF:' + rs.join('+')"
       } }] }
+    }
+    if (allUser.includes('HOOK_START')) {
+      if (allUser.includes('HOOK_AGENT_DONE')) return { text: 'HOOK_COMPLETE' }
+      if (last.role === 'tool') return { text: 'HOOK_WAIT' }
+      return { tool: [{ name: 'TaskCreate', args: { subject: 'Hook task', description: 'trigger hook' } }] }
     }
     if (allUser.includes('WF_STOP_START')) {
       if (toolText.includes('Workflow aborted')) return { text: 'WF_STOP_COMPLETE' }
@@ -411,6 +420,70 @@ t('default parallelAgents pool cap is 4', req(tmp + '/out/electron/agent/instanc
   t('stop: aborting a running foreground Agent stops it quickly (host stopTask path)', Boolean(h) && done?.status === 'aborted' && Date.now() - t0 < 1500 && finalText(ctx.events).includes('STOP_AGENT_COMPLETE'))
 }
 
+// ---------------- 6c. agent-action hook: PostToolUse hook spawns a background subagent ----------------
+{
+  cfg.hooks = [{ event: 'PostToolUse', matcher: 'TaskCreate', type: 'agent', prompt: 'HOOK_AGENT_TASK for {{tool_name}}', agentType: 'general-purpose', description: 'hook spawned worker', background: true, command: '' }]
+  const ctx = startRun('HOOK_START')
+  await waitDone(ctx)
+  cfg.hooks = []
+  const start = ctx.events.find((e) => e.type === 'subagent_start' && e.description === 'hook spawned worker')
+  const done = ctx.events.find((e) => e.type === 'subagent_done' && e.id === start?.id)
+  const hookedNotice = ctx.events.some((e) => e.type === 'notice' && /Hook started agent: hook spawned worker/.test(e.message || ''))
+  t('agent hook type: PostToolUse hook spawned a background agent and it delivered its result', Boolean(start) && start.background === true && done?.status === 'done' && String(done?.result || '').includes('HOOK_AGENT_DONE') && finalText(ctx.events).includes('HOOK_COMPLETE'))
+  t('agent hook type: hook action rendered {{tool_name}} and posted an info notice', hookedNotice)
+  t('hook template rendering replaces placeholders', hooksMod.renderHookTemplate('{{event}}: {{tool_name}} {{json}}', { event: 'PostToolUse', tool_name: 'Read', cwd: '/x', session_id: 's1' }).includes('PostToolUse: Read') && hooksMod.renderHookTemplate('{{json}}', { cwd: '/x', session_id: 's1' }).includes('"cwd": "/x"'))
+}
+
+// ---------------- 6d. side transcript reducer + session tool validation/routing (stubbed host) ----------------
+{
+  const st = new sideTranscriptMod.SideTranscript([{ id: 'u1', role: 'user', content: 'do work', ts: 1 }])
+  st.apply({ type: 'text', content: 'Working' })
+  st.apply({ type: 'step', index: 1 })
+  st.apply({ type: 'tool_call', call: { id: 'c1', name: 'Read', input: { file_path: '/x' }, status: 'running', startedAt: 1 } })
+  st.apply({ type: 'tool_call', call: { id: 'c1', name: 'Read', input: { offset: 2 }, status: 'done', output: 'hello', durationMs: 5 } })
+  st.apply({ type: 'step', index: 2 })
+  st.apply({ type: 'text', content: 'Final report' })
+  const msgs = st.messages
+  const call = msgs.find((m) => m.role === 'assistant' && m.toolCalls && m.toolCalls.length)?.toolCalls?.[0]
+  t('side transcript: builds user/assistant messages with tool calls merged and final report', msgs.length === 4 && call?.id === 'c1' && call?.output === 'hello' && call?.input?.file_path === '/x' && call?.input?.offset === 2 && call?.status === 'done' && st.finalReport() === 'Final report')
+  t('side transcript: prompt helpers (fresh background, instructions)', sideTranscriptMod.sideUserMessage('fresh', 'task', 'bg') === 'bg\n\n---\n\ntask' && sideTranscriptMod.sideUserMessage('fork', 'task', 'bg') === 'task' && /Linked side session/.test(sideTranscriptMod.buildSideSessionInstructions({ name: 'w', title: 'T', parentSessionId: 'p1' })))
+  t('side transcript: warning/error notices are recorded', (() => { const s2 = new sideTranscriptMod.SideTranscript([]); s2.apply({ type: 'notice', level: 'warn', message: 'watch out' }); s2.apply({ type: 'error', error: 'boom' }); return s2.messages.length === 2 && s2.failure() === 'boom' })())
+
+  const calls = []
+  const info = { sessionId: 'side-1', title: 'Worker', name: 'worker', startedBy: 'parent-1', state: 'running', running: true, branch: 'nimbus/side-worker', worktreePath: '/wt' }
+  const stub = {
+    start: async (parent, args) => { calls.push({ op: 'start', parent, args }); return { ok: true, session: info } },
+    list: async (from, opts) => { calls.push({ op: 'list', from, opts }); return [info] },
+    transcript: async (from, ref, opts) => { calls.push({ op: 'transcript', from, ref, opts }); return { ok: true, session: info, text: 'Session: "Worker" transcript body' } },
+    message: async (from, fromName, ref, message) => { calls.push({ op: 'message', from, fromName, ref, message }); return { ok: true, status: 'Message delivered to session side-1' } },
+    stop: async (from, ref) => { calls.push({ op: 'stop', from, ref }); return { ok: true, status: 'Stopped session side-1' } },
+    get: async (from, ref) => { calls.push({ op: 'get', from, ref }); return info }
+  }
+  const inst = { isRoot: true, name: undefined, def: null, ctx: { req: { conversationId: 'parent-1', runId: 'r1', cwd: '/proj', providerId: 'custom', model: 'mock', effort: 'medium', tools: { files: true, shell: true, browser: false, mcp: false }, trustedFolders: [], bypassPermissions: false, systemPrompt: '', permissionMode: 'auto' }, deps: { sideSessions: stub } } }
+  const shortBg = await sessTools.StartSession.run(inst, { title: 'T', prompt: 'p', initiation: 'user_asked', context: 'fresh', background: 'too short' })
+  const noTitle = await sessTools.StartSession.run(inst, { title: '', prompt: 'p', initiation: 'user_asked' })
+  const badInit = await sessTools.StartSession.run(inst, { title: 'T', prompt: 'p', initiation: 'nope' })
+  t('start_session validates title, initiation and fresh background length', shortBg.isError && /80 characters/.test(shortBg.output) && noTitle.isError && badInit.isError)
+  const bg = 'b'.repeat(90)
+  const okStart = await sessTools.StartSession.run(inst, { title: 'Worker', prompt: 'do the work', initiation: 'user_asked', context: 'fresh', background: bg, name: 'worker', use_worktree: true, wake_when_done: false })
+  const startCall = calls.find((c) => c.op === 'start')
+  t('start_session forwards parent context and args, returns session id/name/branch', !okStart.isError && /side-1/.test(okStart.output) && /name: worker/.test(okStart.output) && startCall?.parent?.sessionId === 'parent-1' && startCall?.args?.context === 'fresh' && startCall?.args?.background === bg && startCall?.args?.useWorktree === true && startCall?.args?.wakeWhenDone === false)
+  const forkStart = await sessTools.StartSession.run(inst, { title: 'Fork worker', prompt: 'task', initiation: 'own_initiative', context: 'fork' })
+  const forkCall = calls.filter((c) => c.op === 'start')[1]
+  t('start_session fork context works without fresh background', !forkStart.isError && forkCall?.args?.context === 'fork')
+  const handoff = await sessTools.HandOffToSession.run(inst, { title: 'Continue work', remaining_plan: 'finish tests' })
+  const hCall = calls.filter((c) => c.op === 'start')[2]
+  t('hand_off_to_session starts a forked linked session with the remaining plan', !handoff.isError && /Handed off/.test(handoff.output) && hCall?.args?.context === 'fork' && hCall?.args?.handOff === true && hCall?.args?.prompt === 'finish tests')
+  const list = await sessTools.ListSessions.run(inst, { linked: true })
+  const tr = await sessTools.ReadTranscript.run(inst, { session_id: 'worker', limit: 10 })
+  const msg = await sessTools.SendSessionMessage.run(inst, { session_id: 'parent', message: 'status?' })
+  const got = await sessTools.GetSession.run(inst, { session_id: 'side-1' })
+  const stopped = await sessTools.StopSession.run(inst, { session_id: 'side-1' })
+  t('list/read/send/get/stop session tools route to the side-session host', !list.isError && /@worker/.test(list.output) && /branch=nimbus\/side-worker/.test(list.output) && /transcript body/.test(tr.output) && /Message delivered/.test(msg.output) && /"sessionId": "side-1"/.test(got.output) && /Stopped session side-1/.test(stopped.output) && calls.some((c) => c.op === 'message' && c.ref === 'parent' && c.message === 'status?'))
+  const noHostRes = await sessTools.StartSession.run({ ...inst, ctx: { ...inst.ctx, deps: {} } }, { title: 'T', prompt: 'p', initiation: 'user_asked' })
+  t('side-session tools fail cleanly without a host', noHostRes.isError && /not available/.test(noHostRes.output))
+}
+
 // ---------------- 7. permission policy: Workflow asks in manual mode, remembered allows ----------------
 {
   const pol = new perms.PermissionPolicy({ mode: 'manual', bypass: false, cwd: runDir, trusted: [], allowedSites: () => [], sandbox: 'off' })
@@ -420,6 +493,13 @@ t('default parallelAgents pool cap is 4', req(tmp + '/out/electron/agent/instanc
   t('permissions: remembered workflow permission allows later workflows', pol.evaluate('Workflow', { script: 'return 2' }).decision === 'allow')
   const pol2 = new perms.PermissionPolicy({ mode: 'manual', bypass: true, cwd: runDir, trusted: [], allowedSites: () => [], sandbox: 'off' })
   t('permissions: bypass allows Workflow', pol2.evaluate('Workflow', { script: 'return 3' }).decision === 'allow')
+  const vS = pol.evaluate('start_session', { title: 'Worker' })
+  t('permissions: start_session asks in manual mode', vS.decision === 'ask' && /linked session/i.test(vS.summary || ''))
+  if (vS.decision === 'ask') pol.remember(vS.memo)
+  t('permissions: remembered start_session allows later starts', pol.evaluate('hand_off_to_session', { title: 'X' }).decision === 'allow')
+  t('permissions: read-only session tools are allowed', pol.evaluate('list_sessions', {}).decision === 'allow' && pol.evaluate('read_transcript', { session_id: 's' }).decision === 'allow')
+  const autoPol = new perms.PermissionPolicy({ mode: 'auto', bypass: false, cwd: runDir, trusted: [], allowedSites: () => [], sandbox: 'off' })
+  t('permissions: auto mode allows starting/messaging linked sessions', autoPol.evaluate('start_session', { title: 'A' }).decision === 'allow' && autoPol.evaluate('send_message', { session_id: 's', message: 'hi' }).decision === 'allow')
 }
 
 server.close()

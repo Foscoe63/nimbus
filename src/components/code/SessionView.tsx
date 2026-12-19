@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Archive, Copy, Eye, FolderOpen, Laptop, Pencil, PanelRight, Pin, PinOff, Share, Trash2, LayoutPanelLeft, X, History } from 'lucide-react'
+import { Archive, Copy, Eye, FolderOpen, GitFork, Laptop, Pencil, PanelRight, Pin, PinOff, Share, Trash2, LayoutPanelLeft, X, History } from 'lucide-react'
 import { Button, ConfirmDialog, IconButton, Menu, Modal, Spinner, toast, type MenuItem } from '../common'
 import { Markdown } from '../../lib/markdown'
 import { api, uid } from '../../lib/api'
@@ -65,6 +65,7 @@ export function SessionView(p: SessionViewProps) {
   const [btw, setBtw] = useState<Btw | null>(null)
   const btwCancel = useRef<(() => void) | null>(null)
   const cwd = session.worktreePath || session.cwd || ''
+  const sideBusy = session.sideSession === true && session.sideState === 'running' && !live.running
 
   useEffect(() => { recoverInterrupted(session) }, [session.id]) // eslint-disable-line react-hooks/exhaustive-deps
   // Review comments from the Changes pane land in the composer for the user to send
@@ -254,6 +255,7 @@ export function SessionView(p: SessionViewProps) {
           </button>
         )}
         <Menu items={menuItems} placement="bottom-start" minWidth={220} trigger={(tp) => <IconButton label={tr('code.session.sessionActions')} icon={<span className="cd-dots">···</span>} {...tp} />} />
+        {session.startedBy && <span className="cd-badge-linked" title={tr('code.session.linkedTitle', { id: session.startedBy })}><GitFork size={12} /> {session.linkedName ? '@' + session.linkedName : tr('code.session.linkedBadge')}</span>}
         {isSshCwd(session.cwd) && <span className="cd-badge-ssh" title={session.cwd}>SSH</span>}
         {live.planMode && <span className="cd-modechip">{tr('code.session.planMode')}</span>}
         <div className="cd-header-spacer" />
@@ -321,12 +323,12 @@ export function SessionView(p: SessionViewProps) {
             onRequestModels={p.onRequestModels}
             planMode={live.planMode}
             onTogglePlan={() => setPlanMode(sess, !live.planMode)}
-            running={live.running || !!live.prepping}
+            running={live.running || !!live.prepping || sideBusy}
             queue={live.queue}
             onRemoveQueued={(id) => removeQueued(session.id, id)}
             onSendQueued={(id) => sendQueuedNow(session.id, id)}
             onSend={(txt, a) => send(txt || tr('code.new.attachedFilesFallback'), a)}
-            onStop={() => stopRun(session.id)}
+            onStop={() => { if (sideBusy) { if (session.sideRunId) void api.abortAgent(session.sideRunId).catch(() => undefined) } else stopRun(session.id) }}
             commands={commands}
             skills={p.skills}
             onSkill={(name, args, atts) => send('/' + name + (args ? ' ' + args : ''), atts || [], 'cmd:skill:' + name + ':' + uid())}

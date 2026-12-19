@@ -110,6 +110,10 @@ function CopyBtn({ text }: { text: string }) {
 const MessageView = memo(function MessageView({ m, view, cwd, agentSubs, agentWf, streaming, onStopTask, onOpenPreview }: MsgProps) {
   useT()
   if (m.role === 'user') {
+    if ((m.id || '').startsWith('side-note:')) {
+      const plain = (m.content || '').replace(/^<side-sessions-event>\s*/, '').replace(/\s*<\/side-sessions-event>$/, '')
+      return <div className="cd-notice cd-side-note"><Info size={13} /><MaskedText component="CommandOutput" text={plain} /></div>
+    }
     const cmd = (m.id || '').startsWith('cmd:') ? (m.id || '').split(':')[1] : ''
     return (
       <div className="cd-msg cd-user">
