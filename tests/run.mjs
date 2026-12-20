@@ -10,7 +10,7 @@ import { fileURLToPath } from 'url'
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'nimbus-tests-'))
 const tsc = path.join(root, 'node_modules', '.bin', 'tsc')
-const files = ['src/lib/segments.ts', 'src/lib/toolSummary.ts', 'src/lib/estimate.ts', 'src/lib/skillProfiles.ts', 'electron/agent/stuck.ts', 'electron/agent/artifacts.ts', 'electron/agent/compact.ts', 'electron/agent/trace.ts', 'electron/mods/archive.ts', 'shared/shortcuts.ts', 'shared/modContract.ts', 'src/lib/diffComments.ts', 'electron/agent/retry.ts', 'electron/agent/checkpoints.ts', 'src/lib/i18n/index.ts', 'src/lib/i18n/catalogs.ts', 'electron/services/i18n.ts', 'src/lib/mcpPresets.ts', 'shared/artifactStudio.ts', 'electron/agent/pptxModel.ts', 'electron/agent/sandbox.ts', 'electron/services/artifactApp.ts', 'src/components/code/util.ts', 'src/lib/slash.ts', 'src/components/code/slash.ts', 'src/components/chat/slash.ts', 'shared/windowLayout.ts', 'shared/watchTimeline.ts', 'shared/deviceUi.ts', 'electron/services/convFiles.ts', 'shared/artifactBridgeShim.ts', 'electron/services/mlxModels.ts']
+const files = ['src/lib/segments.ts', 'src/lib/toolSummary.ts', 'src/lib/estimate.ts', 'src/lib/skillProfiles.ts', 'electron/agent/stuck.ts', 'electron/agent/artifacts.ts', 'electron/agent/compact.ts', 'electron/agent/trace.ts', 'electron/mods/archive.ts', 'shared/shortcuts.ts', 'shared/modContract.ts', 'src/lib/diffComments.ts', 'electron/agent/retry.ts', 'electron/agent/checkpoints.ts', 'src/lib/i18n/index.ts', 'src/lib/i18n/catalogs.ts', 'electron/services/i18n.ts', 'src/lib/mcpPresets.ts', 'shared/artifactStudio.ts', 'electron/agent/pptxModel.ts', 'electron/agent/sandbox.ts', 'electron/services/artifactApp.ts', 'src/components/code/util.ts', 'src/lib/slash.ts', 'src/components/code/slash.ts', 'src/components/chat/slash.ts', 'shared/windowLayout.ts', 'shared/watchTimeline.ts', 'shared/deviceUi.ts', 'electron/services/convFiles.ts', 'shared/artifactBridgeShim.ts', 'electron/services/mlxModels.ts', 'electron/mods/host.ts']
 execFileSync(tsc, [...files, '--ignoreConfig', '--module', 'commonjs', '--target', 'es2022', '--esModuleInterop', '--skipLibCheck', '--types', 'node', '--outDir', tmp + '/out'], { cwd: root, stdio: 'inherit' })
 try { fs.symlinkSync(path.join(root, 'node_modules'), path.join(tmp, 'node_modules'), 'dir') } catch { /* link already exists */ }
 const req = createRequire(import.meta.url)
@@ -44,6 +44,7 @@ const du = req(tmp + '/out/shared/deviceUi.js')
 const cf = req(tmp + '/out/electron/services/convFiles.js')
 const shim = req(tmp + '/out/shared/artifactBridgeShim.js')
 const mlxModels = req(tmp + '/out/electron/services/mlxModels.js')
+const modsHost = req(tmp + '/out/electron/mods/host.js')
 
 let fails = 0
 const t = (name, cond) => { console.log((cond ? 'PASS' : 'FAIL') + ' ' + name); if (!cond) fails++ }
@@ -564,6 +565,23 @@ t('classify reset', rt.classifyFailure(new Error('read ECONNRESET')).kind === 'n
   const dupMatches = dupReport.models.filter((m) => m.id === 'nimbus-test-qwen-4bit')
   t('mlx scan dedupes ids keeping Nimbus folder first', dupMatches.length === 1 && dupMatches[0].path === qwenDir)
   t('mlx formatBytes', mlxModels.formatBytes(1536) === '1.5 KB' && mlxModels.formatBytes(0) === '0 B')
+}
+
+
+// ---- mods host path mapping + tool result contract ----
+{
+  const h = new modsHost.ModHost(path.join(tmp, 'no-worker.js'))
+  const claude = path.join(os.homedir(), '.claude')
+  const nimbus = path.join(os.homedir(), '.nimbus')
+  t('mods host maps .claude/mods exec dir to .nimbus/mods', h.mapPath(path.join(claude, 'mods'), true) === path.join(nimbus, 'mods'))
+  t('mods host maps shared mod paths', h.mapPath(path.join(claude, 'mods', 'switches.json')) === path.join(nimbus, 'mods', 'switches.json') && h.mapPath(path.join(claude, 'mods-logs', 'a.log')) === path.join(nimbus, 'mods-logs', 'a.log') && h.mapPath(path.join(claude, 'mods-data', 'a', 'b.json')) === path.join(nimbus, 'mods-data', 'a', 'b.json'))
+  t('mods host maps mods-state and handoffs', h.mapPath(path.join(claude, 'mods-state', 'plan-1.json')) === path.join(nimbus, 'mods-state', 'plan-1.json') && h.mapPath(path.join(claude, 'handoffs', '.request-1')) === path.join(nimbus, 'handoffs', '.request-1'))
+  const f = path.join(tmp, 'mods-read-fixture.txt')
+  fs.writeFileSync(f, 'one\ntwo\nthree')
+  const readRes = h.toolResultFor('Read', { file_path: f }, '     1\tone\n     2\ttwo\n     3\tthree')
+  t('mods host Read result is structured', readRes.type === 'text' && readRes.file.content.includes('one') && readRes.file.totalLines === 3 && readRes.file.startLine === 1)
+  t('mods host Bash result is structured', JSON.stringify(h.toolResultFor('Bash', { command: 'ls' }, 'out')) === JSON.stringify({ stdout: 'out', stderr: '', interrupted: false }))
+  t('mods host extracts rewritten tool result text', h.toolResultText({ result: { type: 'text', file: { content: 'notes' } } }) === 'notes' && h.toolResultText({ result: { stdout: 'shell notes' } }) === 'shell notes' && h.toolResultText({ result: 'short-circuit' }) === 'short-circuit' && h.toolResultText({ result: [{ type: 'text', text: 'a' }, { type: 'text', text: 'b' }] }) === 'a\nb')
 }
 
 console.log(fails ? ('FAILURES=' + fails) : 'ALL PASS')

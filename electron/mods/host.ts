@@ -18,6 +18,10 @@ const CC_MODS_DATA = path.join(HOME, '.claude', 'mods-data')       // where mods
 const CC_MODS_LOGS = path.join(HOME, '.claude', 'mods-logs')
 const NATIVE_DATA = path.join(HOME, '.nimbus', 'mods-data')        // Nimbus's copy, so mod data never lands in ~/.claude
 const NATIVE_LOGS = path.join(HOME, '.nimbus', 'mods-logs')
+const CC_MODS_STATE = path.join(HOME, '.claude', 'mods-state')
+const NATIVE_STATE = path.join(HOME, '.nimbus', 'mods-state')
+const CC_HANDOFFS = path.join(HOME, '.claude', 'handoffs')
+const NATIVE_HANDOFFS = path.join(HOME, '.nimbus', 'handoffs')
 const EVENT_TIMEOUT = 15000
 
 type ModUsage = { input_tokens: number; output_tokens: number; cache_read_input_tokens: number; cache_creation_input_tokens: number }
@@ -274,20 +278,62 @@ export class ModHost {
     if (!notes.length) return text
     return text ? text + '\n' + notes.join('\n') : notes.join('\n')
   }
+  // The structured result the Claude Code mod contract gives tool.call hooks (and ui.render ToolUse rows).
+  private toolResultFor(tool: string, input: any, out: string): any {
+    if (tool === 'Read') {
+      const filePath = String(input?.file_path || '')
+      const numLines = out ? out.split('\n').length : 0
+      let totalLines = numLines
+      try {
+        if (filePath) { const st = fs.statSync(filePath); if (st.isFile() && st.size <= 8 * 1024 * 1024) totalLines = fs.readFileSync(filePath, 'utf8').split('\n').length }
+      } catch { /* remote or missing file: keep the read line count */ }
+      return { type: 'text', file: { filePath, content: out, numLines, startLine: Math.max(1, Number(input?.offset) || 1), totalLines } }
+    }
+    if (tool === 'Bash') return { stdout: out, stderr: '', interrupted: false }
+    return [{ type: 'text', text: out }]
+  }
+  private toolResultText(r: any): string | null {
+    if (!r || typeof r !== 'object') return null
+    const res = r.result
+    if (typeof res === 'string') return res
+    if (Array.isArray(res)) {
+      const parts: string[] = []
+      for (const b of res) {
+        if (typeof b === 'string') { parts.push(b); continue }
+        if (b && typeof b === 'object' && (b as any).type === 'text' && typeof (b as any).text === 'string') parts.push((b as any).text)
+      }
+      if (parts.length) return parts.join('\n')
+    } else if (res && typeof res === 'object') {
+      if (typeof res.stdout === 'string') return res.stdout + (typeof res.stderr === 'string' && res.stderr.trim() ? (res.stdout ? '\n' : '') + res.stderr : '')
+      if (res.type === 'text' && res.file && typeof res.file.content === 'string') return res.file.content
+      if (typeof res.text === 'string') return res.text
+      if (typeof res.content === 'string') return res.content
+    }
+    if (typeof r.text === 'string') return r.text
+    return null
+  }
   // Wrap a tool execution so mods see (and may rewrite or refuse) the call. exec() performs it; returns the tool's text.
   async toolCall(name: string, input: any, toolUseId: string, exec: (input: any) => Promise<string>, agentId?: string, exclude?: string): Promise<string> {
     if (!this.hasHook('tool.call')) return exec(input)
     const ranBox: { current: { text?: string; error?: any } | null } = { current: null }
     const e = { tool: name, tool_use_id: toolUseId, ...input, ...(agentId ? { agentId } : {}) }
     const r = await this.raise('tool.call', e, async () => {
-      try { const out = await exec(input); ranBox.current = { text: String(out) }; return { result: { text: String(out) }, text: String(out) } }
-      catch (err) { ranBox.current = { error: err }; return { isError: true, result: { error: String(err instanceof Error ? err.message : err) }, text: 'ERROR: ' + (err instanceof Error ? err.message : String(err)) } }
+      try {
+        const out = String(await exec(input))
+        ranBox.current = { text: out }
+        return { result: this.toolResultFor(name, input, out), text: out }
+      } catch (err) {
+        ranBox.current = { error: err }
+        const message = String(err instanceof Error ? err.message : err)
+        return { isError: true, result: { error: message }, text: 'ERROR: ' + message }
+      }
     }, { timeoutMs: 20000, exclude })
     if (r && r.deny) throw new Error(String(r.deny))
     if (ranBox.current?.error) throw ranBox.current.error
-    if (ranBox.current) return this.appendCtx(ranBox.current.text as string, r)
-    const base = r?.text ?? (typeof r?.result === 'string' ? r.result : r?.result !== undefined ? JSON.stringify(r.result) : '')
-    return this.appendCtx(String(base), r)
+    // Prefer the result the mods returned when they rewrote it (e.g. Input Router's notes); otherwise the tool's text.
+    const rewritten = this.toolResultText(r)
+    if (ranBox.current) return this.appendCtx(rewritten !== null ? rewritten : (ranBox.current.text as string), r)
+    return this.appendCtx(rewritten !== null ? rewritten : '', r)
   }
   async turnStart(info: any): Promise<void> { this.working = true; this.currentTurnId = String(info.turnId || ''); await Promise.race([this.raiseAll('turn.start', info), new Promise((r) => setTimeout(r, 2000))]); this.dirty() }
   setPromptBox(detail: any): void {
@@ -416,7 +462,9 @@ export class ModHost {
   async callModTool(full: string, input: any, toolUseId: string, agentId?: string): Promise<string> {
     const r = await this.raise('tool.call', { tool: full, tool_use_id: toolUseId, ...input, ...(agentId ? { agentId } : {}) }, async () => ({ isError: true, result: 'This tool has no handler.', text: 'This tool has no handler.' }), { timeoutMs: 30000 })
     if (r?.deny) throw new Error(String(r.deny))
-    const text = this.appendCtx(String(r?.text ?? (typeof r?.result === 'string' ? r.result : JSON.stringify(r?.result ?? ''))), r)
+    const extracted = this.toolResultText(r)
+    const fallback = r?.result !== undefined ? JSON.stringify(r.result) : ''
+    const text = this.appendCtx(extracted !== null ? extracted : String(fallback), r)
     return r?.isError ? 'ERROR: ' + text : text
   }
 
@@ -456,12 +504,19 @@ export class ModHost {
   // Nimbus/GrizzyCode mod; a genuine Claude Code mod keeps its real paths.
   pluginRoot(m: ModRecord): string { return m.source === 'Claude Code' || m.native ? m.root : path.join(CC_MODS, path.basename(m.root)) }
   nativeFolders(dir: string): string[] {
-    try { return fs.readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory() && fs.existsSync(path.join(dir, d.name, '.claude-plugin', 'plugin.json'))).map((d) => d.name) } catch { return [] }
+    try {
+      return fs.readdirSync(dir, { withFileTypes: true })
+        .filter((d) => d.isDirectory() && (fs.existsSync(path.join(dir, d.name, 'plugin.json')) || fs.existsSync(path.join(dir, d.name, '.claude-plugin', 'plugin.json'))))
+        .map((d) => d.name)
+    } catch { return [] }
   }
-  mapPath(p: string): string {
+  mapPath(p: string, exactModsDir = false): string {
     p = String(p)
     if (p === CC_MODS_DATA || p.startsWith(CC_MODS_DATA + path.sep)) return path.join(NATIVE_DATA, p.slice(CC_MODS_DATA.length))
     if (p === CC_MODS_LOGS || p.startsWith(CC_MODS_LOGS + path.sep)) return path.join(NATIVE_LOGS, p.slice(CC_MODS_LOGS.length))
+    if (p === CC_MODS_STATE || p.startsWith(CC_MODS_STATE + path.sep)) return path.join(NATIVE_STATE, p.slice(CC_MODS_STATE.length))
+    if (p === CC_HANDOFFS || p.startsWith(CC_HANDOFFS + path.sep)) return path.join(NATIVE_HANDOFFS, p.slice(CC_HANDOFFS.length))
+    if (p === CC_MODS) return exactModsDir ? NATIVE_DIR : p
     if (!p.startsWith(CC_MODS + path.sep)) return p
     const rest = p.slice(CC_MODS.length + 1), name = rest.split(path.sep)[0]
     if (name === 'switches.json' || name.startsWith('.open-')) return path.join(NATIVE_DIR, rest) // Nimbus keeps its own switches and open requests
@@ -712,7 +767,7 @@ export class ModHost {
   storeWrite(s: Record<string, Record<string, any>>): void { fs.mkdirSync(this.env.root(), { recursive: true }); fs.writeFileSync(this.storeFile(), JSON.stringify(s)) }
   run(argv: any, init: any): Promise<any> {
     return new Promise((resolve) => {
-      if (Array.isArray(argv)) argv = argv.map((x: any) => (typeof x === 'string' ? this.mapPath(x) : x))
+      if (Array.isArray(argv)) argv = argv.map((x: any) => (typeof x === 'string' ? this.mapPath(x, true) : x))
       if (init.cwd) init = { ...init, cwd: this.mapPath(init.cwd) }
       if (!Array.isArray(argv) || !argv.length || argv.some((x: any) => typeof x !== 'string')) return resolve({ exitCode: 127, stdout: '', stderr: 'process.run needs an argv array of strings', isStdoutTruncated: false, isStderrTruncated: false })
       const cap = 8 * 1024 * 1024; let out = '', err = '', tOut = false, tErr = false, done = false

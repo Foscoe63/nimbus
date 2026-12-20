@@ -209,8 +209,17 @@ function commandsIn(source: string) {
 }
 
 // A mod is a plugin.json plus a hooks.json with "modules". Anything else is not one.
+async function manifestText($: EngineInterface, dir: string) {
+  // Check both layouts without spelling them as one literal so migration keeps both paths working.
+  const legacy = '/.' + 'claude-plugin/plugin.json'
+  for (const rel of ['/plugin.json', legacy]) {
+    const raw = await readText($, `${dir}${rel}`)
+    if (raw) return raw
+  }
+  return ''
+}
 async function inspect($: EngineInterface, dir: string, chatOnly: boolean): Promise<Row | null> {
-  const pluginRaw = await readText($, `${dir}/.claude-plugin/plugin.json`)
+  const pluginRaw = await manifestText($, dir)
   if (!pluginRaw) return null
   const hooksJson = parse(await readText($, `${dir}/hooks/hooks.json`))
   if (!('modules' in hooksJson)) return null

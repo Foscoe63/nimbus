@@ -318,7 +318,19 @@ export function registerModsIpc(ipcMain: Electron.IpcMain): void {
     return out
   })
   h('mods:reload', async (_e, name: string) => (find(name) ? modHost.reload(name) : { error: 'Mod not found.' }))
-  h('mods:reveal', (_e, name: string) => { const m = find(name); if (!m) return { error: 'Mod not found.' }; shell.showItemInFolder(path.join(m.root, '.claude-plugin', 'plugin.json')); return { ok: true } })
+  h('mods:reveal', (_e, name: string) => {
+    const m = find(name)
+    if (!m) return { error: 'Mod not found.' }
+    // Native Nimbus mods keep plugin.json at the root; legacy Claude/GrizzyCode mods keep it under .claude-plugin.
+    const candidates = m.native
+      ? [path.join(m.root, 'plugin.json'), path.join(m.root, '.claude-plugin', 'plugin.json')]
+      : [path.join(m.root, '.claude-plugin', 'plugin.json'), path.join(m.root, 'plugin.json')]
+    const manifest = candidates.find((p) => fs.existsSync(p))
+    if (manifest) shell.showItemInFolder(manifest)
+    else if (fs.existsSync(m.root)) void shell.openPath(m.root)
+    else return { error: 'Mod folder not found.' }
+    return { ok: true }
+  })
   h('mods:export', async (e, name: string) => {
     const m = find(name); if (!m) return { error: 'Mod not found.' }
     const r = await dialog.showSaveDialog(win(e) as BrowserWindow, { defaultPath: `${m.name}${m.version ? '-' + m.version : ''}.zip`, filters: [{ name: 'Mod', extensions: ['zip'] }] })

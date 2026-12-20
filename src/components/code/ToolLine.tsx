@@ -191,7 +191,15 @@ export function ToolLine({ call, cwd, view = 'normal', compact, onOpenPreview }:
   const c = canonTool(call.name)
   // Mods may redraw this row's input/output (e.g. screen-share masking) via ui.render ToolUse.
   const settled = call.status === 'done' || call.status === 'error' || call.status === 'denied'
-  const { mask, refresh } = useModMask('ToolUse', settled ? { input: call.input || {}, output: call.output || '' } : null, settled)
+  const { mask, refresh } = useModMask('ToolUse', settled ? {
+    tool_use_id: call.id,
+    tool: c,
+    input: call.input || {},
+    output: call.output || '',
+    isRunning: false,
+    isErrored: call.status === 'error' || call.status === 'denied',
+    isInterrupted: false
+  } : null, settled)
   const shownCall: ToolCall = mask.kind === 'props'
     ? { ...call, input: (mask.props.input ?? call.input) as ToolCall['input'], output: typeof mask.props.output === 'string' ? mask.props.output : call.output }
     : call

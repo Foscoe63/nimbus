@@ -147,7 +147,9 @@ export function ModsPage(_p: { ctx: PageCtx }) {
                   try { const r = await api.modsReload(m.name); setMsgFrom(r, t('mods.msg.reloaded', { name: m.name })); await load() } catch (e) { setMsg(errMsg(e)) }
                 })() }}>{t('mods.reload')}</button>
               )}
-              <button type="button" className="nb-btn nb-btn-md nb-btn-default" onClick={() => { void api.modsReveal(m.name) }}>{t('mods.showFolder')}</button>
+              <button type="button" className="nb-btn nb-btn-md nb-btn-default" onClick={() => { void (async () => {
+                try { const r = await api.modsReveal(m.name); if (r?.error) setMsg(String(r.error)) } catch (e) { setMsg(errMsg(e)) }
+              })() }}>{t('mods.showFolder')}</button>
               <button type="button" className="nb-btn nb-btn-md nb-btn-default" onClick={() => { void (async () => {
                 try { const r = await api.modsExport(m.name); if (r) setMsgFrom(r, t('mods.msg.saved', { file: r.file ?? '' })) } catch (e) { setMsg(errMsg(e)) }
               })() }}>{t('mods.exportZip')}</button>

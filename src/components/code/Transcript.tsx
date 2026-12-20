@@ -112,7 +112,7 @@ const MessageView = memo(function MessageView({ m, view, cwd, agentSubs, agentWf
   if (m.role === 'user') {
     if ((m.id || '').startsWith('side-note:')) {
       const plain = (m.content || '').replace(/^<side-sessions-event>\s*/, '').replace(/\s*<\/side-sessions-event>$/, '')
-      return <div className="cd-notice cd-side-note"><Info size={13} /><MaskedText component="CommandOutput" text={plain} /></div>
+      return <div className="cd-notice cd-side-note"><Info size={13} /><MaskedText component="CommandOutput" text={plain} modProps={{ command: '', args: '', isErrored: false }} /></div>
     }
     const cmd = (m.id || '').startsWith('cmd:') ? (m.id || '').split(':')[1] : ''
     return (
@@ -200,7 +200,7 @@ function SystemLine({ m }: { m: ChatMessage }) {
   return (
     <div className={'cd-notice' + (warn ? ' is-warn' : '')}>
       {warn ? <TriangleAlert size={13} /> : <Info size={13} />}
-      <MaskedText component="CommandOutput" text={m.content} />
+      <MaskedText component="CommandOutput" text={m.content} modProps={{ command: '', args: '', isErrored: warn }} />
     </div>
   )
 }
@@ -231,7 +231,7 @@ const PAGE = 120
 
 function ErrorCard({ text, onRetry }: { text: string; onRetry(): void }) {
   const t = useT()
-  const { mask, refresh } = useModMask('CommandOutput', text ? { text } : null)
+  const { mask, refresh } = useModMask('CommandOutput', text ? { text, command: '', args: '', isErrored: true } : null)
   return (
     <div className="cd-card cd-error" role="alert">
       <div className="cd-card-head"><span className="cd-card-icon is-danger"><TriangleAlert size={16} /></span><div className="cd-card-title">{t('code.transcript.somethingWrong')}</div></div>
@@ -298,7 +298,7 @@ export function Transcript({ session, messages, live, view, config, cwd, onViewC
       if (idx === messages.length - 1 && !live.running) {
         nodes.push(<ErrorCard key={m.id || idx} text={m.content} onRetry={onRetry} />)
       } else {
-        nodes.push(<div key={m.id || idx} className="cd-notice is-warn"><TriangleAlert size={13} /><MaskedText component="CommandOutput" text={m.content} /></div>)
+        nodes.push(<div key={m.id || idx} className="cd-notice is-warn"><TriangleAlert size={13} /><MaskedText component="CommandOutput" text={m.content} modProps={{ command: '', args: '', isErrored: true }} /></div>)
       }
       return
     }

@@ -17,6 +17,10 @@ Within a major version they are additive only: entries may be added, never renam
 (`Box/Text/Button/Input/Select/Link/Code/Markdown`) and painted by the host app.
 Mod code runs sandboxed (one worker thread per mod, `vm` context, no Node/`process`/
 `require`/`eval`, sucrase transpiles TSX; 15 s hook timeout).
+`tool.call` receives structured tool results (`Read` as `{ type: 'text', file: { filePath,
+content, numLines, startLine, totalLines } }`, `Bash` as `{ stdout, stderr, interrupted }`,
+other tools as text blocks) and a mod that rewrites `result`/`text` (like Input Router's notes)
+has its rewrite delivered to the model.
 
 ## Where mods live
 
@@ -43,8 +47,11 @@ using `~/.claude/mods/switches.json`, `~/.claude/mods-data`, `~/.claude/mods-log
 listing `~/.claude/mods`. The Nimbus host therefore *shows* every non-Claude mod its
 root under `~/.claude/mods/<folder>` and maps those paths back to the real folders:
 switches/`.open-*` → `~/.nimbus/mods/`, mods-data → `~/.nimbus/mods-data/`,
-mods-logs → `~/.nimbus/mods-logs/`, and a listing of `~/.claude/mods` merges Claude's
-own folders with Nimbus's and GrizzyCode's. Claude mods run unmodified — including
+mods-logs → `~/.nimbus/mods-logs/`, mods-state → `~/.nimbus/mods-state/`, handoffs →
+`~/.nimbus/handoffs/`, and a listing of `~/.claude/mods` merges Claude's own folders with
+Nimbus's and GrizzyCode's (both manifest layouts count: root `plugin.json` for native mods and
+`.claude-plugin/plugin.json` for legacy mods). `process.run` maps `~/.claude/mods` to
+`~/.nimbus/mods` too, so legacy mods never create a `~/.claude` folder. Claude mods run unmodified — including
 Ben's mods (brain-dump, cache-clock, chat-inventory, the `/mods` switchboard itself),
 which were verified live in Nimbus. Genuine Claude Code mods keep their real paths.
 

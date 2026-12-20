@@ -3,6 +3,7 @@ import { AlertTriangle, Brain, Check, ChevronRight, Clock, Copy, FileText, Loade
 import { Button, IconButton } from '../common'
 import type { ChatMessage, ToolCall } from '../../lib/types'
 import { ERROR_PREFIX, copyText, isErrorMessage, splitThinking, toolSummary } from './util'
+import { canonTool } from '../code/util'
 import { NimbusMark } from './NimbusMark'
 import { MaskedMarkdown, MaskedText } from '../mods/Masked'
 import { useModMask } from '../mods/useModMask'
@@ -194,7 +195,15 @@ function Thinking({ text, open }: { text: string; open: boolean }) {
 function ToolChip({ tc }: { tc: ToolCall }) {
   const t = useT()
   const settled = tc.status === 'done' || tc.status === 'error' || tc.status === 'denied'
-  const { mask, refresh } = useModMask('ToolUse', settled && tc.output ? { input: tc.input || {}, output: tc.output } : null, settled)
+  const { mask, refresh } = useModMask('ToolUse', settled && tc.output ? {
+    tool_use_id: tc.id,
+    tool: canonTool(tc.name),
+    input: tc.input || {},
+    output: tc.output,
+    isRunning: false,
+    isErrored: tc.status === 'error' || tc.status === 'denied',
+    isInterrupted: false
+  } : null, settled)
   const shownOutput = mask.kind === 'props' && typeof mask.props.output === 'string' ? mask.props.output : tc.output
   const target = toolSummary(tc)
   const icon =
