@@ -6,6 +6,7 @@ import { anthropicBase, anthropicHeaders } from '../providers/anthropic'
 import { SYSTEM_STATIC_BREAKPOINT } from './prompt'
 import { createHash } from 'crypto'
 import { sseData } from '../providers/sse'
+import { isMlxBaseURL, resolveMlxTarget } from '../services/mlx'
 
 function newId(prefix: string): string {
   return prefix + Math.random().toString(36).slice(2, 12)
@@ -192,7 +193,14 @@ async function streamOpenAITurnOnce(p: TurnParams, h: TurnHandlers, markEmitted:
 
 // ---------- Anthropic ----------
 export async function streamOpenAITurn(p: TurnParams, h: TurnHandlers): Promise<TurnResult> {
-  return withRetries((markEmitted) => streamOpenAITurnOnce(p, h, markEmitted), p.signal, h.onRetry, { heartbeat: h.onWait })
+  return withRetries(async (markEmitted) => {
+    // Local MLX: resolve the model bundle and start mlx_lm.server (OpenAI-compatible) before the request.
+    // The server takes the local bundle path as the request model.
+    const params = isMlxBaseURL(p.baseURL)
+      ? await resolveMlxTarget(p.model, p.baseURL, p.signal).then((t) => ({ ...p, baseURL: t.baseURL, model: t.model }))
+      : p
+    return streamOpenAITurnOnce(params, h, markEmitted)
+  }, p.signal, h.onRetry, { heartbeat: h.onWait })
 }
 
 type AMsg = { role: 'user' | 'assistant'; content: Array<Record<string, unknown>> }

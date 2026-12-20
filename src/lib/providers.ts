@@ -42,6 +42,14 @@ export const PROVIDERS_INFO: ProviderDef[] = [
     description: 'oMLX local MLX server on Apple Silicon (OpenAI-compatible). Start the oMLX server, then Load models.'
   },
   {
+    id: 'localmlx',
+    name: 'Local MLX',
+    type: 'openai',
+    defaultBaseURL: 'mlx://in-process',
+    requiresKey: false,
+    description: "Built-in Apple Silicon runtime. Nimbus installs the latest mlx-lm on first use, runs mlx_lm.server, and downloads models from Hugging Face (mlx-community)."
+  },
+  {
     id: 'opencode',
     name: 'OpenCode',
     type: 'openai',

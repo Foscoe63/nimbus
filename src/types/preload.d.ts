@@ -25,7 +25,13 @@ import type {
   ModOpResult,
   ModsUiInfo,
   ExtensionInstallRequest,
-  SideSessionEventPayload
+  SideSessionEventPayload,
+  MlxStatusInfo,
+  MlxLocations,
+  MlxScanReport,
+  MlxProgress,
+  MlxSearchResult,
+  MlxDownloadResult
 } from '../../shared/types'
 import type { MenuAction } from '../../shared/shortcuts'
 
@@ -74,6 +80,13 @@ export interface NimbusApi {
   // ---- providers / chat (Chat mode, no tools) ----
   listModels(id: string, cfg: { baseURL?: string; apiKey?: string }): Promise<string[]>
   checkProvider(id: string, cfg: { baseURL?: string; apiKey?: string }): Promise<{ ok: boolean; model?: string; error?: string }>
+  // ---- built-in Local MLX provider (Apple Silicon) ----
+  mlxStatus(): Promise<MlxStatusInfo>
+  mlxLocations(patch?: { dir?: string; extra?: string[] }): Promise<{ locations: MlxLocations; models: MlxScanReport }>
+  mlxSearch(query: string): Promise<MlxSearchResult>
+  mlxDownload(repo: string): Promise<MlxDownloadResult>
+  mlxInstall(): Promise<{ ok: boolean; version?: string }>
+  onMlxProgress(cb: (p: MlxProgress) => void): () => void
   sendChat(
     req: { providerId: string; model: string; messages: ChatMessage[]; apiKey?: string; baseURL?: string },
     onChunk: (c: ChatChunk) => void

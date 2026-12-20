@@ -46,7 +46,7 @@ interface PageDef {
 
 const PAGES: PageDef[] = [
   { id: 'account', label: 'Account', icon: <User size={16} />, group: 0, index: 'name profile sign-in connected providers export conversations data' },
-  { id: 'providers', label: 'Providers', icon: <Server size={16} />, group: 0, index: 'default provider model effort permission mode base url api key load models test connection lm studio ollama custom anthropic openai' },
+  { id: 'providers', label: 'Providers', icon: <Server size={16} />, group: 0, index: 'default provider model effort permission mode base url api key load models test connection lm studio ollama custom anthropic openai local mlx apple silicon hugging face download' },
   { id: 'usage', label: 'Usage', icon: <Gauge size={16} />, group: 0, index: 'tokens today week 30 days by model largest conversations chart' },
   { id: 'appearance', label: 'Appearance', icon: <Palette size={16} />, group: 1, index: 'theme dark light interface font response font text size transcript width zoom motion contrast popups dynamic conversations scroll single-key shortcuts code theme code font size preview' },
   { id: 'your-nimbus', label: 'Your Nimbus', icon: <ConciergeBell size={16} />, group: 1, index: 'instructions system prompt memory use memory search chats generate sensitive import export memory items' },

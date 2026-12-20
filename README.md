@@ -15,7 +15,7 @@
 
 </div>
 
-> **Your keys, your models, your machine.** Nimbus connects to the providers you already use — local servers like LM Studio and Ollama, or cloud APIs with your own keys — and keeps your conversations, config, and files on your Mac. No account, no subscription, no lock-in.
+> **Your keys, your models, your machine.** Nimbus connects to the providers you already use — the built-in Local MLX runtime, local servers like LM Studio and Ollama, or cloud APIs with your own keys — and keeps your conversations, config, and files on your Mac. No account, no subscription, no lock-in.
 
 ---
 
@@ -58,6 +58,7 @@ Point it at a local model server and it runs fully offline. Point it at Anthropi
 - **Voice:** microphone dictation in the Chat and Code composers plus a global dictation HUD (**⌃⇧Space**, paste into any app), transcribed locally by Whisper on this Mac, plus read-aloud replies with a macOS voice. Configure under Settings → Capabilities → Voice. Hidden secrets (provider keys, Google OAuth tokens, MCP env/headers) are encrypted at rest with macOS Keychain via Electron safeStorage.
 - Projects to group related chats, a library of saved conversations and artifacts, full-text chat search (SQLite FTS5 index merged with the ⌘K palette), and a Quick Entry window that can attach the file open in the front app or a screenshot.
 - A model picker grouped by provider — expand or collapse each provider's section, search across models, and pick an effort level (Low / Medium / High), remembered per provider.
+- **Built-in Local MLX provider (Apple Silicon):** Nimbus owns a private `mlx-lm` Python runtime in its app data, installs/updates the latest `mlx-lm` on first use, and runs `mlx_lm.server` for the selected model. In Settings → Providers → Local MLX you can search Hugging Face (`mlx-community`) and download models with a progress bar, choose the model storage folder, add extra folders to scan, and rescan. It also scans Nimbus's own MLXModels folder, GrizzyCode/GrizzyBot MLXModels folders, the Hugging Face cache and LM Studio folders. Models work in Chat and Code with tool calling, reasoning and streaming through the OpenAI-compatible server.
 
 ### 🧑‍💻 Code mode
 
@@ -115,7 +116,7 @@ Mods are small sandboxed programs — panels, status bars, slash commands, and p
 - Code mode has a real multipane workspace (split up/down/left/right, drag-resize, move/focus/close panes, per-window persisted layouts, sidebar collapse, keyboard shortcuts) plus agent tools `open_session_in`, `close_split`, `set_sidebar_collapsed`, `get_window_layout`, `focus_pane` and `move_pane` with safety refusals.
 - iOS Simulator control gained CGEvent tap/swipe/long-press/pinch/type/key gestures, Vision OCR UI inspection, app containers/push/appearance/status bar, and xcodebuild build-run; Android gained adb gestures/text/keyevents, UIAutomator hierarchy inspection, app list/focus, Gradle build-run, and guarded AVD create/delete with per-action consent.
 - GitHub and Office 365 MCP connectors ship as dependency-free bundled servers (`nimbus:github`, `nimbus:office365`) with token/device-code auth; presets are ready to configure and enable.
-- The UI is localized in 16 languages (English, German, Spanish, French, Italian, Portuguese, Japanese, Korean, Russian, Chinese, Arabic, Hebrew, Dutch, Polish, Turkish, Ukrainian) with 2,503 extracted UI keys, RTL layout for Arabic/Hebrew, and live locale switching.
+- The UI is localized in 16 languages (English, German, Spanish, French, Italian, Portuguese, Japanese, Korean, Russian, Chinese, Arabic, Hebrew, Dutch, Polish, Turkish, Ukrainian) with 2,534 extracted UI keys, RTL layout for Arabic/Hebrew, and live locale switching.
 - Conversations are stored per-session with an index and one-time legacy migration; file search, chat FTS indexing, Office/EPUB extraction, and git status/diff run in worker threads; heavy PDF/OCR work stays in helper processes.
 - Watch-record teach flow captures a screen/OCR/pointer/keyboard/voice timeline with a native event-tap helper, review/trim UI, thumbnails, narration notes and skill generation; the helper redacts input during secure input.
 - Artifacts load bundled offline Chart.js, Grid.js, Mermaid and Inter/JetBrains Mono/Source Serif 4 fonts from a local `nimbus-artifact://` scheme; standalone HTML export inlines only the libraries/fonts used. Workers, connectors, artifact libs and helpers are all shipped under Resources.
@@ -124,7 +125,7 @@ Mods are small sandboxed programs — panels, status bars, slash commands, and p
 - Artifact runtime Phase 2: Firestore-like realtime DB (where/orderBy/limit/pagination/search/onSnapshot/doc refs/transactions/diff/restore/quota), in-artifact streaming sample() AI calls, blob asset store served via nimbus-artifact://, read-only project files, and per-artifact permission prompts for camera/microphone/geolocation/MIDI/speech/screenshare/motion/notifications.
 - Computer use depth: app-targeted AX actions, screen list/capture/zoom, clipboard, mouse lifecycle/hold keys, sequential batches, and 1Password/password-field guards; device setup adds optional idb simulator bridge, simulator lifecycle UI, and verified Android SDK bootstrap (manifest checksum, license acceptance, adb hash verification).
 - Connectors expanded to 75 GitHub tools (toolsets, read-only, lockdown, PAT/gh/OAuth) and 53 Office 365 tools (mail/calendar/contacts/Teams/SharePoint/OneDrive/Excel/Word/PowerPoint/OneNote/Planner).
-- Watch recording now shows a floating always-on-top HUD with elapsed time, frame/event counts, warnings, mic toggle, Done/Discard/Review actions. All UI copy is extracted (0 hardcoded strings; 2,503 keys across 16 locales); Studio slides/design have file-backed appifact project formats (deck.json/deck.css/slides HTML; canvas.json/boards) with import/export.
+- Watch recording now shows a floating always-on-top HUD with elapsed time, frame/event counts, warnings, mic toggle, Done/Discard/Review actions. All UI copy is extracted (0 hardcoded strings; 2,534 keys across 16 locales); Studio slides/design have file-backed appifact project formats (deck.json/deck.css/slides HTML; canvas.json/boards) with import/export.
 - Linked side sessions: the agent can start or hand off real Code sessions (`start_session` / `hand_off_to_session`) with fresh or forked context, git worktree isolation and nesting under the parent session in the sidebar; each runs headlessly in the background, reports back as a `<side-sessions-event>` note that auto-continues the parent when idle, and can be coordinated with `list_sessions`, `read_transcript`, `send_message`, `get_session` and `stop_session`. Hooks now support action types (command, agent, prompt, http, mcp_tool) with template placeholders and a Settings → Code action picker.
 - Multi-agent orchestration: dynamic workflows are on by default (matching Claude Desktop's default), several Agent calls in one turn run concurrently up to the 4-agent cap, and scripts in the Workflow tool now execute `parallel()` agents truly concurrently. Workflows have live phase cards with nested agent cards, background mode with task ids (`TaskGet`/`TaskStop`), stop controls, approval prompts and journal resume. Agents are linked to their exact tool calls (including nested fork children and workflow agents), teammates share a task board with owners/blockers, `SendMessage` delivers to main/siblings and resumes finished agents, and background agents/workflows wake the main agent with their results.
 
@@ -134,6 +135,7 @@ Bring your own key (or none, for local servers). Switch providers and models per
 
 | Provider | Type | Notes |
 | :--- | :--- | :--- |
+| **Local MLX** | Local (built-in) | Apple Silicon; managed `mlx-lm` runtime + `mlx_lm.server`, Hugging Face (`mlx-community`) search/download, storage & scan folders |
 | **LM Studio** | Local | `http://localhost:1234/v1` by default |
 | **Ollama** | Local | Any Ollama OpenAI-compatible endpoint |
 | **oMLX** | Local | `http://127.0.0.1:8000/v1` by default |

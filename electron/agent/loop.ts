@@ -6,6 +6,7 @@ import { modsBridge } from '../mods/bridge'
 import { streamAnthropicTurn, streamOpenAITurn } from './llm'
 import { buildSystemPrompt } from './prompt'
 import { isAnthropic, providerBase } from './oneshot'
+import { isMlxBaseURL, resolveMlxTarget } from '../services/mlx'
 import { maybeCompact, estimateTokens } from './compact'
 import { stuckFor } from './stuck'
 import { findInstructionFile } from './projectMemory'
@@ -156,9 +157,15 @@ async function streamTurn(inst: AgentInstance, set: ToolSet): Promise<{ turn: Tu
     effort: inst.effort,
     signal: ac.signal
   }
-  armIdle()
   let turn: TurnResult
   try {
+    // Start/load the built-in MLX model before arming the 120s first-byte watchdog; model loading can take longer.
+    if (isMlxBaseURL(params.baseURL)) {
+      const target = await resolveMlxTarget(inst.model, params.baseURL, ac.signal)
+      params.baseURL = target.baseURL
+      params.model = target.model
+    }
+    armIdle()
     turn = isAnthropic(inst.providerId) ? await streamAnthropicTurn(params, handlers) : await streamOpenAITurn(params, handlers)
   } finally {
     if (idleTimer) clearTimeout(idleTimer)

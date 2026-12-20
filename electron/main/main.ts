@@ -20,6 +20,7 @@ import { disposeDictationHud } from '../services/dictationHud'
 import { initChromeBridge } from '../services/chromeBridge'
 import { syncQuickActions } from '../services/quickAction'
 import { closeAllTerminals } from '../services/terminal'
+import { stopMlxServer } from '../services/mlx'
 import { initAgentHost, shutdownAgents, startMcpFromConfig } from '../services/agentHost'
 import { initMods, shutdownMods } from '../services/modsGlue'
 import { initRoutines } from '../services/routines'
@@ -141,6 +142,7 @@ app.on('activate', () => {
 })
 app.on('before-quit', () => {
   wipeConversationsIfEphemeral()
+  stopMlxServer()
   closeAllTerminals()
   shutdownAgents()
   void shutdownMods()

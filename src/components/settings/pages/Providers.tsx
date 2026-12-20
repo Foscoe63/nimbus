@@ -5,6 +5,7 @@ import { api } from '../../../lib/api'
 import { PROVIDERS_INFO, providerEnabled } from '../../../lib/providers'
 import type { Effort, PermissionMode, ProviderConfig } from '../../../lib/types'
 import { DText, Dot, Notice, SRow, errMsg, type PageCtx } from '../kit'
+import { MlxPanel } from './MlxPanel'
 import { useT } from '../../../lib/i18n/useT'
 
 type Status = 'idle' | 'checking' | 'ok' | 'error'
@@ -38,6 +39,12 @@ export function ProvidersPage({ ctx }: { ctx: PageCtx }) {
     const cur = ctx.config.providers[id] ?? EMPTY
     ctx.patch('providers.' + id, { ...cur, ...p })
   }
+
+  const updateModels = useCallback((id: string, list: string[]) => {
+    modelCache[id] = list
+    setModels((m) => ({ ...m, [id]: list }))
+  }, [])
+  const onMlxModels = useCallback((list: string[]) => updateModels('localmlx', list), [updateModels])
 
   const loadModels = useCallback(async (id: string, quiet = false) => {
     const p = ctxRef.current.config.providers[id] ?? EMPTY
@@ -168,8 +175,10 @@ export function ProvidersPage({ ctx }: { ctx: PageCtx }) {
                   <Toggle checked={enabled} label={t(enabled ? 'settings.providers.turnOffProvider' : 'settings.providers.turnOnProvider', { name: p.name })} onChange={(v) => patchProvider(p.id, { enabled: v })} />
                 </div>
 
+                {p.id === 'localmlx' && <MlxPanel ctx={ctx} onModels={onMlxModels} />}
+
                 <div className="st-prov-fields">
-                  {p.type === 'openai' && (
+                  {p.type === 'openai' && p.id !== 'localmlx' && (
                     <DText
                       label={t('settings.providers.baseUrl')}
                       mono

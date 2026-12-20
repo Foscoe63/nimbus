@@ -12,8 +12,10 @@ export const DEFAULT_CONFIG: AppConfig = {
     openrouter: { baseURL: 'https://openrouter.ai/api/v1', apiKey: '', model: '', enabled: true },
     omlx: { baseURL: 'http://127.0.0.1:8000/v1', apiKey: '', model: '', enabled: true },
     opencode: { baseURL: 'https://opencode.ai/zen/v1', apiKey: '', model: '', enabled: true },
-    anthropic: { baseURL: 'https://api.anthropic.com/v1', apiKey: '', model: '', enabled: true }
+    anthropic: { baseURL: 'https://api.anthropic.com/v1', apiKey: '', model: '', enabled: true },
+    localmlx: { baseURL: 'mlx://in-process', apiKey: '', model: '', enabled: true }
   },
+  mlx: { modelsDir: '', extraFolders: [] },
   activeConversationId: null,
   profile: { name: '' },
   defaults: { providerId: 'lmstudio', model: '', effort: 'medium', permissionMode: 'manual' },

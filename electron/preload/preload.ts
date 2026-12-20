@@ -55,6 +55,12 @@ const api: NimbusApi = {
   // ---- providers / chat ----
   listModels: (id, cfg) => invoke('models:list', id, cfg),
   checkProvider: (id, cfg) => invoke('provider:check', id, cfg),
+  mlxStatus: () => invoke('mlx:status'),
+  mlxLocations: (patch) => invoke('mlx:locations', patch),
+  mlxSearch: (query) => invoke('mlx:search', query),
+  mlxDownload: (repo) => invoke('mlx:download', repo),
+  mlxInstall: () => invoke('mlx:install'),
+  onMlxProgress: (cb) => subscribe('mlx:progress', cb),
   sendChat: (req, onChunk) => {
     const id = uid()
     const handler = (_e: IpcRendererEvent, msg: { id: string; chunk: Parameters<typeof onChunk>[0] }): void => {

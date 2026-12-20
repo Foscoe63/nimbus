@@ -12,8 +12,10 @@ import { syncChromeBridge } from './chromeBridge'
 import { syncBreakReminders } from './notify'
 import { refreshKeepAwake } from './power'
 import { log } from './log'
+import { configureMlx } from './mlx'
 
 export function applySideEffects(cfg: AppConfig): void {
+  configureMlx({ userDataDir: app.getPath('userData'), modelsDir: cfg.mlx?.modelsDir || '', extraFolders: cfg.mlx?.extraFolders || [] })
   try { nativeTheme.themeSource = cfg.theme } catch { /* ignore */ }
   try {
     // Registering the dev Electron binary as a login item would be wrong; only do it for the packaged app.

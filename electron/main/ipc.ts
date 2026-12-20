@@ -8,6 +8,7 @@ import {
   upsertConversation, upsertProject
 } from '../store'
 import { check, listModels, streamChat } from '../providers/registry'
+import * as mlx from '../services/mlx'
 import { setConfig, updateConfig } from '../services/appConfig'
 import { agentHost, allAgentsList, createSkill, deleteSkill, importSkillFromFolder, mcpManager, openPluginsFolder, openSkillsFolder, pluginMcpConfigs, pluginsList, pluginsSetEnabled, skillsList } from '../services/agentHost'
 import { prepareForRun, coworkApply } from '../services/cowork'
@@ -86,6 +87,23 @@ export function registerIpc(): void {
   h('projects:delete', (_e, id: string) => deleteProject(id))
 
   // ---- providers / chat ----
+  const sendMlxProgress = (p: import('../../shared/types').MlxProgress): void => {
+    for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send('mlx:progress', p)
+  }
+  h('mlx:status', async () => ({ ...(await mlx.checkMlxAvailability()), models: mlx.scanMlxModels(), locations: mlx.mlxLocations() }))
+  h('mlx:locations', async (_e, patch?: { dir?: string; extra?: string[] }) => {
+    if (patch && (patch.dir !== undefined || patch.extra !== undefined)) {
+      await updateConfig((c) => {
+        c.mlx = c.mlx || { modelsDir: '', extraFolders: [] }
+        if (patch.dir !== undefined) c.mlx.modelsDir = String(patch.dir || '')
+        if (patch.extra !== undefined) c.mlx.extraFolders = [...new Set(patch.extra.map(String).filter(Boolean))]
+      })
+    }
+    return { locations: mlx.mlxLocations(), models: mlx.scanMlxModels() }
+  })
+  h('mlx:search', (_e, query: string) => mlx.searchMlxHub(query).then((models) => ({ models }), (e) => ({ models: [], error: e instanceof Error ? e.message : String(e) })))
+  h('mlx:install', (_e) => mlx.ensureMlxRuntime((message) => sendMlxProgress({ kind: 'install', message }), { force: true }))
+  h('mlx:download', (_e, repo: string) => mlx.downloadMlxModel(repo, (p) => sendMlxProgress(p)).catch((e) => ({ ok: false, error: e instanceof Error ? e.message : String(e) })))
   h('models:list', (_e, id: string, cfg: { baseURL?: string; apiKey?: string }) => { const pcfg = getConfigSync().providers[id] || ({} as any); return listModels(id, { baseURL: cfg?.baseURL ?? pcfg.baseURL, apiKey: cfg?.apiKey ?? pcfg.apiKey, enabled: pcfg.enabled }) })
   h('provider:check', (_e, id: string, cfg: { baseURL?: string; apiKey?: string }) => { const pcfg = getConfigSync().providers[id] || ({} as any); return check(id, { baseURL: cfg?.baseURL ?? pcfg.baseURL, apiKey: cfg?.apiKey ?? pcfg.apiKey, enabled: pcfg.enabled }) })
   h('chat:abort', (_e, id: string) => { chatAborts.get(id)?.abort() })

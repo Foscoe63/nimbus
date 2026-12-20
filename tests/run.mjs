@@ -10,7 +10,7 @@ import { fileURLToPath } from 'url'
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'nimbus-tests-'))
 const tsc = path.join(root, 'node_modules', '.bin', 'tsc')
-const files = ['src/lib/segments.ts', 'src/lib/toolSummary.ts', 'src/lib/estimate.ts', 'src/lib/skillProfiles.ts', 'electron/agent/stuck.ts', 'electron/agent/artifacts.ts', 'electron/agent/compact.ts', 'electron/agent/trace.ts', 'electron/mods/archive.ts', 'shared/shortcuts.ts', 'shared/modContract.ts', 'src/lib/diffComments.ts', 'electron/agent/retry.ts', 'electron/agent/checkpoints.ts', 'src/lib/i18n/index.ts', 'src/lib/i18n/catalogs.ts', 'electron/services/i18n.ts', 'src/lib/mcpPresets.ts', 'shared/artifactStudio.ts', 'electron/agent/pptxModel.ts', 'electron/agent/sandbox.ts', 'electron/services/artifactApp.ts', 'src/components/code/util.ts', 'src/lib/slash.ts', 'src/components/code/slash.ts', 'src/components/chat/slash.ts', 'shared/windowLayout.ts', 'shared/watchTimeline.ts', 'shared/deviceUi.ts', 'electron/services/convFiles.ts', 'shared/artifactBridgeShim.ts']
+const files = ['src/lib/segments.ts', 'src/lib/toolSummary.ts', 'src/lib/estimate.ts', 'src/lib/skillProfiles.ts', 'electron/agent/stuck.ts', 'electron/agent/artifacts.ts', 'electron/agent/compact.ts', 'electron/agent/trace.ts', 'electron/mods/archive.ts', 'shared/shortcuts.ts', 'shared/modContract.ts', 'src/lib/diffComments.ts', 'electron/agent/retry.ts', 'electron/agent/checkpoints.ts', 'src/lib/i18n/index.ts', 'src/lib/i18n/catalogs.ts', 'electron/services/i18n.ts', 'src/lib/mcpPresets.ts', 'shared/artifactStudio.ts', 'electron/agent/pptxModel.ts', 'electron/agent/sandbox.ts', 'electron/services/artifactApp.ts', 'src/components/code/util.ts', 'src/lib/slash.ts', 'src/components/code/slash.ts', 'src/components/chat/slash.ts', 'shared/windowLayout.ts', 'shared/watchTimeline.ts', 'shared/deviceUi.ts', 'electron/services/convFiles.ts', 'shared/artifactBridgeShim.ts', 'electron/services/mlxModels.ts']
 execFileSync(tsc, [...files, '--ignoreConfig', '--module', 'commonjs', '--target', 'es2022', '--esModuleInterop', '--skipLibCheck', '--types', 'node', '--outDir', tmp + '/out'], { cwd: root, stdio: 'inherit' })
 try { fs.symlinkSync(path.join(root, 'node_modules'), path.join(tmp, 'node_modules'), 'dir') } catch { /* link already exists */ }
 const req = createRequire(import.meta.url)
@@ -43,6 +43,7 @@ const wt = req(tmp + '/out/shared/watchTimeline.js')
 const du = req(tmp + '/out/shared/deviceUi.js')
 const cf = req(tmp + '/out/electron/services/convFiles.js')
 const shim = req(tmp + '/out/shared/artifactBridgeShim.js')
+const mlxModels = req(tmp + '/out/electron/services/mlxModels.js')
 
 let fails = 0
 const t = (name, cond) => { console.log((cond ? 'PASS' : 'FAIL') + ' ' + name); if (!cond) fails++ }
@@ -496,6 +497,73 @@ t('classify reset', rt.classifyFailure(new Error('read ECONNRESET')).kind === 'n
   const usage = shim.artifactLibsUsed('<script>new Chart(ctx,{})</script><div id="g"></div> mermaid.initialize({}) style="font-family: Inter"')
   t('artifact libs usage detection', usage.chart && usage.mermaid && usage.fonts && !usage.gridjs)
   t('artifact bridge shim exposes libs API', shim.ARTIFACT_BRIDGE_SHIM_JS.includes('loadLibrary') && shim.ARTIFACT_BRIDGE_SHIM_JS.includes('NimbusArtifacts'))
+}
+
+
+// ---- built-in Local MLX model discovery/scanning ----
+{
+  const sandbox = path.join(tmp, 'local-runtime-test')
+  const home = path.join(sandbox, 'home')
+  const userData = path.join(home, 'Library', 'Application Support', 'Nimbus')
+  const modelsDir = path.join(userData, 'MLXModels')
+  fs.mkdirSync(path.join(home, '.cache', 'huggingface', 'hub'), { recursive: true })
+  const makeBundle = (dir, opts = {}) => {
+    fs.mkdirSync(dir, { recursive: true })
+    fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ model_type: opts.modelType || 'qwen2', quantization_config: opts.bits ? { bits: opts.bits } : undefined, max_position_embeddings: 32768 }))
+    fs.writeFileSync(path.join(dir, 'tokenizer.json'), '{}')
+    if (opts.index) {
+      fs.writeFileSync(path.join(dir, 'model.safetensors.index.json'), JSON.stringify({ weight_map: { a: 'model-00001-of-00002.safetensors', b: 'model-00002-of-00002.safetensors' } }))
+      for (const shard of opts.shards || []) fs.writeFileSync(path.join(dir, shard), 'x')
+    } else {
+      const header = Buffer.from(JSON.stringify({ __metadata__: { format: opts.format || 'mlx' } }))
+      const len = Buffer.alloc(8)
+      len.writeBigUInt64LE(BigInt(header.length), 0)
+      fs.writeFileSync(path.join(dir, 'model.safetensors'), Buffer.concat([len, header]))
+    }
+  }
+  const qwenDir = path.join(modelsDir, 'nimbus-test-qwen-4bit')
+  makeBundle(qwenDir, { bits: 4 })
+  const report = mlxModels.scan([], userData, home)
+  const found = report.models.find((m) => m.id === 'nimbus-test-qwen-4bit')
+  t('mlx scan finds model in Nimbus folder', !!found && found.quantizationBits === 4 && found.modelType === 'qwen2')
+  t('mlx scan summary includes bits + source', !!found && /4-bit/.test(found.summary) && /Downloaded in Nimbus/.test(found.summary))
+  t('mlx resolve model path by id (case-insensitive)', mlxModels.resolveModelPath('NIMBUS-TEST-QWEN-4BIT', [], userData, home) === qwenDir)
+  t('mlx resolve absolute path', mlxModels.resolveModelPath(qwenDir, [], userData, home) === qwenDir)
+  t('mlx resolve unknown id is null', mlxModels.resolveModelPath('no-such-model', [], userData, home) === null)
+
+  const weightsA = path.join(sandbox, 'plain-models', 'weights-a')
+  const weightsB = path.join(sandbox, 'plain-models', 'weights-b')
+  makeBundle(weightsA, { format: 'mlx' })
+  makeBundle(weightsB, { format: 'pt' })
+  t('mlx looksMLX detects safetensors metadata', mlxModels.looksMLX(weightsA) && !mlxModels.looksMLX(weightsB))
+  const report2 = mlxModels.scan([path.join(sandbox, 'plain-models')], userData, home)
+  t('mlx scan accepts MLX custom weights, skips non-MLX', report2.models.some((m) => m.id === 'weights-a') && !report2.models.some((m) => m.id === 'weights-b') && report2.skipped.some((s) => s.path === weightsB && s.reason === 'not_mlx'))
+
+  const legacyMlx = path.join(modelsDir, 'legacy-mlx')
+  makeBundle(legacyMlx, { format: 'pt' })
+  t('mlx folder named MLX accepts bundle without metadata', mlxModels.looksMLX(legacyMlx) && mlxModels.resolveModelPath('legacy-mlx', [], userData, home) === legacyMlx)
+  fs.rmSync(legacyMlx, { recursive: true, force: true })
+
+  const good = path.join(sandbox, 'sharded', 'good-model')
+  makeBundle(good, { index: true, shards: ['model-00001-of-00002.safetensors', 'model-00002-of-00002.safetensors'] })
+  t('mlx complete sharded bundle is valid', mlxModels.isValidMLXBundle(good))
+  const bad = path.join(sandbox, 'sharded', 'bad-model')
+  makeBundle(bad, { index: true, shards: ['model-00001-of-00002.safetensors'] })
+  t('mlx incomplete sharded bundle is rejected', !mlxModels.isValidMLXBundle(bad))
+
+  const hub = path.join(sandbox, 'hf-hub')
+  const snap = path.join(hub, 'models--mlx-community--Tiny-Test-MLX', 'snapshots', 'abc123')
+  makeBundle(snap, { bits: 8 })
+  const hfReport = mlxModels.scanRoot({ path: hub, source: 'Hugging Face cache', layout: 'huggingFaceCache' })
+  t('mlx scan resolves HF cache snapshot id', hfReport.models.length === 1 && hfReport.models[0].id === 'Tiny-Test-MLX' && hfReport.models[0].source === 'Hugging Face cache')
+
+  const dupRoot = path.join(sandbox, 'dup-root')
+  const dupDir = path.join(dupRoot, 'nimbus-test-qwen-4bit')
+  makeBundle(dupDir, { bits: 4 })
+  const dupReport = mlxModels.scan([dupRoot], userData, home)
+  const dupMatches = dupReport.models.filter((m) => m.id === 'nimbus-test-qwen-4bit')
+  t('mlx scan dedupes ids keeping Nimbus folder first', dupMatches.length === 1 && dupMatches[0].path === qwenDir)
+  t('mlx formatBytes', mlxModels.formatBytes(1536) === '1.5 KB' && mlxModels.formatBytes(0) === '0 B')
 }
 
 console.log(fails ? ('FAILURES=' + fails) : 'ALL PASS')

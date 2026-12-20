@@ -68,6 +68,72 @@ export interface ProviderConfig {
   enabled?: boolean
 }
 
+/** A locally installed MLX model bundle found by the built-in Local MLX provider. */
+export interface MlxModelInfo {
+  id: string
+  name: string
+  path: string
+  source: string
+  sizeBytes: number
+  modelType: string | null
+  quantizationBits: number | null
+  summary: string
+}
+
+export interface MlxSkippedModel {
+  path: string
+  reason: 'not_mlx'
+  detail: string
+}
+
+export interface MlxScanReport {
+  models: MlxModelInfo[]
+  skipped: MlxSkippedModel[]
+  rootsScanned: string[]
+}
+
+export interface MlxLocations {
+  /** Where new downloads go (custom folder or Nimbus's default MLXModels folder). */
+  downloadDir: string
+  customDir: string
+  extra: string[]
+  roots: string[]
+}
+
+export interface MlxStatusInfo {
+  available: boolean
+  status: 'OK' | 'MISSING' | 'UNSUPPORTED'
+  message: string
+  version?: string
+  models: MlxScanReport
+  locations: MlxLocations
+}
+
+export interface MlxSearchModel {
+  repo: string
+  downloads: number
+}
+
+export interface MlxSearchResult {
+  models: MlxSearchModel[]
+  error?: string
+}
+
+export interface MlxDownloadResult {
+  ok: boolean
+  id?: string
+  path?: string
+  error?: string
+}
+
+export interface MlxProgress {
+  kind: 'download' | 'install' | 'load'
+  repo?: string
+  done?: number
+  total?: number
+  message?: string
+}
+
 export interface Conversation {
   id: string
   title: string
@@ -444,6 +510,8 @@ export interface AppConfig {
   codeTheme: 'default' | 'github' | 'dracula' | 'monokai' // legacy; superseded by appearance.codeTheme*
   defaultProviderId: string
   providers: Record<string, ProviderConfig>
+  /** Built-in Local MLX runtime (Apple Silicon): model storage + extra scan folders. */
+  mlx: { modelsDir: string; extraFolders: string[] }
   activeConversationId: string | null
   profile: { name: string }
   defaults: { providerId: string; model: string; effort: Effort; permissionMode: PermissionMode }

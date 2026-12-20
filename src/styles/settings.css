@@ -94,6 +94,20 @@
 .st-prov-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
 .st-prov.is-off { opacity: .55; }
 .st-error { margin-top: 10px; font-size: var(--fs-sm); color: var(--c-danger); line-height: 1.4; word-break: break-word; }
+.st-mlx-panel { display: flex; flex-direction: column; gap: 12px; margin-top: 14px; padding: 12px 14px; border: 1px solid var(--c-border); border-radius: var(--r-menu); background: color-mix(in srgb, var(--c-text) 3%, transparent); }
+.st-mlx-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.st-mlx-title { font-size: var(--fs-md); font-weight: 600; }
+.st-mlx-label { font-size: var(--fs-sm); color: var(--c-muted); }
+.st-mlx-block { display: flex; flex-direction: column; gap: 8px; }
+.st-mlx-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.st-mlx-row .st-mono { flex: 1; min-width: 140px; }
+.st-mlx-inline-error { margin-top: 0; }
+.st-mlx-bar { height: 6px; border-radius: 3px; background: var(--c-border); overflow: hidden; }
+.st-mlx-fill { height: 100%; background: var(--c-accent); transition: width .3s; }
+.st-mlx-results { display: flex; flex-direction: column; }
+.st-mlx-result { display: flex; align-items: center; gap: 10px; padding: 7px 0; border-top: 1px solid var(--c-border); }
+.st-mlx-result:first-child { border-top: 0; }
+.st-mlx-result-name { flex: 1; min-width: 0; font-size: var(--fs-md); overflow-wrap: anywhere; }
 
 /* ---------- usage ---------- */
 .st-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: 12px; }

@@ -389,7 +389,7 @@ function MainWindow() {
   useEffect(() => watchSystemAppearance(() => configRef.current), [])
 
   // models for a provider whose address/key changed
-  const providerKey = config ? PROVIDERS_INFO.map((x) => (config.providers[x.id]?.baseURL || '') + '|' + (config.providers[x.id]?.apiKey ? '1' : '0')).join(';') : ''
+  const providerKey = config ? PROVIDERS_INFO.map((x) => (config.providers[x.id]?.baseURL || '') + '|' + (config.providers[x.id]?.apiKey ? '1' : '0')).join(';') + '|' + (config.mlx?.modelsDir || '') + '|' + (config.mlx?.extraFolders || []).join(',') : ''
   const firstKey = useRef(true)
   useEffect(() => {
     if (!providerKey) return

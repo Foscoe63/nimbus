@@ -84,7 +84,7 @@ function modelRoute(req: any): { providerId: string; model: string; baseURL?: st
   const defaultId = cfg.defaults.providerId || cfg.defaultProviderId
   let providerId = hit || defaultId
   if (!hit && cfg.providers[providerId]?.enabled === false) {
-    const fb = ['lmstudio', 'ollama', 'custom', 'openrouter', 'omlx', 'opencode', 'anthropic'].find((id) => cfg.providers[id]?.enabled !== false)
+    const fb = ['lmstudio', 'ollama', 'custom', 'openrouter', 'omlx', 'localmlx', 'opencode', 'anthropic'].find((id) => cfg.providers[id]?.enabled !== false)
     if (fb) providerId = fb
   }
   const prov = (cfg.providers[providerId] || {}) as { baseURL?: string; apiKey?: string; model?: string }
