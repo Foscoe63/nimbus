@@ -4,6 +4,7 @@ import type { LoopMessage, ToolDef, TurnHandlers, TurnParams, TurnResult } from 
 import { anthropicUserBlocks, openAIUserContent, textWithAttachments } from '../providers/content'
 import { anthropicBase, anthropicHeaders } from '../providers/anthropic'
 import { SYSTEM_STATIC_BREAKPOINT } from './prompt'
+import { responsesTurn } from './providerResponses'
 import { createHash } from 'crypto'
 import { sseData } from '../providers/sse'
 import { isMlxBaseURL, resolveMlxTarget } from '../services/mlx'
@@ -106,6 +107,14 @@ export function isRetryableError(e: unknown): boolean {
 }
 
 async function streamOpenAITurnOnce(p: TurnParams, h: TurnHandlers, markEmitted: () => void): Promise<TurnResult> {
+  const official = /^https:\/\/api\.openai\.com\/v1\/?$/.test(p.baseURL)
+  const reasoning = official && /^(?:o[134]|gpt-5)(?:[.-]|$)/i.test(p.model) && !/chat|pro/i.test(p.model)
+  const cacheKey = promptCacheKeyFor(p.baseURL, JSON.stringify([p.model, splitSystemPrompt(p.system).staticPart]))
+  p = { ...p, system: p.system.replace(SYSTEM_STATIC_BREAKPOINT, '\n\n') }
+  if (official && cacheKey && p.cursor && !p.cursor.disabled && (!p.maxOutputTokens || p.maxOutputTokens >= 16)) {
+    const result = await responsesTurn(p, h, markEmitted, cacheKey, reasoning, httpError, parseToolArgs)
+    if (result) return result
+  }
   const url = (p.baseURL || '').replace(/\/$/, '') + '/chat/completions'
   const headers: Record<string, string> = { 'content-type': 'application/json' }
   if (p.apiKey) headers.authorization = 'Bearer ' + p.apiKey
@@ -116,15 +125,17 @@ async function streamOpenAITurnOnce(p: TurnParams, h: TurnHandlers, markEmitted:
     stream: true,
     stream_options: { include_usage: true }
   }
-  const cacheKey = promptCacheKeyFor(p.baseURL, p.sessionId)
+  if (reasoning) body.reasoning_effort = p.effort
+  if (p.maxOutputTokens) body[official ? 'max_completion_tokens' : 'max_tokens'] = p.maxOutputTokens
   if (cacheKey) body.prompt_cache_key = cacheKey
   if (p.tools.length) {
     body.tools = p.tools.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.schema } }))
   }
   let res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal: p.signal })
   if (res.status === 400 && body.stream_options) {
-    // some servers reject stream_options; retry once without it
-    delete body.stream_options
+    // Retry parameter rejection once; never drop the reserved output limit.
+    if (reasoning) delete body.reasoning_effort
+    else delete body.stream_options
     res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal: p.signal })
   }
   if (!res.ok || !res.body) throw await httpError(res)
@@ -191,8 +202,13 @@ async function streamOpenAITurnOnce(p: TurnParams, h: TurnHandlers, markEmitted:
   return { text, thinking, toolCalls, stop, usage }
 }
 
-// ---------- Anthropic ----------
+// Providers match the serialized tool catalog as part of their cache prefix.
+function stablePrefix(p: TurnParams): TurnParams {
+  return { ...p, tools: [...p.tools].sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0) }
+}
+
 export async function streamOpenAITurn(p: TurnParams, h: TurnHandlers): Promise<TurnResult> {
+  p = stablePrefix(p)
   return withRetries(async (markEmitted) => {
     // Local MLX: resolve the model bundle and start mlx_lm.server (OpenAI-compatible) before the request.
     // The server takes the local bundle path as the request model.
@@ -203,6 +219,7 @@ export async function streamOpenAITurn(p: TurnParams, h: TurnHandlers): Promise<
   }, p.signal, h.onRetry, { heartbeat: h.onWait })
 }
 
+// ---------- Anthropic ----------
 type AMsg = { role: 'user' | 'assistant'; content: Array<Record<string, unknown>> }
 
 export function toAnthropicAgentMessages(messages: LoopMessage[]): AMsg[] {
@@ -240,7 +257,7 @@ export function toAnthropicAgentMessages(messages: LoopMessage[]): AMsg[] {
   const lastMsg = out[out.length - 1]
   if (lastMsg && lastMsg.content.length) {
     const lastBlock = lastMsg.content[lastMsg.content.length - 1]
-    lastMsg.content[lastMsg.content.length - 1] = { ...lastBlock, cache_control: { type: 'ephemeral' } }
+    if (!['thinking', 'redacted_thinking'].includes(String(lastBlock.type))) lastMsg.content[lastMsg.content.length - 1] = { ...lastBlock, cache_control: { type: 'ephemeral' } }
   }
   return out
 }
@@ -262,10 +279,13 @@ export function promptCacheKeyFor(baseURL: string, seed: string | undefined): st
 }
 
 export function anthropicRequestBody(p: TurnParams, withThinking: boolean): Record<string, unknown> {
-  const budget = withThinking ? THINKING_BUDGET[p.effort] : 0
+  p = stablePrefix(p)
+  const desired = withThinking ? THINKING_BUDGET[p.effort] : 0
+  const maxTokens = Math.min(p.maxOutputTokens ?? Infinity, desired + 8192)
+  const budget = maxTokens > desired ? desired : 0
   const body: Record<string, unknown> = {
     model: p.model,
-    max_tokens: budget ? budget + 8192 : 8192,
+    max_tokens: maxTokens,
     stream: true,
     messages: toAnthropicAgentMessages(p.messages)
   }
@@ -273,7 +293,7 @@ export function anthropicRequestBody(p: TurnParams, withThinking: boolean): Reco
     const { staticPart, dynamicPart } = splitSystemPrompt(p.system || '')
     const blocks: Array<Record<string, unknown>> = []
     if (staticPart) blocks.push({ type: 'text', text: staticPart, cache_control: { type: 'ephemeral' } })
-    if (dynamicPart) blocks.push({ type: 'text', text: dynamicPart })
+    if (dynamicPart) blocks.push({ type: 'text', text: dynamicPart, cache_control: { type: 'ephemeral' } })
     if (blocks.length) body.system = blocks
   }
   if (budget) body.thinking = { type: 'enabled', budget_tokens: budget }
@@ -335,7 +355,7 @@ async function streamAnthropicTurnOnce(p: TurnParams, h: TurnHandlers, markEmitt
         if (ev.usage) {
           sawUsage = true
           if (ev.usage.output_tokens != null) outputTokens = ev.usage.output_tokens
-          if (ev.usage.input_tokens) inputTokens = ev.usage.input_tokens
+          if (ev.usage.input_tokens != null) inputTokens = ev.usage.input_tokens + cacheReadTokens + cacheCreationTokens
         }
         break
       case 'error':

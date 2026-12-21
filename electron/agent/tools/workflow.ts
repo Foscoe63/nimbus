@@ -5,6 +5,7 @@ import type { ChildProcess } from 'child_process'
 import type { AgentInstance, Tool, ToolResult } from '../instance'
 import { spawnNodeScript } from '../../services/nodeRunner'
 import { launchAgent } from '../subagents'
+import { waitForWorker } from '../teamRuntime'
 import { childEnv, expandHome } from '../env'
 import { truncateMiddle } from './util'
 import { RUNNER_SOURCE } from './workflowRunner'
@@ -95,7 +96,7 @@ async function runWorkflow(inst: AgentInstance, input: Record<string, any>, h: {
             revision = await workspaceRevision(inst.cwd)
             if (!revision || controller.signal.aborted) return
             key = journalKey({
-              version: 2, budget: opts.budget, phase: phaseAtLaunch, label, ...resolvedAgent, isolation: opts.isolation || 'local',
+              version: 3, team: inst.ctx.req.team, budget: opts.budget, phase: phaseAtLaunch, label, ...resolvedAgent, isolation: opts.isolation || 'local',
               provider: inst.providerId, endpoint: inst.baseURL, effort: opts.effort || inst.effort,
               conversation: inst.ctx.req.conversationId, tools: inst.ctx.req.tools, instructions: inst.ctx.projectInstructions,
               permissions: [inst.policy.mode, inst.policy.dontAsk, inst.policy.acceptEdits, inst.bypass],
@@ -112,7 +113,8 @@ async function runWorkflow(inst: AgentInstance, input: Record<string, any>, h: {
           }
         })
         if ('output' in launch) return reply(launch.output, launch.isError)
-        await launch.promise
+        const clear = waitForWorker(inst, launch.id)
+        try { await launch.promise } finally { clear() }
         if (launch.reason !== 'stop') return reply('Agent ' + launch.reason + ': ' + launch.result, true)
         if (key && journalDir && revision && revision === await workspaceRevision(inst.cwd) && !controller.signal.aborted) {
           const journal = loadJournal(journalDir, inst.ctx.req.runId)

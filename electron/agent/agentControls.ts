@@ -48,6 +48,8 @@ function positive(n: unknown): n is number {
 
 /** Separate from per-execution usage events: SendMessage must not replenish limits. */
 export class AgentBudget {
+  private reservedTokens = 0
+  private reservedUsd = 0
   private tokens = 0
   private usd = 0
   private readonly maxTokens: number
@@ -56,7 +58,7 @@ export class AgentBudget {
   private readonly outputRate: number
   blocked?: string
 
-  constructor(raw: unknown, model: string) {
+  constructor(raw: unknown, private readonly model: string) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw) ||
         Object.keys(raw).some(k => !Object.hasOwn(agentControls.budget.properties, k))) {
       throw new Error('Invalid agent budget fields.')
@@ -70,8 +72,40 @@ export class AgentBudget {
     }
     this.maxTokens = Number(b.max_tokens ?? Infinity)
     this.maxUsd = Number(b.max_usd ?? Infinity)
-    this.inputRate = b.max_usd === undefined ? 0 : Number(b.input_usd_per_million)
-    this.outputRate = b.max_usd === undefined ? 0 : Number(b.output_usd_per_million)
+    const priced = b.model === model && positive(b.input_usd_per_million) && positive(b.output_usd_per_million)
+    this.inputRate = priced ? Number(b.input_usd_per_million) : 0
+    this.outputRate = priced ? Number(b.output_usd_per_million) : 0
+  }
+
+  // Both providers' normalized input counts already include cache hits/writes.
+  // Use only the configured flat rates, not guessed provider discounts.
+  cost(model: string, input: number, output: number): number | undefined {
+    if (this.inputRate && model === this.model) return (input * this.inputRate + output * this.outputRate) / 1e6
+  }
+
+  /** Synchronous admission: pending sibling requests count until settlement.
+   * A temporary reservation conflict must not poison a sibling's final charge. */
+  reserve(model: string, input: number, requestedOutput: number) {
+    if (Number.isFinite(this.maxUsd) && model !== this.model) throw new Error('Unknown price for ' + model + ': team budget.model must match.')
+    this.check()
+    const tokensLeft = this.maxTokens - this.tokens - this.reservedTokens - input
+    const usdLeft = this.maxUsd - this.usd - this.reservedUsd - input * this.inputRate / 1e6
+    const affordable = Math.floor(usdLeft * 1e6 / this.outputRate)
+    const maxOutputTokens = Math.min(requestedOutput, tokensLeft, affordable)
+    if (!(maxOutputTokens >= 1)) {
+      throw new Error('Team ' + (tokensLeft < 1 ? 'token' : 'spending') + ' budget insufficient including estimated input and pending requests.')
+    }
+    const tokens = input + maxOutputTokens
+    const usd = this.cost(model, input, maxOutputTokens) ?? 0
+    this.reservedTokens += tokens
+    this.reservedUsd += usd
+    let released = false
+    return { maxOutputTokens, release: () => {
+      if (released) return
+      released = true
+      this.reservedTokens -= tokens
+      this.reservedUsd -= usd
+    } }
   }
 
   stop(reason: string): never {

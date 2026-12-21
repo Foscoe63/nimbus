@@ -5,7 +5,7 @@ import type { McpToolBinding, ToolDef } from '../types'
 import { Edit, Glob, Grep, NotebookEdit, Read, Write } from './fs'
 import { Bash, Monitor } from './shell'
 import { WebFetch, WebSearch } from './web'
-import { TaskCreate, TaskGet, TaskList, TaskStop, TaskUpdate, TodoWrite } from './tasks'
+import { TaskCreate, TaskGet, TaskList, TaskRun, TaskStop, TaskUpdate, TodoWrite } from './tasks'
 import { AskUserQuestion, EnterPlanMode, ExitPlanMode } from './interact'
 import {
   CronCreate, CronDelete, CronList, EnterWorktree, ExitWorktree, ListMcpResources, ListRoutines, ListSkills, MemoryList, MemoryRead, MemoryWrite, RunRoutine,
@@ -93,7 +93,7 @@ export const STATIC_TOOLS: Tool[] = [
   Read, Write, Edit, NotebookEdit, Glob, Grep,
   Bash, Monitor,
   WebFetch, WebSearch,
-  TodoWrite, TaskCreate, TaskUpdate, TaskGet, TaskList, TaskStop,
+  TodoWrite, TaskCreate, TaskUpdate, TaskGet, TaskList, TaskRun, TaskStop,
   AskUserQuestion, EnterPlanMode, ExitPlanMode,
   Skill, ListSkills,
   EnterWorktree, ExitWorktree,
@@ -221,6 +221,9 @@ interface EligibleInfo {
 
 function eligible(inst: AgentInstance, t: Tool, info: EligibleInfo): boolean {
   const ctx = inst.ctx
+  // These create other runs whose model requests cannot share this ledger.
+  if ((ctx.req.team?.budget || inst.budget) &&
+    [StartSession, HandOffToSession, SendSessionMessage, ScheduleWakeup, CronCreate, RunRoutine].includes(t)) return false
   const groups = ctx.req.tools
   if (t.group !== 'core' && !groups[t.group]) return false
   if (t.available && !t.available(inst)) return false
@@ -234,7 +237,14 @@ function eligible(inst: AgentInstance, t: Tool, info: EligibleInfo): boolean {
 }
 
 function definition(t: Tool, inst: AgentInstance): ToolDef {
-  return { name: t.name, description: t.description(inst), schema: t.schema }
+  let schema = t.schema
+  if (t === Agent && inst.ctx.req.team?.checkpoints && inst.isRoot) {
+    const properties = schema.properties as Record<string, unknown>
+    schema = { ...schema, properties: { ...properties, resume_checkpoint: {
+      type: 'string', description: 'Explicit worker checkpoint ID from TaskList. Supply the original assignment, agent type and model. Never guess an ID.'
+    } } }
+  }
+  return { name: t.name, description: t.description(inst), schema }
 }
 
 // Compute from this agent's allowlist, never from the last turn of a sibling.

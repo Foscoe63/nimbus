@@ -38,6 +38,9 @@ export interface Tool {
 export interface AgentHandle {
   id: string
   executionId: string
+  assignment?: string
+  stallReason?: string
+  quality?: number
   stage: 'queued' | 'running' | 'finalizing'
   reason?: import('./loop').LoopResult['reason']
   workflowOwned?: boolean
@@ -45,6 +48,7 @@ export interface AgentHandle {
   /** A foreground child cannot detach via SendMessage from a temporary parent workspace. */
   parentIsolated?: boolean
   workspaceRemoved?: boolean
+  merged?: boolean
   name?: string
   type: string
   description: string
@@ -55,7 +59,7 @@ export interface AgentHandle {
   startedAt: number
   endedAt?: number
   promise: Promise<void>
-  worktree?: { path: string; branch: string; base: string }
+  worktree?: { path: string; branch: string; base: string; parentCwd?: string }
   teamName?: string
   team?: string
   /** Tool call id this agent belongs to (Agent tool call id, or the Workflow call id for workflow-spawned agents). */

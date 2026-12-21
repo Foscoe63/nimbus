@@ -151,7 +151,7 @@ function digestTool(c: ToolCall): string {
   const key = str(i.command ?? i.file_path ?? i.pattern ?? i.path ?? i.url ?? i.query ?? i.description ?? '')
   const report = reportDigest(c)
   if (report) {
-    const summary = canonTool(c.name) === 'Workflow' ? str(i.__wf && (i.__wf as { result?: string }).result || c.output || '') : ''
+    const summary = ['Workflow', 'TaskRun'].includes(canonTool(c.name)) ? str(i.__wf && (i.__wf as { result?: string }).result || c.output || '') : ''
     return '- ' + canonTool(c.name) + ' → ' + (summary ? clip(summary, 220) + '\n' : '') + report
   }
   const out = (c.output || '').replace(/\s+/g, ' ').trim()

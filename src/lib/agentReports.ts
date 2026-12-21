@@ -9,7 +9,7 @@ interface Report { id: string; status: string; result: string }
 function reports(call: ToolCall): Report[] {
   const input = call.input || {}
   const snapshots = call.name === 'Agent' ? [[call.id, input.__sub] as const]
-    : call.name === 'Workflow' && input.__subs && typeof input.__subs === 'object' ? Object.entries(input.__subs) : []
+    : (call.name === 'Workflow' || call.name === 'TaskRun') && input.__subs && typeof input.__subs === 'object' ? Object.entries(input.__subs) : []
   const out: Report[] = []
   for (const [id, value] of snapshots) {
     if (!value || typeof value !== 'object') continue

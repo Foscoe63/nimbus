@@ -2,7 +2,13 @@ import fs from 'fs'
 // Subagent runner: the Agent tool, SendMessage, background agents, worktree isolation.
 import type { AgentDef } from '../../shared/types'
 import { AgentInstance, MAX_AGENT_DEPTH, type AgentHandle, type RunContext, type ToolHandle, type ToolResult } from './instance'
-import { AgentBudget, autoModel } from './agentControls'
+import { AgentBudget, autoModel, complexity } from './agentControls'
+import { contextFor, recordOutcome, specialist, summarizeBranch } from './teamMemory'
+import { mergeWorktree } from './workspaceGuard'
+import { runReviewed } from './workerReview'
+import { acquireWorker, watchWorker, pulse, waitForWorker } from './teamRuntime'
+import { chooseMeasuredModel, observeModel, recordModelOutcome } from './modelRouting'
+import { restoreWorker, finishWorker, workerStepKey } from './workerCheckpoint'
 import { findAgent } from './agents'
 import { buildChildSystem, buildSystemPrompt } from './prompt'
 import { PermissionPolicy } from './permissions'
@@ -30,7 +36,10 @@ export async function resolveModel(ctx: RunContext, parent: AgentInstance, reque
     try { ctx.modelsCache = await ctx.deps.listModels(parent.providerId, parent.baseURL, parent.apiKey) } catch { ctx.modelsCache = [] }
   }
   const models = ctx.modelsCache || []
-  if (want === 'auto' && input) return autoModel(parent.model, models, input)
+  if (want === 'auto' && input) {
+    const fallback = input.model === 'auto' ? autoModel(parent.model, models, input) : parent.model
+    return ctx.req.team?.routing ? chooseMeasuredModel(parent, models, input, fallback) : fallback
+  }
   return models.find((m) => m.toLowerCase() === lower) || models.find((m) => m.toLowerCase().includes(lower)) || (models.length === 0 && /[-:\d]/.test(want) ? want : parent.model)
 }
 
@@ -77,7 +86,7 @@ async function lifecycleHook(h: AgentHandle, event: 'SubagentStart' | 'SubagentS
   for (const message of o.messages) ctx.emitRoot({ type: 'notice', level: 'info', message })
 }
 
-async function finalizeWorkspace(h: AgentHandle): Promise<string> {
+async function finalizeWorkspace(h: AgentHandle, successful: boolean): Promise<string> {
   const rw = h.remoteWork
   if (rw) {
     const target = parseSshUrl(h.inst.ctx.req.sshRemote || '')
@@ -97,6 +106,15 @@ async function finalizeWorkspace(h: AgentHandle): Promise<string> {
     h.workspaceRemoved = true
     return '\n\n[isolated worktree had no changes and was removed; cannot resume]'
   }
+  const { inst } = h
+  if (successful && inst.ctx.req.team?.merge && !inst.signal.aborted) {
+    if (!inst.parent || inst.parent.cwd !== wt.parentCwd || inst.ctx.root.planMode || inst.parent.planMode || inst.parent.def?.readOnly) {
+      throw new Error('Parent checkout or permission mode changed. Changes retained at ' + wt.path)
+    }
+    const detail = await mergeWorktree(h)
+    h.merged = true
+    return '\n\n' + detail
+  }
   return '\n\n[changes are in worktree ' + wt.path + ' on branch ' + wt.branch + ']'
 }
 
@@ -109,27 +127,27 @@ async function execute(h: AgentHandle, notify: AgentInstance, emit: AgentInstanc
     emit({ type: 'subagent_progress', id, executionId, stage, at: Date.now() })
   }
   stage('queued')
-  const limiter = inst.parent && !inst.parent.isRoot ? ctx.nestedLimiter : ctx.limiter
   let reason: NonNullable<AgentHandle['reason']> = 'aborted'
   let text = ''
-  const slot = limiter.acquire()
-  let cancel!: () => void
-  const cancelled = new Promise<undefined>(resolve => { cancel = () => resolve(undefined) })
-  signal.addEventListener('abort', cancel, { once: true })
-  const release = signal.aborted ? undefined : await Promise.race([slot, cancelled])
-  signal.removeEventListener('abort', cancel)
-  if (!release) void slot.then(free => free())
+  let release: (() => void) | undefined
+  let stopWatch: (() => void) | undefined
   try {
     try {
-      if (!signal.aborted) {
+      release = await acquireWorker(h)
+      if (release && !signal.aborted) {
         stage('running')
+        stopWatch = watchWorker(h)
         await lifecycleHook(h, 'SubagentStart')
         // The parent's mode can change while we wait for a slot or hooks.
         if ((ctx.root.planMode || inst.parent?.planMode) &&
             (!inst.def?.readOnly || !['explore', 'plan'].includes(h.type.toLowerCase()))) {
           throw new Error('Agent is no longer eligible in plan mode.')
         }
-        const answer = await runLoop(inst)
+        const tools = inst.def?.tools
+        const reviewTools = ['Read', 'Grep', 'Glob'].filter(name =>
+          (tools === 'all' || tools?.some(t => t.toLowerCase() === name.toLowerCase())) &&
+          !inst.def?.disallowedTools?.some(t => t.toLowerCase() === name.toLowerCase()))
+        const answer = await runReviewed(h, reviewTools, runLoop)
         reason = answer.reason
         text = answer.text
       }
@@ -137,6 +155,7 @@ async function execute(h: AgentHandle, notify: AgentInstance, emit: AgentInstanc
       reason = 'error'
       text = 'Agent failed: ' + String(e)
     }
+    stopWatch?.()
     inst.ended = true
     inst.forwardPendingReports()
     stage('finalizing')
@@ -144,7 +163,7 @@ async function execute(h: AgentHandle, notify: AgentInstance, emit: AgentInstanc
     if (reason === 'max_steps') result += '\n[Agent stopped at its step limit; the work may be incomplete.]'
     if (!result && reason === 'aborted') result = 'The agent was stopped before it finished.'
     if (!result) result = '(the agent returned no text)'
-    try { result += await finalizeWorkspace(h) } catch (e) {
+    try { result += await finalizeWorkspace(h, reason === 'stop') } catch (e) {
       result += '\n\n[Agent finalization failed: ' + String(e) + ']'
       if (reason === 'stop') reason = 'error'
     }
@@ -152,18 +171,34 @@ async function execute(h: AgentHandle, notify: AgentInstance, emit: AgentInstanc
     if (signal.aborted) reason = 'aborted'
     await modsBridge.turnComplete({ agentId: id, turnId: ctx.req.runId, answer: text, reason: reason === 'aborted' ? 'aborted' : reason === 'stop' ? 'answer' : 'error', isAborted: reason === 'aborted', durationMs: Date.now() - h.startedAt }).catch(() => undefined)
     if (signal.aborted) reason = 'aborted'
+    if (h.stallReason) {
+      reason = 'error'
+      result = h.stallReason + '\n' + result
+    }
     const status = reason === 'aborted' ? 'aborted' : reason === 'stop' ? 'done' : 'error'
     h.reason = reason
+    if (ctx.req.team?.checkpoints) {
+      try {
+        await finishWorker(h)
+        const key = workerStepKey(inst)
+        if (reason !== 'stop' && key) result = '[Worker checkpoint: ' + key + '. Resume explicitly via TaskList.]\n' + result
+      } catch { result += '\n[Worker checkpoint unavailable.]' }
+    }
     h.result = previewResult(result)
     h.endedAt = Date.now()
+    if (reason !== 'stop' && h.quality != null) h.quality = 0
     const label = reason === 'stop' ? 'finished' : reason
     // Do not publish terminal status until both consumers have their report.
     if (h.background) {
       const target = notify.ended || notify.emit !== recipientExecution ? ctx.root : notify
-      target.pushReport('[Background agent ' + id + (h.name ? ' "' + h.name + '"' : '') + ' (' + h.description + ') ' + label + '. Its final message follows.]\n' + h.result)
+      target.pushReport('[Background agent ' + id + (h.name ? ' "' + h.name + '"' : '') + ' (' + h.description + ') ' + label + '. Its final message follows.]\n' + summarizeBranch(h.result))
     }
-    emit({ type: 'subagent_done', id, executionId, reason, status, result: h.result, durationMs: h.endedAt - h.startedAt, toolCount: inst.toolCount, ...inst.usage })
+    emit({ type: 'subagent_done', id, executionId, quality: h.quality, reason, status, result: h.result, durationMs: h.endedAt - h.startedAt, toolCount: inst.toolCount, ...inst.usage })
     h.status = status
+    if (ctx.req.team?.routing) {
+      try { recordModelOutcome(h) } catch { /* analytics must not affect delivery */ }
+    }
+    try { recordOutcome(h) } catch { /* optional knowledge cannot block report delivery */ }
     if (h.background || h.name || h.teamName) {
       ctx.emitRoot({ type: 'notice', level: status === 'error' ? 'warn' : 'info', message: (h.name ? 'Teammate "' + h.name : 'Background agent "' + h.description) + '" ' + label })
       if (h.background) try { ctx.deps.notify?.('Background agent ' + label, h.description) } catch { /* optional */ }
@@ -186,7 +221,10 @@ function startExecution(h: AgentHandle, notify: AgentInstance, signal: AbortSign
     else parentEmit(event)
   }
   inst.emit = event => {
-    if (executionId === h.executionId && !inst.ended) emit({ type: 'subagent_event', id, executionId, event })
+    if (executionId !== h.executionId || inst.ended) return
+    if (ctx.req.team?.watchdog) pulse(inst, event)
+    if (ctx.req.team?.routing) observeModel(inst, event)
+    emit({ type: 'subagent_event', id, executionId, event })
   }
   const unlink = linkAbort(signal, inst.controller)
   inst.ended = false
@@ -195,6 +233,7 @@ function startExecution(h: AgentHandle, notify: AgentInstance, signal: AbortSign
   inst.finalText = ''
   inst.currentTurnIndex = -1
   h.reason = undefined
+  h.stallReason = undefined
   h.status = 'running'
   h.stage = 'queued'
   h.result = ''
@@ -264,14 +303,21 @@ export async function launchAgent(parent: AgentInstance, input: Record<string, a
 
 async function prepareAgent(parent: AgentInstance, input: Record<string, any>, tool: ToolHandle, id: string, opts: LaunchOptions): Promise<AgentHandle | ToolResult> {
   const ctx = parent.ctx
-  let def = findAgent(ctx.agentDefs, String(input.subagent_type || 'general-purpose'))
+  const resumeKey = input.resume_checkpoint
+  if (resumeKey !== undefined && (!ctx.req.team?.checkpoints || !parent.isRoot || typeof resumeKey !== 'string' || !resumeKey.trim() ||
+      input.isolation || input.budget || input.subagent_type === 'fork')) {
+    return { output: 'Worker checkpoint resume requires a valid ID, a local root assignment and checkpointing enabled.', isError: true }
+  }
+  const auto = input.subagent_type === 'auto' || (!input.subagent_type && ctx.req.team?.specialize)
+  const selected = auto && ctx.req.team?.specialize ? specialist(parent, String(input.prompt || '')) : undefined
+  let def = findAgent(ctx.agentDefs, auto ? selected || 'general-purpose' : String(input.subagent_type || 'general-purpose'))
   if (!def) return { output: 'Unknown agent type. Available: ' + ctx.agentDefs.map(d => d.name).join(', '), isError: true }
   if (parent.depth >= MAX_AGENT_DEPTH) return { output: 'Subagents cannot be nested deeper than ' + MAX_AGENT_DEPTH + ' levels.', isError: true }
   let prompt = String(input.prompt || '').trim()
   if (!prompt) return { output: 'prompt is required', isError: true }
   const requested = def
   const chooseModel = (d: AgentDef) => resolveModel(ctx, parent,
-    input.model === 'auto' ? d.model || 'auto' : input.model || d.model, { ...input, prompt })
+    input.model === 'auto' ? d.model || 'auto' : input.model || d.model || (ctx.req.team?.routing && !resumeKey ? 'auto' : undefined), { ...input, prompt })
   let model = await chooseModel(requested)
   const modeFor = (d: AgentDef): string => input.mode && input.mode !== 'default' ? String(input.mode) : d.permissionMode || 'default'
   let spawnCwd = typeof input.cwd === 'string' ? input.cwd : ''
@@ -302,7 +348,8 @@ async function prepareAgent(parent: AgentInstance, input: Record<string, any>, t
   if (!offer.isOffered) return { output: 'Agent type "' + def.name + '" is not offered right now.', isError: true }
 
   const mode = def.permissionMode === 'dontAsk' ? 'dontAsk' : modeFor(def)
-  const effort = toEffort(input.effort, parent.effort)
+  const tier = ctx.req.team?.adaptive ? complexity(prompt) : undefined
+  const effort = toEffort(input.effort, tier === 'simple' ? 'low' : tier === 'complex' ? 'high' : tier ? 'medium' : parent.effort)
   const isFork = def.name === 'fork'
   const background = !opts.workflow && Boolean(isFork || def.background || (rewrite?.background ?? input.run_in_background))
   const parentHandle = ctx.handles.get(parent.id)
@@ -320,7 +367,9 @@ async function prepareAgent(parent: AgentInstance, input: Record<string, any>, t
   const signal = opts.signal ?? (background ? workflowSignal ?? ctx.abort.signal : parent.signal)
   const closed = (): boolean => ctx.closing || ctx.abort.signal.aborted || signal.aborted
   if (closed()) return { output: 'Agent launch aborted.', isError: true }
-  const reused = await opts.reuse?.({ def, model, prompt, mode, cwd: spawnCwd || parent.cwd })
+  const knowledge = isFork ? '' : contextFor(parent, prompt)
+  const delegated = knowledge ? prompt + '\n\n' + knowledge : prompt
+  const reused = !resumeKey && await opts.reuse?.({ def, model, prompt: delegated, mode, cwd: spawnCwd || parent.cwd })
   if (reused) return reused
   if (closed()) return { output: 'Agent launch aborted.', isError: true }
   let remoteTransport: SshTransport | null = null
@@ -364,7 +413,7 @@ async function prepareAgent(parent: AgentInstance, input: Record<string, any>, t
     const wt = await gitCreateWorktree(parent.cwd, 'nimbus/agent-' + ctx.newId('wt_'), 'inside')
     if ('error' in wt) return { output: 'Could not create an isolated worktree: ' + wt.error, isError: true }
     cwd = wt.path
-    worktree = { path: wt.path, branch: wt.branch, base: base || '' }
+    worktree = { path: wt.path, branch: wt.branch, base: base || '', parentCwd: parent.cwd }
     policy.setCwd(cwd)
   }
 
@@ -384,7 +433,7 @@ async function prepareAgent(parent: AgentInstance, input: Record<string, any>, t
     })
     system = buildSystemPrompt(parent)
   } else {
-    messages = [{ role: 'user', content: def.initialPrompt ? def.initialPrompt.replace('{{intent}}', prompt) : prompt }]
+    messages = [{ role: 'user', content: def.initialPrompt ? def.initialPrompt.replace('{{intent}}', delegated) : delegated }]
     system = buildChildSystem(def, ctx, cwd, worktree ? 'You are working in an isolated git worktree at ' + cwd + '.' : undefined, input.name ? String(input.name) : undefined)
   }
 
@@ -417,6 +466,7 @@ async function prepareAgent(parent: AgentInstance, input: Record<string, any>, t
   const handle: AgentHandle = {
     id,
     stage: 'queued',
+    assignment: prompt,
     executionId: '',
     workflowOwned: Boolean(workflowSignal),
     workflowSignal,
@@ -435,12 +485,24 @@ async function prepareAgent(parent: AgentInstance, input: Record<string, any>, t
     phase: opts?.phase,
     remoteWork: remoteTransport ? { remoteDir: remoteDest, localDir: remoteLocalDir } : undefined
   }
+  if (resumeKey) {
+    try {
+      const confirmation = await restoreWorker(handle, resumeKey)
+      if (closed()) {
+        await finishWorker(handle)
+        return { output: 'Agent launch aborted.', isError: true }
+      }
+      parent.emit({ type: 'notice', level: 'info', message: confirmation })
+    } catch (error) {
+      return { output: 'Cannot resume worker: ' + (error instanceof Error ? error.message : String(error)), isError: true }
+    }
+  }
   ctx.handles.set(id, handle)
   handle.teamName = input.team_name ? String(input.team_name) : (inst.name ? 'default' : undefined)
   registerTeammate(ctx, inst.name, handle.teamName, id, false)
   if (inst.name || handle.teamName) ctx.emitRoot({ type: 'notice', level: 'info', message: 'Teammate "' + (inst.name || id) + '" (' + def.name + ') started: ' + description })
 
-  startExecution(handle, parent, signal, false)
+  startExecution(handle, parent, signal, Boolean(resumeKey))
   return handle
 }
 
@@ -450,8 +512,9 @@ export async function spawnAgent(parent: AgentInstance, input: Record<string, an
   if (h.background) {
     return { output: 'Started ' + h.type + ' agent in the background: id ' + h.id + (h.name ? ' (name "' + h.name + '")' : '') + ', execution ' + h.executionId + '. This is a receipt, not the report. The final result arrives on a later turn. Use TaskGet("' + h.id + '") for progress, TaskStop to cancel.' + (h.remoteWork ? ' Messaging unavailable.' : ' SendMessage accepts text while the workspace remains available.') }
   }
-  await h.promise
-  return { output: h.result + footer(h), isError: h.reason !== 'stop' }
+  const clear = waitForWorker(parent, h.id)
+  try { await h.promise } finally { clear() }
+  return { output: summarizeBranch(h.result) + footer(h), isError: h.reason !== 'stop' }
 }
 
 /** SendMessage / sendToAgent: queue a message for a running agent, or resume a finished one. */
@@ -470,7 +533,7 @@ export async function deliverMessage(ctx: RunContext, from: AgentInstance | null
     // Cross-session messaging: a session id, linked short name or "parent" delivered when no in-run agent matches.
     const side = ctx.deps.sideSessions
     const fromSessionId = ctx.req.conversationId
-    if (side && fromSessionId) {
+    if (side && fromSessionId && !ctx.req.team?.budget && !from?.budget) {
       const fromLabel = from ? (from.name || (from.def && from.def.name) || from.id) : 'main agent'
       const res = await side.message(fromSessionId, fromLabel, to, text)
       if (res.ok) return { output: res.status }
@@ -491,13 +554,18 @@ export async function deliverMessage(ctx: RunContext, from: AgentInstance | null
     h.inst.push(content)
     return { output: 'Message queued for "' + to + '"; it will see it on its next step.' }
   }
+  if (ctx.req.team?.checkpoints && workerStepKey(h.inst)) {
+    return { output: 'This worker has a checkpoint. Resume explicitly with Agent and its resume_checkpoint ID from TaskList.', isError: true }
+  }
   if (h.inst.budget?.blocked) return { output: h.inst.budget.blocked + ' Start a new agent with a new budget.', isError: true }
+  if (h.merged) return { output: 'Merged worktree retained for inspection. Use a new agent to make additional changes.', isError: true }
   if (h.workspaceRemoved || (h.worktree && !fs.existsSync(h.worktree.path + '/.git')) ||
       (h.inst.cwd && !h.inst.cwd.startsWith('ssh://') && !fs.statSync(h.inst.cwd, { throwIfNoEntry: false })?.isDirectory())) {
     return { output: 'Agent workspace no longer available. Start a new agent.', isError: true }
   }
   h.inst.controller = new AbortController()
   h.inst.signal = h.inst.controller.signal
+  h.assignment = text
   h.inst.messages.push({ role: 'user', content })
   h.background = true
   startExecution(h, relay ? ctx.root : from || ctx.root, ctx.abort.signal, true)

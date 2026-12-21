@@ -1,4 +1,5 @@
 import fs from 'fs'
+import { createHash } from 'crypto'
 import path from 'path'
 import { execFile } from 'child_process'
 import type { Tool } from '../instance'
@@ -71,6 +72,7 @@ export const Read: Tool = {
       try {
         const doc = await extractDocument(p, { pages: input.pages ? String(input.pages) : undefined })
         inst.readSet.set(p, st.mtimeMs)
+        try { rememberVersion(inst, p, fileVersion(p)) } catch { fileVersions.get(inst)?.delete(p) }
         const text = doc.text || '(no extractable text)'
         const lines = text.split('\n')
         const offset = Math.max(1, Math.floor(Number(input.offset) || 1))
@@ -90,6 +92,7 @@ export const Read: Tool = {
     try { buf = fs.readFileSync(p) } catch (e) { return { output: 'Cannot read file: ' + errText(e), isError: true } }
     if (looksBinary(buf)) return { output: 'This looks like a binary file; refusing to print it.', isError: true }
     inst.readSet.set(p, st.mtimeMs)
+    rememberVersion(inst, p, fileVersion(p, buf))
     const text = buf.toString('utf8')
     if (!text) return { output: '(the file is empty)' }
     const lines = text.split('\n')
@@ -104,6 +107,28 @@ export const Read: Tool = {
     if (offset - 1 + slice.length < lines.length) res += '\n… (' + (lines.length - (offset - 1 + slice.length)) + ' more lines; continue with offset=' + (offset + slice.length) + ')'
     return { output: res }
   }
+}
+
+// Capture the actual write before FileChanged hooks can modify the file again.
+export const fileVersions = new WeakMap<import('../instance').AgentInstance, Map<string, string>>()
+
+export function rememberVersion(inst: import('../instance').AgentInstance, p: string, version: string): void {
+  let versions = fileVersions.get(inst)
+  if (!versions) fileVersions.set(inst, versions = new Map())
+  versions.set(p, version)
+}
+
+export function fileVersion(p: string, bytes?: Buffer): string {
+  const st = fs.statSync(p, { bigint: true })
+  if (!st.isFile() || st.size > BigInt(HARD_READ_BYTES)) throw new Error('Not a versionable file: ' + p)
+  return [st.dev, st.ino, st.size, st.mtimeNs, st.ctimeNs, createHash('sha256').update(bytes ?? fs.readFileSync(p)).digest('hex')].join(':')
+}
+
+function wrote(inst: import('../instance').AgentInstance, p: string, content: string): void {
+  inst.readSet.set(p, statSafe(p)?.mtimeMs ?? Date.now())
+  try { rememberVersion(inst, p, fileVersion(p, Buffer.from(content))) }
+  catch { fileVersions.get(inst)?.delete(p) }
+  inst.ctx.changedFiles.add(p)
 }
 
 function checkReadFirst(inst: import('../instance').AgentInstance, p: string, verb: string): string | null {
@@ -145,12 +170,11 @@ export const Write: Tool = {
     checkpoint(inst, p)
     try {
       fs.mkdirSync(path.dirname(p), { recursive: true })
-      fs.writeFileSync(p, input.content, 'utf8')
+      fs.writeFileSync(p, input.content, { encoding: 'utf8', flag: existed ? 'w' : 'wx' })
     } catch (e) {
       return { output: 'Write failed: ' + errText(e), isError: true }
     }
-    inst.readSet.set(p, statSafe(p)?.mtimeMs || Date.now())
-    inst.ctx.changedFiles.add(p)
+    wrote(inst, p, input.content)
     await fireHooks(inst.ctx.effectiveHooks || inst.ctx.deps.config().hooks, 'FileChanged', { ...hookPayloadBase(inst, inst.ctx.req.runId, inst.def?.name), file_path: p }, inst.emit, inst.ctx.hookWarned)
     const n = input.content.split('\n').length
     return { output: (existed ? 'Overwrote ' : 'Created ') + p + ' (' + n + ' lines, ' + Buffer.byteLength(input.content) + ' bytes)' }
@@ -181,6 +205,7 @@ export const Edit: Tool = {
       const rp = remotePathOf(inst, input.file_path)
       const oldS2 = String(input.old_string ?? ''); const newS2 = String(input.new_string ?? '')
       try {
+        if (!oldS2) return { output: 'old_string must not be empty', isError: true }
         const before = await sshT.readFile(rp)
         let count = 0; let first = -1
         for (let i = before.indexOf(oldS2); i >= 0; i = before.indexOf(oldS2, i + oldS2.length)) { if (first < 0) first = i; count++ }
@@ -215,8 +240,7 @@ export const Edit: Tool = {
     const after = input.replace_all ? before.split(oldS).join(newS) : before.slice(0, first) + newS + before.slice(first + oldS.length)
     checkpoint(inst, p)
     try { fs.writeFileSync(p, after, 'utf8') } catch (e) { return { output: 'Write failed: ' + errText(e), isError: true } }
-    inst.readSet.set(p, statSafe(p)?.mtimeMs || Date.now())
-    inst.ctx.changedFiles.add(p)
+    wrote(inst, p, after)
     await fireHooks(inst.ctx.effectiveHooks || inst.ctx.deps.config().hooks, 'FileChanged', { ...hookPayloadBase(inst, inst.ctx.req.runId, inst.def?.name), file_path: p }, inst.emit, inst.ctx.hookWarned)
     return { output: 'Edited ' + p + (input.replace_all ? ' (' + count + ' replacements)' : '') + '\n' + replacementDiff(before, first, oldS, newS) }
   }
@@ -229,7 +253,7 @@ export const NotebookEdit: Tool = {
   readOnly: false,
   parallel: false,
   description: () =>
-    'Edit one cell of a Jupyter notebook (.ipynb). edit_mode "replace" (default) swaps the cell source, "insert" adds a new cell after cell_id (or at the top when cell_id is omitted), "delete" removes the cell. cell_id is the cell id or a zero-based index ("0", "cell-2").',
+    'Read the notebook first. Edit one cell of a Jupyter notebook (.ipynb). edit_mode "replace" (default) swaps the cell source, "insert" adds a new cell after cell_id (or at the top when cell_id is omitted), "delete" removes the cell. cell_id is the cell id or a zero-based index ("0", "cell-2").',
   schema: {
     type: 'object',
     properties: {
@@ -246,6 +270,8 @@ export const NotebookEdit: Tool = {
     const p = resolvePath(inst, input.notebook_path)
     if (!p.endsWith('.ipynb')) return { output: 'notebook_path must point to a .ipynb file', isError: true }
     if (!statSafe(p)) return { output: 'Notebook not found: ' + p, isError: true }
+    const err = checkReadFirst(inst, p, 'edit')
+    if (err) return { output: err, isError: true }
     let nb: { cells: Array<Record<string, any>> }
     try { nb = JSON.parse(fs.readFileSync(p, 'utf8')) } catch (e) { return { output: 'Invalid notebook JSON: ' + errText(e), isError: true } }
     if (!Array.isArray(nb.cells)) return { output: 'Notebook has no cells array', isError: true }
@@ -277,8 +303,9 @@ export const NotebookEdit: Tool = {
       if (nb.cells[idx].cell_type === 'code') { nb.cells[idx].outputs = []; nb.cells[idx].execution_count = null }
     }
     checkpoint(inst, p)
-    try { fs.writeFileSync(p, JSON.stringify(nb, null, 1) + '\n', 'utf8') } catch (e) { return { output: 'Write failed: ' + errText(e), isError: true } }
-    inst.ctx.changedFiles.add(p)
+    const serialized = JSON.stringify(nb, null, 1) + '\n'
+    try { fs.writeFileSync(p, serialized, 'utf8') } catch (e) { return { output: 'Write failed: ' + errText(e), isError: true } }
+    wrote(inst, p, serialized)
     await fireHooks(inst.ctx.effectiveHooks || inst.ctx.deps.config().hooks, 'FileChanged', { ...hookPayloadBase(inst, inst.ctx.req.runId, inst.def?.name), file_path: p }, inst.emit, inst.ctx.hookWarned)
     return { output: 'Notebook updated (' + mode + ') — now ' + nb.cells.length + ' cells' }
   }
@@ -478,7 +505,7 @@ export const Grep: Tool = {
       res = await run('/usr/bin/grep', a, inst.cwd, inst.signal)
     }
     if (res.code === 1 && !res.stdout) return { output: 'No matches found for ' + pattern }
-    if (res.code > 1 && !res.stdout) return { output: 'Search failed: ' + (res.stderr || 'exit ' + res.code).trim().slice(0, 500), isError: true }
+    if (res.code > 1) return { output: 'Search failed: ' + (res.stderr || 'exit ' + res.code).trim().slice(0, 500), isError: true }
     let lines = res.stdout.split('\n')
     if (lines[lines.length - 1] === '') lines.pop()
     if (mode === 'count') lines = lines.filter((l) => !/:0$/.test(l))

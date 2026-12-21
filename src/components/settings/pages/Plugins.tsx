@@ -58,7 +58,7 @@ export function parseHeaders(text: string): { headers: Record<string, string>; e
 }
 
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'server'
-const clean = (s: McpServerConfig): McpServerConfig => ({ id: s.id, name: s.name, command: s.command ?? '', args: s.args ?? [], env: s.env ?? {}, cwd: s.cwd || undefined, enabled: s.enabled, url: s.url || undefined, headers: s.headers && Object.keys(s.headers).length ? s.headers : undefined, transport: s.transport })
+const clean = (s: McpServerConfig): McpServerConfig => ({ id: s.id, name: s.name, command: s.command ?? '', args: s.args ?? [], env: s.env ?? {}, cwd: s.cwd || undefined, enabled: s.enabled, url: s.url || undefined, headers: s.headers && Object.keys(s.headers).length ? s.headers : undefined, transport: s.transport, sandbox: !s.url && (!s.transport || s.transport === 'stdio') ? s.sandbox : undefined })
 
 const EXAMPLES: { label: string; name: string; command: string; args: string }[] = [
   { label: 'Filesystem', name: 'Filesystem', command: 'npx', args: '-y\n@modelcontextprotocol/server-filesystem\n~/' },
@@ -79,6 +79,7 @@ function McpModal({ open, initial, existing, onClose, onSave }: {
   type Transport = 'stdio' | 'http' | 'sse'
   const [name, setName] = useState('')
   const [transport, setTransport] = useState<Transport>('stdio')
+  const [sandbox, setSandbox] = useState(false)
   const [command, setCommand] = useState('')
   const [args, setArgs] = useState('')
   const [env, setEnv] = useState('')
@@ -94,6 +95,7 @@ function McpModal({ open, initial, existing, onClose, onSave }: {
     if (!open) return
     setName(initial?.name ?? '')
     setTransport(initial?.transport ?? (initial?.url ? 'http' : 'stdio'))
+    setSandbox(!!initial?.sandbox)
     setCommand(initial?.command ?? '')
     setArgs((initial?.args ?? []).join('\n'))
     setEnv(kvText(initial?.env))
@@ -146,7 +148,7 @@ function McpModal({ open, initial, existing, onClose, onSave }: {
     const enabled = initial?.enabled ?? true
     if (transport === 'stdio') {
       const pe = parseEnv(env)
-      onSave({ id, name: n, command: command.trim(), args: parseArgs(args), env: pe.env, cwd: cwd.trim() || undefined, enabled, transport: 'stdio', url: undefined, headers: undefined })
+      onSave({ id, name: n, command: command.trim(), args: parseArgs(args), env: pe.env, cwd: cwd.trim() || undefined, enabled, transport: 'stdio', sandbox: sandbox || undefined, url: undefined, headers: undefined })
     } else {
       const ph = parseHeaders(headersText)
       const hdrs = Object.keys(ph.headers).length ? ph.headers : undefined
@@ -183,6 +185,10 @@ function McpModal({ open, initial, existing, onClose, onSave }: {
             <div className="st-cwd">
               <TextField label={tr('plugins.mcp.workingFolder')} mono value={cwd} onValueChange={setCwd} placeholder={tr('plugins.mcp.workingFolderPlaceholder')} />
               <Button onClick={async () => { try { const p = await api.pickFolder(); if (p) setCwd(p) } catch { /* cancelled */ } }}>{tr('plugins.mcp.browse')}</Button>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+              <span className="nb-field-label">{tr('code.team.mcpSandbox')}</span>
+              <Toggle label={tr('code.team.mcpSandbox')} checked={sandbox} onChange={setSandbox} />
             </div>
             {command.trim() && (
               <div className="st-preview"><span className="st-faint">{tr('plugins.mcp.runs')}</span> <Mono>{[command.trim(), ...parsedArgs.map((a) => (/\s/.test(a) ? JSON.stringify(a) : a))].join(' ')}</Mono></div>

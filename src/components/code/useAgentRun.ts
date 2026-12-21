@@ -14,6 +14,8 @@ import { appendTextSegment, upsertToolSegment } from '../../lib/segments'
 
 export interface SubItem { kind: 'text' | 'thinking' | 'tool'; text?: string; call?: ToolCall }
 export interface SubagentState {
+  quality?: number
+  costUsd?: number
   executionId?: string
   resumed?: boolean
   acceptsMessages?: boolean
@@ -45,6 +47,7 @@ export interface SubagentState {
 export interface QueuedMessage { id: string; text: string; attachments?: Attachment[]; msgId?: string }
 
 export interface LiveState {
+  teamCostUsd?: number
   sessionId: string
   running: boolean
   runId: string | null
@@ -267,6 +270,7 @@ function applySubItem(sub: SubagentState, e: AgentEvent): SubagentState {
     case 'usage':
       return {
         ...sub,
+        costUsd: e.costUsd == null ? sub.costUsd : (sub.costUsd ?? 0) + e.costUsd,
         inputTokens: (sub.inputTokens || 0) + e.inputTokens,
         outputTokens: (sub.outputTokens || 0) + e.outputTokens,
         cacheReadTokens: (sub.cacheReadTokens || 0) + (e.cacheReadTokens || 0),
@@ -279,7 +283,7 @@ function applySubItem(sub: SubagentState, e: AgentEvent): SubagentState {
 
 function snapshotForPersist(sub: SubagentState): Record<string, unknown> {
   const items = sub.items.slice(-60).map((it) => (it.kind === 'tool' && it.call ? { ...it, call: { ...it.call, output: it.call.output ? it.call.output.slice(0, 1200) : undefined } } : { ...it, text: (it.text || '').slice(0, 4000) }))
-  return { id: sub.id, startedAt: sub.startedAt, isolation: sub.isolation, executionId: sub.executionId, resumed: sub.resumed, reason: sub.reason,
+  return { id: sub.id, costUsd: sub.costUsd, quality: sub.quality, startedAt: sub.startedAt, isolation: sub.isolation, executionId: sub.executionId, resumed: sub.resumed, reason: sub.reason,
     agentType: sub.agentType, description: sub.description, name: sub.name, team: sub.team, phase: sub.phase, model: sub.model, background: sub.background, status: sub.status, result: sub.result ? sub.result.slice(0, 6000) : undefined, toolCount: sub.toolCount, durationMs: sub.durationMs, inputTokens: sub.inputTokens, outputTokens: sub.outputTokens, cacheReadTokens: sub.cacheReadTokens, cacheCreationTokens: sub.cacheCreationTokens, items }
 }
 
@@ -288,7 +292,7 @@ function linkSubToCall(rec: Rec, sub: SubagentState): { mi: number; ci: number }
   let hit = findCall(rec, sub.id) || (sub.callId ? findCall(rec, sub.callId) : null)
   if (hit) {
     const nm = canonTool(rec.work[hit.mi].toolCalls![hit.ci].name)
-    if (nm !== 'Agent' && nm !== 'Workflow') hit = null
+    if (nm !== 'Agent' && nm !== 'Workflow' && nm !== 'TaskRun') hit = null
   }
   if (!hit && !sub.parentId) {
     for (let mi = rec.work.length - 1; mi >= rec.firstRunMessage && !hit; mi--) {
@@ -356,6 +360,7 @@ function onEvent(rec: Rec, runId: string, e: AgentEvent): void {
       persist(rec, true)
       break
     case 'usage': {
+      if (e.costUsd != null) commit(rec, { teamCostUsd: (rec.acc.teamCostUsd ?? rec.state.teamCostUsd ?? 0) + e.costUsd }, false)
       const u = latestConv(rec).usage || { inputTokens: 0, outputTokens: 0 }
       rec.own.usage = {
         inputTokens: u.inputTokens + e.inputTokens,
@@ -404,7 +409,7 @@ function onEvent(rec: Rec, runId: string, e: AgentEvent): void {
       const sub = subs[e.id]
       if (!acceptsExecution(sub, e.executionId)) break
       const next: SubagentState = {
-        ...sub, stage: undefined, reason: e.reason, status: e.status, result: e.result, durationMs: e.durationMs, toolCount: e.toolCount,
+        ...sub, quality: e.quality, stage: undefined, reason: e.reason, status: e.status, result: e.result, durationMs: e.durationMs, toolCount: e.toolCount,
         inputTokens: e.inputTokens ?? sub.inputTokens, outputTokens: e.outputTokens ?? sub.outputTokens, finished: e.status !== 'background' && e.status !== 'running'
       }
       const hit = linkSubToCall(rec, next)
@@ -412,7 +417,7 @@ function onEvent(rec: Rec, runId: string, e: AgentEvent): void {
         const m = rec.work[hit.mi]
         const cs = m.toolCalls!.slice()
         const call = cs[hit.ci]
-        if (canonTool(call.name) === 'Workflow') {
+        if (['Workflow', 'TaskRun'].includes(canonTool(call.name))) {
           const prev = (call.input && typeof (call.input as any).__subs === 'object' && (call.input as any).__subs) || {}
           cs[hit.ci] = { ...call, input: { ...call.input, __subs: { ...prev, [next.id]: snapshotForPersist(next) } } }
         } else {
@@ -613,6 +618,7 @@ function buildRequest(rec: Rec, runId: string): AgentRunRequest {
   const pc = cfg.providers[s.providerId]
   return {
     runId,
+    team: s.team,
     providerId: s.providerId,
     model: s.model || pc?.model || cfg.defaults.model,
     messages: buildHistory(rec.work),
@@ -638,7 +644,7 @@ function buildRequest(rec: Rec, runId: string): AgentRunRequest {
 async function launch(rec: Rec): Promise<void> {
   if (!host) return
   const cfg = host.config
-  if (getAutoCompact() && rec.work.length > 3) {
+  if (!latestConv(rec).team?.budget && !latestConv(rec).team?.context && getAutoCompact() && rec.work.length > 3) {
     const s = latestConv(rec)
     const u = contextUsage(rec.work, s.providerId, s.model)
     if (u.ratio >= ((host.config.desktop.compactionThreshold ?? 80) / 100)) await compactSession(rec.state.sessionId, 'auto')
@@ -655,7 +661,7 @@ async function launch(rec: Rec): Promise<void> {
   setStatus(rec, 'running')
   rec.firstRunMessage = rec.work.length
   rec.callStart = {}
-  commit(rec, { running: true, recoveryAvailable: false, recoveryCount: 0, subagents: {}, runId, startedAt: Date.now(), error: null, prepping: null, stepLabel: null })
+  commit(rec, { running: true, teamCostUsd: undefined, recoveryAvailable: false, recoveryCount: 0, subagents: {}, runId, startedAt: Date.now(), error: null, prepping: null, stepLabel: null })
   persist(rec, true)
   void cfg
   try {

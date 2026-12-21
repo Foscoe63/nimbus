@@ -11,6 +11,7 @@ import { buildSlashCommands, type CodeSlashHandler, type CodeSlashName, type Sla
 import { runModCommand, useModsInfo } from '../mods/store'
 import { ModBand, ModStatusLine } from '../mods/ModsChrome'
 import { Transcript } from './Transcript'
+import { TeamOptions } from './TeamOptions'
 import { SubagentStrip } from './SubagentStrip'
 import type { ViewLevel } from './ToolLine'
 import {
@@ -260,6 +261,7 @@ export function SessionView(p: SessionViewProps) {
         {isSshCwd(session.cwd) && <span className="cd-badge-ssh" title={session.cwd}>SSH</span>}
         {live.planMode && <span className="cd-modechip">{tr('code.session.planMode')}</span>}
         <div className="cd-header-spacer" />
+        <TeamOptions key={session.id} value={session.team} model={session.model} onChange={(team) => patch({ team })} />
         <Menu items={viewItems} placement="bottom-end" minWidth={260} trigger={(tp) => <IconButton label={tr('code.session.transcriptViewAria', { view: tr(VIEW_LABEL_KEY[p.view]) })} icon={<Eye size={16} />} active={p.view !== 'normal'} {...tp} />} />
         {!p.panelOpen && (
           <>
@@ -303,7 +305,7 @@ export function SessionView(p: SessionViewProps) {
             </div>
           )}
           {session.sandboxed && session.coworkApplied && <div className="cd-cowork-chip">{tr('code.session.sandboxApplied')}</div>}
-          {(live.todos.length > 0 || live.tasks.length > 0) && <TaskList todos={live.todos} tasks={live.tasks} />}
+          {live.todos.length > 0 && <TaskList todos={live.todos} tasks={[]} />}
           {btw && (
             <div className="cd-btw" role="dialog" aria-label={tr('code.session.sideQuestionAria')}>
               <div className="cd-btw-head">
@@ -320,7 +322,7 @@ export function SessionView(p: SessionViewProps) {
           )}
           <ModBand />
           <ModStatusLine />
-          <SubagentStrip subs={live.subagents} onStop={(id) => stopTask(session.id, id)} />
+          <SubagentStrip key={session.id} subs={live.subagents} tasks={live.tasks} runId={live.runId} costUsd={live.teamCostUsd} onStop={(id) => stopTask(session.id, id)} />
           <Composer
             ref={comp}
             variant="session"

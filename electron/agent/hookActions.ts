@@ -46,6 +46,10 @@ export function hookRuntimeFor(inst: AgentInstance): HookRuntime {
       }
     },
     prompt: async (hook: HookConfig, payload: HookPayload) => {
+      if (inst.ctx.req.team?.budget || inst.budget) {
+        if (payload.event === 'PreToolUse') return { text: JSON.stringify({ decision: 'deny', reason: 'A required prompt hook cannot run within this budget.' }) }
+        return { warning: 'Skipped unmetered prompt hook during a budgeted run.' }
+      }
       const text = renderHookTemplate(hook.prompt || ('Hook event "' + (payload.event || '') + '" fired. Payload:\n' + JSON.stringify(payload, null, 2)), payload)
       const system = hook.system || 'You are a hook action for a coding agent. Review the hook event payload and reply with concise guidance for the agent. If you need to deny a tool call, reply with JSON {"decision":"deny","reason":"..."} (PreToolUse only) or {"systemMessage":"..."}.'
       try {

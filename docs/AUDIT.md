@@ -165,3 +165,16 @@ Review and regression coverage:
 - Check Plan mode at dispatch and after permission waits; prevent background workers escaping an isolated workspace or a cancelled workflow.
 - Detach cancelled MCP waiters without cancelling a shared poll. Route notifications by ownership, exposing only metadata on explicit subscriptions to unsolicited custom events. An isolated stdio check against @modelcontextprotocol/server-filesystem 2.5.0 enumerated 18 tools and read a fixture before and after reconnect.
 - Exercise concurrent runs, queue limits, stale responses, a 64-worker workflow, repair without replaying valid calls, source-qualified skills, and interrupted-session recovery. The real Electron composer harness uses a scripted model, synthetic manual skill and HTTP MCP fixture. It does not use a live user profile.
+
+## Addendum 10 — agent team benchmarks against da21084 (2026-12-21)
+
+Run `npm run bench:agents` in the current checkout. To compare a baseline, set `NIMBUS_BENCH_ROOT` to an extracted source tree with dependencies installed. The runner uses the real agent engine, an isolated checkout and deterministic scripted replies. It measures correctness, turns, tool calls, disk reads, latency and estimated context. Scores give 70 points for a correct result plus up to ten each for tool calls, time and estimated prompt size. Incorrect results score zero. Timing varies with load.
+
+| Four-turn fixture | Prior disk reads | New disk reads | Prior MLX input tokens | New MLX input tokens |
+| --- | ---: | ---: | ---: | ---: |
+| Read an unchanged ledger three times | 3 | 1 | 67,939 | 52,289 (−23.0%) |
+| Change the ledger before the third read | 3 | 2 | 67,939 | 57,487 (−15.4%) |
+
+Both revisions returned 17/17/17 and 17/17/42 respectively, and passed the handoff, offline worker and missing-file fixtures. The numbers above are separate from the runner’s character-based estimates. Each fixture’s four request histories and tool definitions were replayed through a local MLX-LM 0.32.2 server using Qwen2.5-0.5B-Instruct-4bit with one generated token. Totals sum prompt_tokens including cache reads. This measures input size with a fixed sequence of calls, not autonomous model quality, billing or speedups. The other fixtures showed no material estimated token improvement.
+
+The Electron test uses scripted replies to exercise the Team controls, a rejected report, a single correction, dependency release, and graph navigation. Additional tests use actual local Git worktrees for acceptance and conflict handling, and macOS Seatbelt for mandatory local tool isolation. OpenAI incremental requests and Anthropic cache markers are tested using mocked provider streams, not cloud accounts.

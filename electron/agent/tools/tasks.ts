@@ -1,5 +1,7 @@
 import type { TaskItem, TodoItem } from '../../../shared/types'
 import type { AgentInstance, Tool } from '../instance'
+import { canSchedule, dependencyCycle, MAX_BATCH, scheduled, scheduleTasks } from '../taskScheduler'
+import { listWorkerSteps } from '../workerCheckpoint'
 import { delegationAdvice } from '../agentControls'
 import { truncateMiddle } from './util'
 import { fireHooks, hookPayloadBase } from '../hooks'
@@ -49,13 +51,40 @@ export const TodoWrite: Tool = {
   }
 }
 
+async function taskCompleted(inst: AgentInstance, t: TaskItem): Promise<void> {
+  await fireHooks(inst.ctx.effectiveHooks || inst.ctx.deps.config().hooks, 'TaskCompleted', { ...hookPayloadBase(inst, inst.ctx.req.runId, inst.def?.name), task_id: t.id, subject: t.subject }, inst.emit, inst.ctx.hookWarned)
+}
+
+export const TaskRun: Tool = {
+  name: 'TaskRun',
+  group: 'core',
+  readOnly: false,
+  parallel: false,
+  available: canSchedule,
+  description: () =>
+    'Run selected pending, unowned tasks with parallel agents in dependency order. Include unfinished prerequisites in taskIds. Give each task self-contained instructions and link conflicting work first. Waits for reports; failed tasks stay pending and block dependents.',
+  schema: {
+    type: 'object',
+    properties: {
+      taskIds: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: MAX_BATCH },
+      resumeCheckpoints: {
+        type: 'object', additionalProperties: { type: 'string' },
+        description: 'Explicit retries only: map selected task IDs to TaskList checkpoint IDs for the identical assignment, including prerequisite context. Unmapped tasks start fresh.'
+      }
+    },
+    required: ['taskIds']
+  },
+  run: (inst, input, h) => scheduleTasks(inst, input.taskIds, h, () => emitTasks(inst), task => taskCompleted(inst, task), input.resumeCheckpoints)
+}
+
 export const TaskCreate: Tool = {
   name: 'TaskCreate',
   group: 'core',
   readOnly: true,
   parallel: false,
-  description: () =>
-    'Add a task to the structured task list (with dependencies, unlike TodoWrite). Returns the new task id. Use TaskUpdate to change status or set blocks/blockedBy.',
+  description: (inst) =>
+    'Add a task to the structured task list (with dependencies, unlike TodoWrite). Returns the new task id. Use TaskUpdate to change status or set blocks/blockedBy.' +
+    (canSchedule(inst) ? ' Use TaskRun to launch selected unowned tasks in dependency order.' : ''),
   schema: {
     type: 'object',
     properties: {
@@ -101,6 +130,14 @@ export const TaskUpdate: Tool = {
   async run(inst, input) {
     const t = inst.tasks.find((x) => x.id === String(input.taskId))
     if (!t) return { output: 'No task with id ' + input.taskId, isError: true }
+    const links = [input.addBlocks, input.addBlockedBy].flatMap(ids => Array.isArray(ids) ? ids.map(String) : [])
+    if (scheduled(t) || inst.tasks.some(other => scheduled(other) && links.includes(other.id))) {
+      return { output: 'TaskRun manages this task until the batch finishes.', isError: true }
+    }
+    if (input.status || input.owner) {
+      delete t.failure
+      delete t.agentId
+    }
     const wasCompleted = t.status === 'completed'
     if (input.subject) t.subject = String(input.subject)
     if (input.description != null) t.description = String(input.description)
@@ -129,7 +166,9 @@ export const TaskUpdate: Tool = {
       }
     }
     emitTasks(inst)
-    if (becameCompleted) await fireHooks(inst.ctx.effectiveHooks || inst.ctx.deps.config().hooks, 'TaskCompleted', { ...hookPayloadBase(inst, inst.ctx.req.runId, inst.def?.name), task_id: t.id, subject: t.subject }, inst.emit, inst.ctx.hookWarned)
+    if (becameCompleted) await taskCompleted(inst, t)
+    const cycle = links.length && dependencyCycle(inst.tasks, [t.id])
+    if (cycle) return { output: cycle + '. Links saved; delete and recreate a task to break the cycle before scheduling.', isError: true }
     return { output: 'Task #' + t.id + ' is now ' + t.status }
   }
 }
@@ -139,17 +178,21 @@ export const TaskList: Tool = {
   group: 'core',
   readOnly: true,
   parallel: true,
-  description: () => 'List the task list (ids, subjects, statuses, dependencies), delegation recommendations for ready unowned tasks, and any background tasks (shells, monitors, agents) with their status.',
+  description: () => 'List tasks (ids, subjects, statuses, dependencies), delegation recommendations, background tasks and available worker checkpoints.',
   schema: { type: 'object', properties: {} },
   async run(inst) {
     const completed = new Set(inst.tasks.filter(t => t.status === 'completed').map(t => t.id))
-    const lines = inst.tasks.map(t => ({ ...t, blockedBy: t.blockedBy?.filter(id => !completed.has(id)) })).map((t) => '#' + t.id + ' [' + t.status + '] ' + t.subject + (t.blockedBy && t.blockedBy.length ? ' (blocked by ' + t.blockedBy.map((b) => '#' + b).join(', ') + ')' : '') + (t.owner ? ' @' + t.owner : ''))
+    const lines = inst.tasks.map(t => ({ ...t, blockedBy: t.blockedBy?.filter(id => !completed.has(id)) })).map((t) => '#' + t.id + ' [' + t.status + '] ' + t.subject + (t.blockedBy && t.blockedBy.length ? ' (blocked by ' + t.blockedBy.map((b) => '#' + b).join(', ') + ')' : '') + (t.owner ? ' @' + t.owner : '') + (t.agentId ? ' agent: ' + t.agentId : '') + (t.failure ? ' failed: ' + t.failure : ''))
     const bg = inst.ctx.deps.tasks.list(inst.ctx.req.runId).map((t) => t.id + ' [' + t.kind + ', ' + t.status + '] ' + t.description)
     const out = []
     out.push(lines.length ? lines.join('\n') : '(no tasks)')
     const advice = delegationAdvice(inst.tasks)
     if (advice) out.push(advice)
     if (bg.length) out.push('\nBackground tasks:\n' + bg.join('\n'))
+    if (inst.isRoot && inst.ctx.req.team?.checkpoints) {
+      const keys = await listWorkerSteps(inst.ctx)
+      if (keys.length) out.push('\nWorker checkpoints (data only). For the same assignment only, explicitly use Agent.resume_checkpoint or TaskRun.resumeCheckpoints; otherwise start fresh:\n' + keys.join('\n'))
+    }
     return { output: out.join('\n') }
   }
 }

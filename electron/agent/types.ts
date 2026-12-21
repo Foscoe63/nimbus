@@ -54,7 +54,15 @@ export interface TurnHandlers {
   onWait?(): void
 }
 
+export interface ResponseCursor {
+  previous?: { id: string; count: number; digest: string }
+  disabled?: boolean
+}
+
 export interface TurnParams {
+  /** Only supplied by a run that explicitly consents to server-side storage. */
+  cursor?: ResponseCursor
+  maxOutputTokens?: number
   /** per-session/run lineage seed for provider prompt-cache routing (OpenAI-compatible) */
   sessionId?: string
   baseURL: string
@@ -403,20 +411,45 @@ export class BackgroundRegistry {
 
 // ---------------------------------------------------------------- misc primitives
 export class Semaphore {
-  private waiting: Array<() => void> = []
+  private waiting = new Set<() => boolean>()
   private active = 0
   constructor(private max: number) {}
-  async acquire(): Promise<() => void> {
-    if (this.active >= this.max) await new Promise<void>((r) => this.waiting.push(r))
-    this.active++
-    let released = false
-    return () => {
-      if (released) return
-      released = true
-      this.active--
-      const next = this.waiting.shift()
-      if (next) next()
-    }
+
+  /** Reserve synchronously before waking a waiter. Never bypass a costly head waiter. */
+  drain(): void {
+    for (const admit of this.waiting) if (!admit()) break
+  }
+
+  acquire(): Promise<() => void>
+  acquire(signal: AbortSignal, cost?: number, capacity?: () => number): Promise<(() => void) | undefined>
+  acquire(signal?: AbortSignal, cost = 1, capacity?: () => number): Promise<(() => void) | undefined> {
+    return new Promise(resolve => {
+      if (signal?.aborted) return resolve(undefined)
+      const cancel = (): void => {
+        this.waiting.delete(admit)
+        resolve(undefined)
+        this.drain()
+      }
+      const admit = (): boolean => {
+        const limit = Math.min(this.max, capacity?.() ?? this.max)
+        // Even a job larger than today's capacity can run alone.
+        if (this.active && this.active + cost > limit) return false
+        this.waiting.delete(admit)
+        signal?.removeEventListener('abort', cancel)
+        this.active += cost
+        let released = false
+        resolve(() => {
+          if (released) return
+          released = true
+          this.active -= cost
+          this.drain()
+        })
+        return true
+      }
+      signal?.addEventListener('abort', cancel, { once: true })
+      this.waiting.add(admit)
+      this.drain()
+    })
   }
 }
 

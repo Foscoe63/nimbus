@@ -105,6 +105,7 @@ export class AgentHost {
     }
     if (scope) scope.samplingHandler = async (_serverName: string, params: any, origin?: AbortSignal) => {
       const signal = origin ? AbortSignal.any([callbacks.signal, origin]) : callbacks.signal
+      if (req.team?.budget) throw new Error('MCP sampling is unavailable during a budgeted run.')
       const root = run.ctx.root
       const msgs = ((params && params.messages) || []).map((m: any) => ({
         role: m.role === 'assistant' ? 'assistant' as const : 'user' as const,

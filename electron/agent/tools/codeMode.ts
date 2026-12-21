@@ -3,7 +3,7 @@ import crypto from 'crypto'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { buildCodeModeProfile } from '../sandbox'
+import { buildCodeModeProfile, restrictedCommand, sandboxAvailable, sandboxEnv, sandboxTemp } from '../sandbox'
 import { buildJscWorker, codeModeRuntime } from '../jscGuest'
 import { runAsNodeFuseEnabled } from '../../services/nodeRunner'
 import type { Tool } from '../instance'
@@ -185,6 +185,38 @@ function launchNode(code: string): GuestLaunch | null {
   }
 }
 
+function launchRestricted(code: string): GuestLaunch | null {
+  if (!sandboxAvailable()) return null
+  const runtime = codeModeRuntime(runAsNodeFuseEnabled)
+  if (!runtime?.sandbox) return null
+  const temp = sandboxTemp()
+  try {
+    const jsc = runtime.kind === 'jsc'
+    const worker = path.join(temp.dir, jsc ? 'worker.js' : 'worker.cjs')
+    const script = path.join(temp.dir, 'run.js')
+    const reads = [temp.dir]
+    const env = sandboxEnv(temp.dir)
+    if (jsc) {
+      fs.writeFileSync(worker, buildJscWorker(JSC_MODE_SETUP, { errorPrefix: 'RunCode failed: ' }))
+      fs.writeFileSync(script, '__run(async function() {\n' + code + '\n})\n')
+    } else {
+      fs.writeFileSync(worker, NODE_WORKER_SOURCE)
+      env.ELECTRON_RUN_AS_NODE = '1'
+      const bundle = /^(.*?\.app)\//.exec(runtime.node)
+      if (bundle) reads.push(bundle[1])
+    }
+    const launch = restrictedCommand(jsc ? runtime.jsc : runtime.node, [worker], reads)
+    return {
+      cmd: launch.bin, args: launch.args, env,
+      startMessage: jsc ? { type: 'run', path: script } : { type: 'start', code },
+      cleanup: temp.cleanup
+    }
+  } catch (error) {
+    temp.cleanup()
+    throw error
+  }
+}
+
 export const RunCode: Tool = {
   name: 'RunCode',
   group: 'core',
@@ -198,7 +230,12 @@ export const RunCode: Tool = {
     if (!code.trim()) return { output: 'code is required', isError: true }
     if (!inst.nestedExec) return { output: 'Code Mode runtime is unavailable in this session.', isError: true }
 
-    const launch = launchJsc(code) || launchNode(code)
+    let launch: GuestLaunch | null
+    try {
+      launch = inst.ctx.req?.team?.sandbox ? launchRestricted(code) : launchJsc(code) || launchNode(code)
+    } catch (error) {
+      return { output: 'RunCode failed: ' + String(error), isError: true }
+    }
     if (!launch) return { output: 'RunCode failed: no sandboxed JavaScript runtime is available on this system.', isError: true }
 
     return await new Promise((resolve) => {
@@ -210,6 +247,7 @@ export const RunCode: Tool = {
         env: launch.env,
         stdio: ['pipe', 'pipe', 'pipe']
       })
+      child.stdin.on('error', () => { /* guest exited before accepting input */ })
       const finish = (output: string, isError = false): void => {
         if (finished) return
         finished = true

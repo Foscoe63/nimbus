@@ -92,3 +92,69 @@ export function buildCodeModeProfile(runtime: string, script: string, roots: str
 export function sandboxAvailable(): boolean {
   return process.platform === 'darwin' && sandboxExecPath() !== null
 }
+
+/** Mandatory Seatbelt policy for untrusted processes. Do not use the best-effort
+ * shell wrapper here: these launches must never inherit the host's authority. */
+export function restrictedCommand(executable: string, args: string[], reads: string[], writes: string[] = []) {
+  const bin = sandboxExecPath()
+  if (!bin || process.platform !== 'darwin') throw new Error('Required macOS sandbox-exec is unavailable')
+  const executablePath = fs.realpathSync(executable)
+  if (!fs.statSync(executablePath).isFile()) throw new Error('Invalid sandbox executable')
+  // system.sb supplies the Darwin bootstrap and dyld services. Reset its broad
+  // file grants before adding only runtime files and the per-launch capabilities.
+  const lines = [
+    '(version 1)',
+    '(deny default)',
+    '(import "system.sb")',
+    '(deny network* file-write* file-read* mach-lookup)',
+    '(allow process-exec process-fork sysctl-read file-map-executable)',
+    '(allow file-read* (subpath "/System/Library") (subpath "/usr/lib") (subpath "/usr/share") (subpath "/usr/bin") (subpath "/bin")',
+    '  (literal "/dev/null") (literal "/dev/random") (literal "/dev/urandom"))',
+    '(allow file-write* (literal "/dev/null"))',
+    // Homebrew Node resolves libraries through opt symlinks into the Cellar.
+    '(allow file-read-metadata (subpath "/opt/homebrew") (subpath "/usr/local"))',
+    '(allow file-read* (regex #"^/(opt/homebrew|usr/local)/Cellar/[^/]+/[^/]+/lib/.*[.]dylib$")',
+    '  (regex #"^/(opt/homebrew|usr/local)/etc/openssl[^/]*/openssl[.]cnf$"))'
+  ]
+  const defs: string[] = []
+  const parents = new Set<string>()
+  const params = new Map<string, string>()
+  function param(value: string): string {
+    let name = params.get(value)
+    if (!name) {
+      name = 'PATH' + params.size
+      params.set(value, name)
+      defs.push('-D', name + '=' + value)
+    }
+    return '(param "' + name + '")'
+  }
+  function grant(file: string, write: boolean): void {
+    const real = fs.realpathSync(file)
+    if (real === '/') throw new Error('Refusing to sandbox with a filesystem root grant')
+    const filter = fs.statSync(real).isDirectory() ? 'subpath' : 'literal'
+    lines.push(`(allow file-read*${write ? ' file-write*' : ''} (${filter} ${param(real)}))`)
+    // Runtimes resolve symlinks in parent components when loading a script.
+    for (let parent = path.dirname(real); ; parent = path.dirname(parent)) {
+      if (parents.has(parent)) break
+      parents.add(parent)
+      lines.push(`(allow file-read-metadata (literal ${param(parent)}))`)
+      if (parent === '/') break
+    }
+  }
+  grant(executablePath, false)
+  for (const file of reads) grant(file, false)
+  for (const dir of writes) grant(dir, true)
+  return { bin, args: ['-p', lines.join('\n'), ...defs, executablePath, ...args] }
+}
+
+export function sandboxTemp() {
+  const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'nimbus-guest-'))
+  const cleanup = (): void => {
+    try { fs.rmSync(dir, { recursive: true, force: true }) } catch { /* already gone */ }
+  }
+  return { dir, cleanup }
+}
+
+export function sandboxEnv(dir: string): NodeJS.ProcessEnv {
+  return { HOME: dir, TMPDIR: dir, PATH: '/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin', LANG: 'en_US.UTF-8' }
+}

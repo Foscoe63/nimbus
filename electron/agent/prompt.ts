@@ -148,6 +148,13 @@ function withModes(base: string, inst: AgentInstance): string {
   // Forks inherit the parent's rendered system prompt, not its tool visibility.
   base = base.replace(/\n\n# (?:Deferred tools\nThese tools exist but their schemas are not loaded;[^\n]*\n[^\n]*|MCP tools\nConnected MCP tools: [^\n]*)$/, '')
   const { eager, deferred } = toolInventory(inst)
+  if (inst.isRoot && inst.ctx.req.team?.schedule && eager.some(t => t.name === 'TaskRun')) {
+    extra.push('For independent or dependent delegated work, create the tasks and dependencies first, then call TaskRun with the chosen taskIds. It schedules ready tasks and waits for their results.')
+  }
+  if (inst.isRoot && inst.ctx.req.team?.checkpoints) {
+    extra.push('When continuing interrupted work, check TaskList for worker checkpoints. Only resume a matching assignment on explicit request; use the listed ID as resume_checkpoint. If restore is refused, inspect current state before proposing fresh work.')
+  }
+  if (inst.isRoot && inst.ctx.req.team?.specialize) extra.push('Use subagent_type "auto" to select a specialist using past outcomes.')
   const connected = eager.filter((t) => t.name.startsWith('mcp__'))
   if (deferred.length > 0) {
     extra.push('# Deferred tools\nThese tools exist but their schemas are not loaded; call ToolSearch with a query (or "select:name") to load them before use:\n' + deferred.map((t) => t.name).join(', '))

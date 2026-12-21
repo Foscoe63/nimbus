@@ -4,6 +4,9 @@
 import { createHash, randomUUID } from 'crypto'
 import { setTimeout as delay } from 'timers/promises'
 import os from 'os'
+import fs from 'fs'
+import path from 'path'
+import { restrictedCommand, sandboxEnv, sandboxTemp } from './sandbox'
 import { spawn, type ChildProcess } from 'child_process'
 import type { McpServerConfig, McpServerState } from '../../shared/types'
 import type { McpEventRecord, McpHost, McpTaskInfo, McpToolBinding, ToolDef } from './types'
@@ -54,6 +57,46 @@ function nodeServerArgs(cfg: McpServerConfig): string[] | null {
   return [script, ...args.slice(i + 1)]
 }
 
+const STDIO_ONLY = 'Sandboxing requires a local stdio MCP server; remote and built-in connectors are not supported.'
+
+function startSandboxedServer(cfg: McpServerConfig): ChildProcess {
+  if (cfg.url || (cfg.transport && cfg.transport !== 'stdio') || isGoogleServerId(cfg.id) || /^\s*nimbus:/i.test(cfg.command)) {
+    throw new Error(STDIO_ONLY)
+  }
+  const temp = sandboxTemp()
+  try {
+    const cwd = cfg.cwd ? fs.realpathSync(cfg.cwd) : temp.dir
+    if (!fs.statSync(cwd).isDirectory() || cwd === fs.realpathSync(os.homedir())) {
+      throw new Error('Choose a dedicated sandbox server directory, not your home directory')
+    }
+    const env = sandboxEnv(temp.dir)
+    // Only explicit server settings, never login-shell or ambient credentials.
+    for (const [key, value] of Object.entries(cfg.env || {})) {
+      if (/^[a-zA-Z_]\w*$/.test(key) && !/^(DYLD_|LD_|NODE_|ELECTRON_|__)/.test(key) && !(key in env)) env[key] = value
+    }
+    const command = cfg.command.trim()
+    const executable = command.includes('/') ? path.resolve(cwd, command)
+      : env.PATH!.split(':').map(dir => path.join(dir, command)).find(file => fs.existsSync(file))
+    if (!executable) throw new Error('Sandbox requires a local executable and separate arguments')
+    const reads = cfg.cwd ? [cwd] : []
+    const script = cfg.args[0]
+    if (!cfg.cwd && script && path.isAbsolute(script) && /\.(?:[cm]?js|py|rb|sh)$/i.test(script) && fs.lstatSync(script).isFile()) {
+      reads.push(script)
+    }
+    if (executable === process.execPath && process.versions.electron) {
+      throw new Error('Sandboxed MCP servers require a standalone runtime, not Electron')
+    }
+    const launch = restrictedCommand(executable, cfg.args, reads, [temp.dir])
+    const proc = spawn(launch.bin, launch.args, { cwd, env, stdio: 'pipe', detached: true })
+    proc.once('exit', temp.cleanup)
+    proc.once('error', temp.cleanup)
+    return proc
+  } catch (error) {
+    temp.cleanup()
+    throw error
+  }
+}
+
 export class StdioTransport implements McpTransport {
   onMessage: McpTransport['onMessage'] = null
   onExit: McpTransport['onExit'] = null
@@ -62,14 +105,17 @@ export class StdioTransport implements McpTransport {
   private tail = ''
   constructor(private cfg: McpServerConfig) {}
   start(): void {
-    const env = childEnv(this.cfg.env || {})
     const nodeArgs = nodeServerArgs(this.cfg)
     let proc: ChildProcess
-    if (nodeArgs) {
+    if (this.cfg.sandbox) {
+      proc = startSandboxedServer(this.cfg)
+    } else if (nodeArgs) {
+      const env = childEnv(this.cfg.env || {})
       // Bundled connectors (nimbus:*), DXT/extension Node servers and configs pinned to process.execPath run
       // as a real Node.js utilityProcess; no ELECTRON_RUN_AS_NODE environment variable is needed.
       proc = spawnNodeScript(nodeArgs[0], nodeArgs.slice(1), { cwd: this.cfg.cwd || os.homedir(), env })
     } else {
+      const env = childEnv(this.cfg.env || {})
       const argv = this.cfg.args.length === 0 && /\s/.test(this.cfg.command.trim()) ? ['-lc', this.cfg.command] : ['-lc', 'exec "$0" "$@"', this.cfg.command, ...this.cfg.args]
       // Restore ELECTRON_RUN_AS_NODE only for explicit non-Node-runner configs (ignored by a fused Electron binary).
       if (this.cfg.env && this.cfg.env.ELECTRON_RUN_AS_NODE) env.ELECTRON_RUN_AS_NODE = this.cfg.env.ELECTRON_RUN_AS_NODE
@@ -269,6 +315,7 @@ export class McpClient {
 
   private makeTransport(): McpTransport {
     const mode = this.cfg.transport || (this.cfg.url ? 'http' : 'stdio')
+    if (this.cfg.sandbox) return new StdioTransport(this.cfg)
     if (this.cfg.url && mode === 'sse') return new HttpTransport(this.cfg.url, this.cfg.headers || {}, true)
     if (this.cfg.url) return new HttpTransport(this.cfg.url, this.cfg.headers || {}, false)
     let spawnCfg = this.cfg
@@ -600,8 +647,9 @@ export class McpManager implements McpHost {
     const wanted = new Map(configs.map((c) => [c.id, c]))
     for (const [id, c] of Array.from(this.clients)) if (!wanted.has(id)) { c.stop(); this.clients.delete(id) }
     const starting: Promise<void>[] = []
-    const sig = (c: McpServerConfig): string => JSON.stringify([c.command, c.args, c.env, c.cwd, c.enabled, c.name, c.url, c.headers, c.transport])
-    for (const cfg of configs) {
+    const sig = (c: McpServerConfig): string => JSON.stringify([c.command, c.args, c.env, c.cwd, c.enabled, c.name, c.url, c.headers, c.transport, c.sandbox])
+    for (const config of configs) {
+      const cfg = { ...config }
       if (isGoogleServerId(cfg.id)) {
         let gc = this.clients.get(cfg.id)
         if (!gc || sig(gc.cfg) !== sig(cfg)) { gc?.stop(); gc = new McpClient(cfg, this.changed); this.clients.set(cfg.id, gc) }
@@ -622,6 +670,12 @@ export class McpManager implements McpHost {
   }
 
   private refreshGoogleClient(client: McpClient): void {
+    if (client.cfg.sandbox) {
+      client.rawTools = []
+      client.status = client.cfg.enabled ? 'error' : 'stopped'
+      client.error = client.cfg.enabled ? STDIO_ONLY : undefined
+      return
+    }
     const kind = GOOGLE_SERVER_IDS[client.cfg.id]
     const provider = this.googleProvider
     const tok = provider ? credentialOf(provider.store()) : undefined

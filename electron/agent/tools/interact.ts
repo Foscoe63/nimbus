@@ -1,5 +1,6 @@
 import type { PlanRequest, QuestionRequest } from '../../../shared/types'
 import type { AgentInstance, Tool } from '../instance'
+import { pauseWatch } from '../teamRuntime'
 import { fireHooks, hookPayloadBase } from '../hooks'
 
 function lastAssistantText(inst: AgentInstance): string {
@@ -71,7 +72,8 @@ export const AskUserQuestion: Tool = {
     await fireHooks(inst.ctx.effectiveHooks || inst.ctx.deps.config().hooks, 'Notification', { ...hookPayloadBase(inst, inst.ctx.req.runId, inst.def?.name), kind: 'question' }, inst.emit, inst.ctx.hookWarned)
     try { inst.ctx.deps.buddy?.({ event: 'question_pending', sessionId: inst.ctx.req.runId, title: 'Question for you', status: req.questions[0]?.header || '', time: new Date().toISOString() }) } catch { /* ignore */ }
     inst.ctx.emitRoot({ type: 'question', request: req })
-    const answers = await inst.ctx.deps.askQuestion(req, inst.signal)
+    const resume = pauseWatch(inst)
+    const answers = await inst.ctx.deps.askQuestion(req, inst.signal).finally(resume)
     if (!answers) return { output: 'User dismissed the question.' }
     return { output: 'The user answered:\n' + Object.entries(answers).map(([q, a]) => '- "' + q + '" = "' + a + '"').join('\n') + '\nContinue with these answers in mind.' }
   }
@@ -119,7 +121,8 @@ export const ExitPlanMode: Tool = {
     await fireHooks(inst.ctx.effectiveHooks || inst.ctx.deps.config().hooks, 'Notification', { ...hookPayloadBase(inst, inst.ctx.req.runId, inst.def?.name), kind: 'plan' }, inst.emit, inst.ctx.hookWarned)
     try { inst.ctx.deps.buddy?.({ event: 'plan_pending', sessionId: inst.ctx.req.runId, title: 'Plan approval needed', status: 'plan', time: new Date().toISOString() }) } catch { /* ignore */ }
     inst.ctx.emitRoot({ type: 'plan', request: req })
-    const res = await inst.ctx.deps.askPlan(req, inst.signal)
+    const resume = pauseWatch(inst)
+    const res = await inst.ctx.deps.askPlan(req, inst.signal).finally(resume)
     if (res.decision === 'reject') {
       return { output: 'The user did not approve the plan' + (res.feedback ? ': ' + res.feedback : '.') + ' Stay in plan mode, revise the plan and call ExitPlanMode again.', isError: true }
     }

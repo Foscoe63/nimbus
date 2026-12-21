@@ -134,7 +134,39 @@ export interface MlxProgress {
   message?: string
 }
 
+/** Explicit session preferences. No model input can enable these switches. */
+export interface AgentTeamOptions {
+  concurrency?: boolean
+  providerLimit?: number
+  watchdog?: boolean
+  stallSeconds?: number
+  decompose?: boolean
+  checkpoints?: boolean
+  evidence?: boolean
+  checks?: string[]
+  context?: boolean
+  contextTokens?: number
+  routing?: boolean
+  schedule?: boolean
+  verify?: boolean
+  retry?: boolean
+  merge?: boolean
+  memory?: 'off' | 'project' | 'global'
+  specialize?: boolean
+  incremental?: boolean
+  adaptive?: boolean
+  sandbox?: boolean
+  budget?: {
+    max_tokens?: number
+    max_usd?: number
+    model?: string
+    input_usd_per_million?: number
+    output_usd_per_million?: number
+  }
+}
+
 export interface Conversation {
+  team?: AgentTeamOptions
   id: string
   title: string
   providerId: string
@@ -268,6 +300,7 @@ export interface SimDevice {
 }
 
 export interface McpServerConfig {
+  sandbox?: boolean
   id: string
   name: string
   command: string
@@ -364,6 +397,7 @@ export interface HookConfig {
 }
 
 export interface AgentRunRequest {
+  team?: AgentTeamOptions
   /** Bounded report snapshots from the active conversation only; not part of the provider prompt. */
   priorReports?: Array<{ id: string; status: string; result: string }>
   runId: string
@@ -420,6 +454,8 @@ export interface TodoItem {
 }
 
 export interface TaskItem {
+  agentId?: string
+  failure?: string
   id: string
   subject: string
   description: string
@@ -480,13 +516,13 @@ export type AgentEvent =
   | { type: 'thinking'; content: string }
   | { type: 'tool_call'; call: ToolCall } // new or updated tool call (same id = update)
   | { type: 'permission'; request: PermissionRequest }
-  | { type: 'usage'; inputTokens: number; outputTokens: number; cacheReadTokens?: number; cacheCreationTokens?: number }
+  | { type: 'usage'; costUsd?: number; inputTokens: number; outputTokens: number; cacheReadTokens?: number; cacheCreationTokens?: number }
   | { type: 'step'; index: number } // a new assistant turn begins (after tool results)
   // --- subagents (the Agent tool). Events of a subagent are wrapped and tagged with its id ---
   | { type: 'subagent_start'; id: string; executionId?: string; resumed?: boolean; acceptsMessages?: boolean; callId?: string; parentId?: string; agentType: string; description: string; name?: string; team?: string; phase?: string; model?: string; background?: boolean; isolation?: 'worktree'; startedAt: number }
   | { type: 'subagent_progress'; id: string; executionId: string; stage: 'queued' | 'running' | 'finalizing'; at: number }
   | { type: 'subagent_event'; id: string; executionId?: string; event: AgentEvent } // nested stream: text/thinking/tool_call/usage… of that subagent
-  | { type: 'subagent_done'; id: string; executionId?: string; reason?: 'stop' | 'aborted' | 'error' | 'max_steps'; status: SubagentStatus; result: string; durationMs: number; toolCount: number; inputTokens?: number; outputTokens?: number }
+  | { type: 'subagent_done'; quality?: number; id: string; executionId?: string; reason?: 'stop' | 'aborted' | 'error' | 'max_steps'; status: SubagentStatus; result: string; durationMs: number; toolCount: number; inputTokens?: number; outputTokens?: number }
   | { type: 'workflow_phase'; id: string; title: string } // a phase started inside a Workflow call (id = Workflow tool call id)
   | { type: 'workflow_done'; id: string; status: 'done' | 'error' | 'stopped'; result: string } // background workflow finished
   // --- interactive / planning ---

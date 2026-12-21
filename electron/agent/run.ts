@@ -9,6 +9,7 @@ import { PermissionPolicy } from './permissions'
 import { runLoop } from './loop'
 import { modsBridge } from '../mods/bridge'
 import { maybeCompact } from './compact'
+import { decomposeRequest } from './taskDecomposition'
 import { maybeGenerateMemory } from './memoryGen'
 import { currentBranch, repoRoot } from '../services/git'
 import { collectProjectInstructions, renderProjectInstructions } from './projectMemory'
@@ -236,6 +237,7 @@ export function startAgentRun(reqIn: AgentRunRequest, depsIn: AgentDeps, emitIn:
       }
       const last = root.messages[root.messages.length - 1]
       if (last && last.role === 'user' && /^\/compact(\s|$)/.test(last.content.trim())) {
+        if (req.team?.budget) throw new Error('Manual compaction uses an unmetered model call. Disable the team budget to compact.')
         root.messages.pop()
         const ok = await maybeCompact(root, true)
         if (ok) emit({ type: 'text', content: String(root.messages[0].content) })
@@ -243,6 +245,7 @@ export function startAgentRun(reqIn: AgentRunRequest, depsIn: AgentDeps, emitIn:
       } else if (promptDropped) {
         reason = 'stop'
       } else {
+        if (req.team?.decompose && last?.role === 'user' && !ac.signal.aborted) await decomposeRequest(root, last.content)
         const r = await runLoop(root)
         reason = r.reason
         finalText = r.text || ''
@@ -278,7 +281,7 @@ export function startAgentRun(reqIn: AgentRunRequest, depsIn: AgentDeps, emitIn:
       // so a mod that forks the conversation (next-steps, handoff) sees the finished turn.
       await modsBridge.turnComplete({ answer: finalText, durationMs: Date.now() - runStartedAt, isAborted: ac.signal.aborted, turnId: req.runId, reason: reason === 'aborted' ? 'aborted' : reason === 'error' ? 'error' : 'answer', messages: root.messages }).catch(() => undefined)
       // Extract durable memories from this run (Settings → Your Nimbus toggle).
-      if (root.isRoot) void maybeGenerateMemory(root).catch(() => undefined)
+      if (root.isRoot && !req.team?.budget) void maybeGenerateMemory(root).catch(() => undefined)
       // stop anything still running (background agents) now that the run is over
       ac.abort()
     }

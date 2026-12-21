@@ -6,6 +6,7 @@ import type { AppConfig, Attachment, Conversation, Effort, PermissionMode, Skill
 import { accelFor } from '../../../shared/shortcuts'
 import { Composer, type ComposerHandle } from './Composer'
 import { buildSlashCommands, type CodeSlashHandler, type CodeSlashName, type SlashCommand } from './slash'
+import { TeamOptions } from './TeamOptions'
 import { startSession } from './useAgentRun'
 import { FEEDBACK_URL, basename, coworkDirFor, dirname, isSshCwd, sshCwdFor, sshHostOf, titleFromPrompt } from './util'
 import { runModCommand, useModsInfo } from '../mods/store'
@@ -101,6 +102,7 @@ export function NewSession(p: NewSessionProps) {
   const [perm, setPerm] = useState<PermissionMode>(config.defaults.permissionMode)
   const [worktree, setWorktree] = useState(false)
   const [sandbox, setSandbox] = useState(false)
+  const [team, setTeam] = useState<Conversation['team']>()
   const [plan, setPlan] = useState(false)
   const [isRepo, setIsRepo] = useState<boolean | null>(null)
 
@@ -134,7 +136,7 @@ export function NewSession(p: NewSessionProps) {
     const useWt = worktree && isRepo === true && !sandbox && !isSshCwd(p.env)
     const created = p.onCreateSession({ cwd: p.env, title: titleFromPrompt(prompt), worktree: useWt, prompt })
     const base: Conversation = {
-      ...created, mode: 'code', cwd: p.env, providerId, model, effort, permissionMode: perm, worktree: useWt,
+      ...created, team, mode: 'code', cwd: p.env, providerId, model, effort, permissionMode: perm, worktree: useWt,
       title: created.title && created.title !== 'New chat' ? created.title : titleFromPrompt(prompt), autoRenamed: true, status: 'running', messages: created.messages || []
     }
     if (sandbox) {
@@ -189,6 +191,7 @@ export function NewSession(p: NewSessionProps) {
       <header className="cd-header">
         <span className="cd-header-title">{t('code.new.title')}</span>
         <div className="cd-header-spacer" />
+        <TeamOptions value={team} onChange={setTeam} model={model} />
         {!p.panelOpen && <IconButton label={t('code.new.showSidePanel')} shortcut={accelFor('toggle-side-panel', config.desktop.shortcuts)} icon={<PanelRight size={16} />} onClick={p.onTogglePanel} />}
       </header>
       <div className="cd-new-center">

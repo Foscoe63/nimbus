@@ -4,7 +4,7 @@ import { Badge, Button, Spinner } from '../common'
 import { Markdown } from '../../lib/markdown'
 import type { ToolCall } from '../../lib/types'
 import type { SubagentState, SubItem } from './useAgentRun'
-import { agentDiagnostics, canStopAgent, stageLabel } from './SubagentStrip'
+import { agentDiagnostics, canStopAgent, stageLabel, usd } from './SubagentStrip'
 import { ToolLine, type ViewLevel } from './ToolLine'
 import { ToolGroup } from '../chat/ToolGroup'
 import { clip, fmtDuration, fmtTokens, str } from './util'
@@ -23,7 +23,7 @@ function typeIcon(t: string) {
 /** Rebuild a SubagentState from the snapshot stored on the Agent tool call (after reload). */
 export function subagentFromSnapshot(id: string, call: ToolCall, s: any): SubagentState {
   return {
-    id: s.id || id, executionId: s.executionId, resumed: s.resumed, reason: s.reason, isolation: s.isolation,
+    id: s.id || id, costUsd: s.costUsd, quality: s.quality, executionId: s.executionId, resumed: s.resumed, reason: s.reason, isolation: s.isolation,
     agentType: s.agentType || str(call.input?.subagent_type) || 'general-purpose', description: s.description || str(call.input?.description),
     name: s.name, team: s.team, phase: s.phase, model: s.model, background: s.background, startedAt: s.startedAt ?? call.startedAt ?? 0, status: s.status || 'done', items: Array.isArray(s.items) ? s.items : [],
     result: s.result, durationMs: s.durationMs ?? call.durationMs, toolCount: s.toolCount || 0, inputTokens: s.inputTokens, outputTokens: s.outputTokens, cacheReadTokens: s.cacheReadTokens, cacheCreationTokens: s.cacheCreationTokens, finished: true
@@ -122,6 +122,8 @@ export function AgentCard({ call, sub, view, cwd, onStop, onOpenPreview }: { cal
               {s.toolCount > 0 && <span>{s.toolCount === 1 ? t('code.agent.toolCall', { count: s.toolCount }) : t('code.agent.toolCalls', { count: s.toolCount })}</span>}
               {s.durationMs != null && <span>{fmtDuration(s.durationMs)}</span>}
               {(s.inputTokens != null || s.outputTokens != null) && <span title={usage}>{t('code.agent.tokens', { tokens: fmtTokens(tok) })}</span>}
+              {s.costUsd != null && <span title={t('code.team.cost')}>{usd(s.costUsd)}</span>}
+              {s.quality != null && <span>{t('code.team.quality', { score: s.quality })}</span>}
               {s.cacheReadTokens ? <span>{t('code.agent.cached', { tokens: fmtTokens(s.cacheReadTokens) })}</span> : null}
             </span>
           </span>

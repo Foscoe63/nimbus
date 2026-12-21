@@ -3,11 +3,12 @@ import os from 'os'
 import path from 'path'
 import { spawn, type ChildProcess } from 'child_process'
 import type { AgentInstance, Tool, ToolHandle } from '../instance'
+import { beginCommand } from '../commandEvidence'
 import { childEnv } from '../env'
 import { readOnlyBashViolation } from '../readonly'
 import { isInside, normalizeRoots } from '../permissions'
 import { truncateMiddle } from './util'
-import { sandboxWrap } from '../sandbox'
+import { restrictedCommand, sandboxAvailable, sandboxEnv, sandboxTemp, sandboxWrap } from '../sandbox'
 
 export class OutBuf {
   private s = ''
@@ -36,17 +37,26 @@ export function killTree(proc: ChildProcess): void {
   }, 2000).unref()
 }
 
-export function spawnShell(command: string, cwd: string, cwdFile?: string, wrap?: { bin: string; args: string[] } | null, envExtra?: Record<string, string>): ChildProcess {
+type ShellWrap = { bin: string; args: string[]; env?: NodeJS.ProcessEnv; cleanup?: () => void }
+
+export function spawnShell(command: string, cwd: string, cwdFile?: string, wrap?: ShellWrap | null, envExtra?: Record<string, string>): ChildProcess {
   const script = cwdFile ? "trap 'pwd -P > \"" + cwdFile + "\"' EXIT\n" + command : command
   if (wrap) {
     const args = [...wrap.args]
     args[args.length - 1] = script
-    return spawn(wrap.bin, args, {
-      cwd,
-      env: childEnv({ GIT_TERMINAL_PROMPT: '0', PAGER: 'cat', GIT_PAGER: 'cat', NIMBUS_AGENT: '1', ...(envExtra || {}) }),
-      detached: true,
-      stdio: ['ignore', 'pipe', 'pipe']
-    })
+    try {
+      const proc = spawn(wrap.bin, args, {
+        cwd,
+        env: wrap.env || childEnv({ GIT_TERMINAL_PROMPT: '0', PAGER: 'cat', GIT_PAGER: 'cat', NIMBUS_AGENT: '1', ...(envExtra || {}) }),
+        detached: true,
+        stdio: ['ignore', 'pipe', 'pipe']
+      })
+      if (wrap.cleanup) proc.once('close', wrap.cleanup)
+      return proc
+    } catch (error) {
+      wrap.cleanup?.()
+      throw error
+    }
   }
   return spawn('/bin/zsh', ['-lc', script], {
     cwd,
@@ -124,7 +134,7 @@ function startBackground(inst: AgentInstance, command: string, description: stri
   return id
 }
 
-async function sshBash(inst: AgentInstance, command: string, input: Record<string, any>): Promise<{ output: string; isError?: boolean }> {
+async function sshBash(inst: AgentInstance, command: string, input: Record<string, any>, record?: (code: number | null) => void): Promise<{ output: string; isError?: boolean }> {
   const ssh = (inst.sshOverride || inst.ctx.ssh) as any
   const remoteDir = inst.cwd.replace(/^ssh:\/\/[^/]+/, '') || '/'
   if (input.run_in_background) {
@@ -150,6 +160,7 @@ async function sshBash(inst: AgentInstance, command: string, input: Record<strin
   }
   const timeout = Math.min(Math.max(Number(input.timeout) || 120000, 1000), 600000)
   const r = await ssh.exec(remoteDir, command, undefined, timeout)
+  record?.(r.code)
   let out = (r.stdout + r.stderr).replace(/\s+$/, '')
   if (r.code !== 0) out += (out ? '\n' : '') + 'Exit code: ' + r.code
   return { output: truncateMiddle(out || '(no output)'), isError: r.code !== 0 }
@@ -163,10 +174,12 @@ export const Bash: Tool = {
   readOnly: true, // allowed in plan mode but restricted to read-only commands there
   parallel: false,
   description: (inst) =>
-    'Run a shell command (zsh, login environment) in the working directory; returns combined stdout/stderr and exit code. Working directory persists between calls. ' +
+    (inst.ctx.req?.team?.sandbox
+      ? 'Run zsh in a required local sandbox with a fresh environment and no network or SSH. Working directory changes do not persist. '
+      : 'Run a shell command (zsh, login environment) in the working directory; returns combined stdout/stderr and exit code. Working directory persists between calls. ') +
     'Prefer dedicated tools (Read, Glob, Grep, Edit, Write) over cat/find/grep/sed. Quote paths with spaces. Default timeout 120000 ms (max 600000). ' +
     'Set run_in_background for long-running processes (dev servers, watchers, builds): returns a task id, you are notified when it finishes (TaskGet reads output, TaskStop stops it). ' +
-    'Oversized output is spilled to a file (path in the result) — Read it with offset/limit instead of re-running. ' + (inst.ctx.deps.config().sandbox !== 'off' ? 'Commands run sandboxed (writes confined to the project unless dangerouslyDisableSandbox is set, which asks first). ' : '') + (isReadOnlyShell(inst) ? ' In this mode only read-only commands are permitted (no redirects, no writes, no mutating git).' : ''),
+    'Oversized output is spilled to a file (path in the result) — Read it with offset/limit instead of re-running. ' + (!inst.ctx.req?.team?.sandbox && inst.ctx.deps.config().sandbox !== 'off' ? 'Commands run sandboxed (writes confined to the project unless dangerouslyDisableSandbox is set, which asks first). ' : '') + (isReadOnlyShell(inst) ? ' In this mode only read-only commands are permitted (no redirects, no writes, no mutating git).' : ''),
   schema: {
     type: 'object',
     properties: {
@@ -180,19 +193,25 @@ export const Bash: Tool = {
   },
   async run(inst, input, h: ToolHandle) {
     const command = String(input.command || '')
+    const remote = inst.sshOverride || inst.ctx.ssh
+    const cwd = remote ? inst.cwd : inst.shellCwd
+    const record = beginCommand(inst, command, cwd, Boolean(input.run_in_background))
     if (!command.trim()) return { output: 'command is required', isError: true }
     if (isReadOnlyShell(inst)) {
       const v = readOnlyBashViolation(command)
       if (v) return { output: 'Rejected: ' + v + '. This agent is read-only; use Glob/Grep/Read or a read-only command.', isError: true }
     }
-    if (inst.sshOverride || inst.ctx.ssh) return sshBash(inst, command, input)
+    const blocked = sandboxBlock(inst)
+    if (blocked) return { output: blocked, isError: true }
+    if (remote) return sshBash(inst, command, input, record)
     if (input.run_in_background) {
       const id = startBackground(inst, command, String(input.description || command.slice(0, 60)), 'shell', undefined, input.dangerouslyDisableSandbox === true)
       return { output: 'Started background task ' + id + '. You will be notified when it finishes; use TaskGet with taskId "' + id + '" to read its output or TaskStop to stop it.' }
     }
     const timeout = Math.min(Math.max(Number(input.timeout) || 120000, 1000), 600000)
-    const cwdFile = path.join(os.tmpdir(), 'nimbus-cwd-' + Math.random().toString(36).slice(2))
-    const proc = spawnShell(command, inst.shellCwd, cwdFile, bashWrap(inst, input.dangerouslyDisableSandbox === true), inst.ctx.envHome ? { HOME: inst.ctx.envHome } : undefined)
+    // Never read a guest-controlled path back into the host for mandatory isolation.
+    const cwdFile = inst.ctx.req?.team?.sandbox ? undefined : path.join(os.tmpdir(), 'nimbus-cwd-' + Math.random().toString(36).slice(2))
+    const proc = spawnShell(command, cwd, cwdFile, bashWrap(inst, input.dangerouslyDisableSandbox === true), inst.ctx.envHome ? { HOME: inst.ctx.envHome } : undefined)
     const buf = new OutBuf()
     let timedOut = false
     let aborted = false
@@ -212,23 +231,42 @@ export const Bash: Tool = {
       proc.on('error', (e) => { buf.push(String(e)); resolve(1) })
     })
     clearTimeout(timer)
+    record?.(timedOut || aborted ? null : code)
     inst.signal.removeEventListener('abort', onAbort)
-    try {
-      const wd = fs.readFileSync(cwdFile, 'utf8').trim()
-      fs.unlinkSync(cwdFile)
-      if (wd && fs.existsSync(wd) && isInside(wd, normalizeRoots(inst.cwd, inst.ctx.trusted))) inst.shellCwd = wd
-      else inst.shellCwd = inst.cwd
-    } catch { /* shell did not write cwd (killed) */ }
+    if (cwdFile) {
+      try {
+        const wd = fs.readFileSync(cwdFile, 'utf8').trim()
+        fs.unlinkSync(cwdFile)
+        if (wd && fs.existsSync(wd) && isInside(wd, normalizeRoots(inst.cwd, inst.ctx.trusted))) inst.shellCwd = wd
+        else inst.shellCwd = inst.cwd
+      } catch { /* shell did not write cwd (killed) */ }
+    }
     let out = buf.text().replace(/\s+$/, '')
     if (timedOut) out += (out ? '\n' : '') + '[Command timed out after ' + timeout + ' ms and was killed]'
     else if (aborted) out += (out ? '\n' : '') + '[Command aborted]'
     else if (code !== 0) out += (out ? '\n' : '') + 'Exit code: ' + code
     if (!out) out = '(no output)'
-    return { output: truncateMiddle(out, 2_000_000), isError: Boolean(timedOut || aborted || (code !== 0 && code !== null)) }
+    return { output: truncateMiddle(out, 2_000_000), isError: Boolean(timedOut || aborted || code !== 0) }
   }
 }
 
-export function bashWrap(inst: AgentInstance, dangerouslyDisableSandbox?: boolean): { bin: string; args: string[] } | null {
+function sandboxBlock(inst: AgentInstance): string | undefined {
+  if (!inst.ctx.req?.team?.sandbox) return
+  if (inst.sshOverride || inst.ctx.ssh || inst.cwd?.startsWith('ssh://')) return 'Required local sandbox cannot run over SSH.'
+  if (!sandboxAvailable()) return 'Required macOS sandbox-exec is unavailable.'
+}
+
+export function bashWrap(inst: AgentInstance, dangerouslyDisableSandbox?: boolean): ShellWrap | null {
+  if (inst.ctx.req?.team?.sandbox) {
+    const temp = sandboxTemp()
+    try {
+      const launch = restrictedCommand('/bin/zsh', ['-fc', ''], [], [inst.cwd, temp.dir])
+      return { ...launch, env: sandboxEnv(temp.dir), cleanup: temp.cleanup }
+    } catch (error) {
+      temp.cleanup()
+      throw error
+    }
+  }
   const mode = inst.ctx.sandboxMode || inst.ctx.deps.config().sandbox
   if (!mode || mode === 'off' || dangerouslyDisableSandbox === true) return null
   const wrap = sandboxWrap('', inst.shellCwd, mode)
@@ -265,6 +303,8 @@ export const Monitor: Tool = {
     const command = String(input.command || '')
     if (!command) return { output: 'command is required', isError: true }
     const timeout = Math.min(Math.max(Number(input.timeout_ms) || 60000, 1000), 3_600_000)
+    const blocked = sandboxBlock(inst)
+    if (blocked) return { output: blocked, isError: true }
     const id = startBackground(inst, command, String(input.description || command.slice(0, 60)), 'monitor', timeout)
     return { output: 'Monitor started (task ' + id + ', stops after ' + Math.round(timeout / 1000) + 's). Output lines will arrive as notifications.' }
   }
