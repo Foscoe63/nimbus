@@ -4,11 +4,11 @@ import path from 'path'
 import type { ChildProcess } from 'child_process'
 import type { AgentInstance, Tool, ToolResult } from '../instance'
 import { spawnNodeScript } from '../../services/nodeRunner'
-import { spawnAgent } from '../subagents'
+import { launchAgent } from '../subagents'
 import { childEnv, expandHome } from '../env'
 import { truncateMiddle } from './util'
 import { RUNNER_SOURCE } from './workflowRunner'
-import { journalKey, loadJournal, saveJournal } from '../workflowJournal'
+import { journalKey, loadJournal, saveJournal, workspaceRevision } from '../workflowJournal'
 import type { BgTask } from '../types'
 
 const DEFAULT_TIMEOUT_MS = 10 * 60 * 1000
@@ -33,14 +33,9 @@ function resolveScript(inst: AgentInstance, input: Record<string, any>): { sourc
 /** Run one workflow child process to completion. Agent requests from the script are dispatched concurrently. */
 async function runWorkflow(inst: AgentInstance, input: Record<string, any>, h: { id: string; progress(o: string): void }, controller: AbortController): Promise<ToolResult> {
   const journalDir: string | undefined = inst.ctx.deps.workflowJournalDir
-  let journal: Record<string, any> = {}
-  if (input.resumeFromRunId) {
-    if (!journalDir) return { output: 'Workflow resume is not available (no journal directory configured).', isError: true }
-    journal = loadJournal(journalDir, String(input.resumeFromRunId))
-  } else if (journalDir) {
-    journal = loadJournal(journalDir, inst.ctx.req.runId)
-  }
-  const saveJournalNow = (): void => { if (journalDir && !input.resumeFromRunId) saveJournal(journalDir, inst.ctx.req.runId, journal) }
+  if (input.resumeFromRunId && !journalDir) return { output: 'Workflow resume is not available (no journal directory configured).', isError: true }
+  const previous = journalDir && input.resumeFromRunId ? loadJournal(journalDir, String(input.resumeFromRunId)) : {}
+  const pending = new Set<Promise<void>>()
   const resolved = resolveScript(inst, input)
   if (resolved.error || !resolved.source) return { output: resolved.error || 'No script source.', isError: true }
   if (controller.signal.aborted) return { output: 'Workflow aborted.', isError: true }
@@ -80,35 +75,51 @@ async function runWorkflow(inst: AgentInstance, input: Record<string, any>, h: {
     const handleAgent = async (m: any): Promise<void> => {
       const opts = m.opts || {}
       const label = String(opts.description || opts.label || String(m.prompt).slice(0, 40))
-      const jkey = journalKey(label, String(m.prompt || ''), opts.agentType || opts.subagent_type, opts.model)
-      const cached = journal[jkey]
+      const phaseAtLaunch = phase || undefined
       const base = {
-        description: label,
-        prompt: String(m.prompt || ''),
-        subagent_type: opts.agentType || opts.subagent_type,
-        model: opts.model,
-        effort: opts.effort,
-        isolation: opts.isolation,
-        name: opts.name,
-        team_name: opts.team_name,
-        mode: opts.mode
+        description: label, prompt: String(m.prompt || ''), subagent_type: opts.agentType || opts.subagent_type,
+        model: opts.model, complexity: opts.complexity, model_options: opts.model_options, budget: opts.budget,
+        effort: opts.effort, isolation: opts.isolation, name: opts.name, team_name: opts.team_name, mode: opts.mode
       }
-      if (cached && typeof cached.result === 'string') {
-        const cid = inst.ctx.newId('ag_')
-        inst.emit({ type: 'subagent_start', id: cid, callId: h.id, agentType: String(opts.agentType || 'general-purpose'), description: label, name: opts.name ? String(opts.name) : undefined, team: opts.team_name ? String(opts.team_name) : undefined, phase: phase || undefined, model: opts.model || inst.model, background: false, startedAt: Date.now() })
-        inst.emit({ type: 'notice', level: 'info', message: 'Workflow agent resumed (cached): ' + label })
-        inst.emit({ type: 'subagent_done', id: cid, status: 'done', result: cached.result, durationMs: 0, toolCount: 0, inputTokens: 0, outputTokens: 0 })
-        writeChild({ type: 'agent-result', id: m.id, result: cached.result, isError: false })
-        return
-      }
-      h.progress('Running agent: ' + String(opts.description || m.prompt).slice(0, 60))
+      const reply = (result: string, isError = false): void => writeChild({ type: 'agent-result', id: m.id, result, isError })
+      h.progress('Running agent: ' + label.slice(0, 60))
       try {
-        const res = await spawnAgent(inst, base, h, { callId: h.id, phase: phase || undefined, signal: controller.signal })
-        if (!res.isError) {
-          journal[jkey] = { key: jkey, label, prompt: String(m.prompt || ''), result: res.output, at: Date.now() }
-          saveJournalNow()
+        let key: string | undefined
+        let revision: string | undefined
+        const launch = await launchAgent(inst, base, h, {
+          callId: h.id, phase: phaseAtLaunch, signal: controller.signal, workflow: true,
+          reuse: async resolvedAgent => {
+            // Forks depend on the live parent transcript. Isolated workers also have
+            // workspaces whose lifetime and contents cannot be inferred from cwd.
+            if (!journalDir || opts.name || opts.team_name || opts.fresh || input.fresh || opts.isolation || resolvedAgent.def.name === 'fork' || resolvedAgent.cwd !== inst.cwd) return
+            revision = await workspaceRevision(inst.cwd)
+            if (!revision || controller.signal.aborted) return
+            key = journalKey({
+              version: 2, budget: opts.budget, phase: phaseAtLaunch, label, ...resolvedAgent, isolation: opts.isolation || 'local',
+              provider: inst.providerId, endpoint: inst.baseURL, effort: opts.effort || inst.effort,
+              conversation: inst.ctx.req.conversationId, tools: inst.ctx.req.tools, instructions: inst.ctx.projectInstructions,
+              permissions: [inst.policy.mode, inst.policy.dontAsk, inst.policy.acceptEdits, inst.bypass],
+              revision, source: resolved.source, args: input.args, inputRevision: opts.inputRevision ?? input.inputRevision
+            })
+            const cached = previous[key]
+            if (cached?.reason !== 'stop' || cached.key !== key || typeof cached.result !== 'string') return
+            const id = inst.ctx.newId('ag_')
+            const executionId = inst.ctx.newId('exec_')
+            inst.emit({ type: 'subagent_start', id, executionId, acceptsMessages: false, callId: h.id, agentType: resolvedAgent.def.name, description: label, phase: phaseAtLaunch, model: resolvedAgent.model, background: false, startedAt: Date.now() })
+            inst.emit({ type: 'notice', level: 'info', message: 'Workflow agent resumed (cached): ' + label })
+            inst.emit({ type: 'subagent_done', id, executionId, reason: 'stop', status: 'done', result: cached.result, durationMs: 0, toolCount: 0, inputTokens: 0, outputTokens: 0 })
+            return { output: cached.result }
+          }
+        })
+        if ('output' in launch) return reply(launch.output, launch.isError)
+        await launch.promise
+        if (launch.reason !== 'stop') return reply('Agent ' + launch.reason + ': ' + launch.result, true)
+        if (key && journalDir && revision && revision === await workspaceRevision(inst.cwd) && !controller.signal.aborted) {
+          const journal = loadJournal(journalDir, inst.ctx.req.runId)
+          journal[key] = { key, label, prompt: base.prompt, reason: 'stop', result: launch.result, at: Date.now() }
+          saveJournal(journalDir, inst.ctx.req.runId, journal)
         }
-        writeChild({ type: 'agent-result', id: m.id, result: res.output, isError: Boolean(res.isError) })
+        reply(launch.result)
       } catch (e) {
         writeChild({ type: 'agent-result', id: m.id, result: 'Workflow agent failed: ' + (e instanceof Error ? e.message : String(e)), isError: true })
       }
@@ -135,7 +146,11 @@ async function runWorkflow(inst: AgentInstance, input: Record<string, any>, h: {
             continue
           }
           if (m.type === 'log') { inst.emit({ type: 'notice', level: 'info', message: String(m.message ?? '') }); continue }
-          if (m.type === 'agent') { void handleAgent(m); continue }
+          if (m.type === 'agent' && !settled) {
+            const job = handleAgent(m)
+            pending.add(job)
+            void job.finally(() => pending.delete(job))
+          }
         }
       })
     })
@@ -153,6 +168,10 @@ async function runWorkflow(inst: AgentInstance, input: Record<string, any>, h: {
     try { if (child && child.exitCode === null) child.kill('SIGKILL') } catch { /* gone */ }
     // Stop any agent the script started but did not await.
     controller.abort()
+    await Promise.allSettled(pending)
+    // Detached descendants may still be finalizing after their fork returned.
+    const owned = Array.from(inst.ctx.handles.values()).filter(agent => agent.workflowSignal === controller.signal)
+    await Promise.allSettled(owned.map(agent => agent.promise))
     try { fs.rmSync(tmpDir, { recursive: true, force: true }) } catch { /* ignore */ }
   }
 }
@@ -165,7 +184,7 @@ export const Workflow: Tool = {
   available: (inst) => inst.isRoot,
   description: () =>
     'Run a workflow script: a small JavaScript async function body orchestrating subagents in a child Node process (10 min timeout). Use top-level await and return the result. Globals: ' +
-    'agent(prompt, opts?) -> Promise<string> (opts: agentType, model, effort, isolation, description, name, team_name, mode); ' +
+    'agent(prompt, opts?) -> Promise<string> (opts: agentType, model (auto for complexity selection), complexity, model_options, budget (same fields as Agent), effort, isolation, description, name, team_name, mode, fresh, inputRevision); use fresh:true for verification. Only explicit resumeFromRunId may reuse matching completed answers; ' +
     'parallel(thunks, opts?) (cap 4, failures become null unless {throwOnError:true}); phase(title); log(msg); args. ' +
     'Set run_in_background:true for a task id (TaskGet/TaskStop). Source: script, scriptPath (.mjs), or name in .nimbus/workflows/<name>.mjs. Each agent() streams as a subagent card. Example: phase(\'review\'); const rs = await parallel([async () => agent(\'review security\', {agentType:\'general-purpose\'}), async () => agent(\'review tests\')]); return rs.join(\'\\n---\\n\')',
   schema: {
@@ -178,6 +197,8 @@ export const Workflow: Tool = {
       title: { type: 'string' },
       args: { description: 'Passed to the script as the args global (any JSON value)' },
       resumeFromRunId: { type: 'string' },
+      fresh: { type: 'boolean', description: 'Never reuse or cache verification results' },
+      inputRevision: { type: 'string', description: 'Revision of external inputs for explicit resume' },
       run_in_background: { type: 'boolean', description: 'Return a task id immediately and deliver the result on a later turn' },
       timeoutMs: { type: 'number' }
     }
@@ -214,11 +235,11 @@ export const Workflow: Tool = {
         stop: () => stop()
       }
       inst.ctx.deps.tasks.add(task)
-      const job = { description, running: (): boolean => status === 'running' }
+      const job = { description, running: (): boolean => status === 'running', stop, promise: Promise.resolve() }
       inst.ctx.bgJobs.add(job)
       // The Workflow call already returned its task id: keep progress on the background task, not on the finished tool call.
       const bgH = { id: h.id, progress: (o: string): void => { progressText = o } }
-      void runWorkflow(inst, input, bgH, controller).then((res) => {
+      job.promise = runWorkflow(inst, input, bgH, controller).then((res) => {
         status = res.isError ? (abortedByCaller ? 'stopped' : 'error') : 'done'
         resultText = res.output
         endedAt = Date.now()
@@ -228,7 +249,7 @@ export const Workflow: Tool = {
         const head = '[Background workflow ' + id + ' (' + description + ') ' + (status === 'done' ? 'finished' : status) + '.]'
         target.push(head + '\n' + res.output)
         inst.ctx.emitRoot({ type: 'notice', level: status === 'done' ? 'info' : 'warn', message: label })
-        inst.ctx.deps.notify?.('Background workflow ' + (status === 'done' ? 'finished' : status), description)
+        try { inst.ctx.deps.notify?.('Background workflow ' + (status === 'done' ? 'finished' : status), description) } catch { /* optional */ }
         inst.emit({ type: 'workflow_done', id, status: status === 'done' ? 'done' : status === 'stopped' ? 'stopped' : 'error', result: res.output })
       }).catch((e) => {
         status = 'error'

@@ -10,7 +10,10 @@ import { AgentHost } from '../agent/host'
 import { modHost } from '../mods/host'
 import { McpManager } from '../agent/mcp'
 import { Scheduler } from '../agent/scheduler'
-import { copySkillFolder, createSkillFile, discoverSkills, ensureBuiltinSkills, isInsideSkillsRoot, readSkill } from '../agent/skills'
+import { copySkillFolder, createSkillFile, ensureBuiltinSkills, isInsideSkillsRoot } from '../agent/skills'
+import type { McpHost } from '../agent/types'
+import { skillRegistry } from '../agent/skillRegistry'
+export { parsePromptArgs } from '../agent/skillRegistry'
 import { listModels } from '../providers/registry'
 import { updateConfig } from './appConfig'
 import { broadcast, sendToMain } from './windows'
@@ -26,7 +29,7 @@ import { resolveConnectorConfig } from './connectors'
 import { routinesHost } from './routines'
 import { googleCreds, loadGoogleTokens, saveGoogleTokens } from './google'
 import { postBuddy } from './buddy'
-import { discoverPluginDirs, discoverPlugins, enabledPluginDirs, pluginAgentDirs, pluginHooks, pluginMcpServers, pluginSearchDirs, pluginSkillDirs } from '../agent/plugins'
+import { discoverPluginDirs, discoverPlugins, enabledPluginDirs, pluginAgentDirs, pluginHooks, pluginMcpServers, pluginSearchDirs } from '../agent/plugins'
 import { loadAgents } from '../agent/agents'
 import type { AgentDef, McpServerConfig, PluginInfo } from '../../shared/types'
 import { disposeLsp } from '../agent/tools/lsp'
@@ -118,46 +121,17 @@ export function allAgentsList(cwd?: string): AgentDef[] {
   return base.filter((d) => !disabledAgents.some((x) => x.toLowerCase() === d.name.toLowerCase()))
 }
 
+function catalog(mcp?: Pick<McpHost, 'listPrompts' | 'getPrompt'>) {
+  return skillRegistry(skillDirs(), enabledPlugins(), getConfigSync().capabilities.disabledSkills, mcp)
+}
+
 export function skillsList(): SkillInfo[] {
-  const disabled = getConfigSync().capabilities.disabledSkills
-  const pluginDirsEnabled = enabledPluginDirs(pluginDirs(), disabled, getConfigSync().capabilities.enabledPlugins || [])
-  const files = discoverSkills([...skillDirs(), ...pluginSkillDirs(pluginDirsEnabled)], disabled)
-  const mcp = mcpManager.listPrompts().map((p): SkillInfo => {
-    const name = 'mcp__' + p.server.replace(/[^A-Za-z0-9_-]+/g, '_') + '__' + p.name.replace(/[^A-Za-z0-9_-]+/g, '_')
-    return { id: name, name, description: p.description || 'MCP prompt from ' + p.server, path: '', source: 'mcp', enabled: !disabled.includes(name) }
-  })
-  return [...files, ...mcp]
+  return catalog(mcpManager).list()
 }
 
-export async function expandMcpPromptSkill(name: string, argsText?: string): Promise<string | null> {
-  const m = /^mcp__([^_]+(?:_[^_]+)*)__(.+)$/.exec(name)
-  if (!m) return null
-  const prompts = mcpManager.listPrompts()
-  // server names may contain underscores; match longest server prefix that has this prompt
-  for (const p of prompts) {
-    const full = 'mcp__' + p.server + '__' + p.name
-    if (full.toLowerCase() === name.toLowerCase()) {
-      const parsed = parsePromptArgs(argsText, (p.arguments || []).map((a) => a.name))
-      return mcpManager.getPrompt(p.server, p.name, parsed)
-    }
-  }
-  void m
-  return null
-}
-
-export function parsePromptArgs(text: string | undefined, names: string[]): Record<string, string> {
-  const out: Record<string, string> = {}
-  const t = (text || '').trim()
-  if (!t) return out
-  if (t.includes('=')) {
-    for (const part of t.split(',').map((s) => s.trim()).filter(Boolean)) {
-      const eq = part.indexOf('=')
-      if (eq > 0) out[part.slice(0, eq).trim()] = part.slice(eq + 1).trim()
-    }
-    return out
-  }
-  t.split(',').map((s) => s.trim()).forEach((v, i) => { if (names[i]) out[names[i]] = v })
-  return out
+export async function expandMcpPromptSkill(name: string, argsText = '', mcpEnabled = true): Promise<string | null> {
+  if (!mcpEnabled || !/^mcp__/i.test(name)) return null
+  return (await catalog(mcpManager).load(name, argsText, 'manual'))?.body ?? null
 }
 
 export function deleteSkill(skillPath: string): SkillInfo[] {
@@ -174,14 +148,14 @@ export function deleteSkill(skillPath: string): SkillInfo[] {
     if (found.source === 'builtin') throw new Error('Built-in skills cannot be deleted.')
   }
   if (!isInsideSkillsRoot(folder, allRoots)) throw new Error('Refusing to delete a folder outside the skills directories: ' + folder)
-  if (folder === path.resolve(trimmed) && !found) { /* path was a folder already */ }
+  if (!found || path.basename(trimmed) !== 'SKILL.md' || allRoots.some((r) => folder === path.resolve(r))) {
+    throw new Error('Only individual skill folders can be deleted.')
+  }
   try { fs.statSync(path.join(folder, 'SKILL.md')) } catch { throw new Error('No SKILL.md found at ' + trimmed) }
   fs.rmSync(folder, { recursive: true, force: false })
-  const id = found ? found.id : path.basename(folder)
-  const name = found ? found.name : ''
-  const disabled = getConfigSync().capabilities.disabledSkills
-  if (disabled.includes(id) || disabled.includes(name)) {
-    void updateConfig((c) => { c.capabilities.disabledSkills = c.capabilities.disabledSkills.filter((x) => x !== id && x !== name) })
+  // Legacy aliases can still disable other sources. Only this source's ID is unambiguous.
+  if (found.disabledBy?.includes(found.id)) {
+    void updateConfig((c) => { c.capabilities.disabledSkills = c.capabilities.disabledSkills.filter((x) => x !== found.id) })
   }
   return skillsList()
 }
@@ -299,17 +273,10 @@ export const agentHost: AgentHost = new AgentHost({
   spillOutput,
   toolOutputsDir: toolOutputsDir(),
   skills: {
-    list: () => {
-      const disabled = getConfigSync().capabilities.disabledSkills
-      const fileSkills = skillsList().filter((s) => s.enabled).map((s) => ({ name: s.name, description: s.description }))
-      const mcpSkills = mcpManager.listPrompts().filter((p) => !disabled.includes('mcp__' + p.server + '__' + p.name)).map((p) => ({ name: 'mcp__' + p.server + '__' + p.name, description: p.description || 'MCP prompt from ' + p.server }))
-      return [...fileSkills, ...mcpSkills]
-    },
-    read: (name) => {
-      const file = readSkill(skillDirs(), getConfigSync().capabilities.disabledSkills, name)
-      if (file) return file
-      return null // MCP prompts are expanded in the Skill tool via deps
-    }
+    list: (mcpEnabled = true) => catalog(mcpEnabled ? mcpManager : undefined).list('model'),
+    read: (name) => catalog().read(name),
+    load: (name, args, mcp) => catalog(mcp).load(name, args),
+    loadManual: (name, args, mcp) => catalog(mcp).load(name, args, 'manual')
   },
   config: () => {
     const c = getConfigSync()
@@ -382,11 +349,17 @@ export function googleServerConfigs(): McpServerConfig[] {
   ]
 }
 
-export function startMcpFromConfig(): void {
-  const servers = [...getConfigSync().capabilities.mcpServers, ...pluginMcpConfigs(), ...googleServerConfigs()]
-  if (servers.some((s) => s.enabled)) {
-    mcpManager.apply(servers).catch((e) => log.warn('MCP startup failed', e))
+/** User overrides (including disabled servers) take precedence. Names need not be unique. */
+export function configuredMcpServers(user: McpServerConfig[] = getConfigSync().capabilities.mcpServers): McpServerConfig[] {
+  const servers = new Map<string, McpServerConfig>()
+  for (const cfg of [...user, ...pluginMcpConfigs(), ...googleServerConfigs()]) {
+    if (!servers.has(cfg.id)) servers.set(cfg.id, cfg)
   }
+  return [...servers.values()]
+}
+
+export function startMcpFromConfig(): void {
+  mcpManager.apply(configuredMcpServers()).catch((e) => log.warn('MCP startup failed', e))
 }
 
 export function shutdownAgents(): void {

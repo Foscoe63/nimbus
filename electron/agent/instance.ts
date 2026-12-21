@@ -37,6 +37,14 @@ export interface Tool {
 
 export interface AgentHandle {
   id: string
+  executionId: string
+  stage: 'queued' | 'running' | 'finalizing'
+  reason?: import('./loop').LoopResult['reason']
+  workflowOwned?: boolean
+  workflowSignal?: AbortSignal
+  /** A foreground child cannot detach via SendMessage from a temporary parent workspace. */
+  parentIsolated?: boolean
+  workspaceRemoved?: boolean
   name?: string
   type: string
   description: string
@@ -68,7 +76,9 @@ export class RunContext {
   /** Abort callbacks for running tool-managed jobs (e.g. a foreground Workflow), keyed by tool call id. */
   stopCallbacks = new Map<string, () => void>()
   /** Running background jobs the root loop waits for (background workflows). */
-  bgJobs = new Set<{ description: string; running(): boolean }>()
+  bgJobs = new Set<{ description: string; running(): boolean; stop(): void; promise: Promise<void> }>()
+  reservations = new Set<string>()
+  closing = false
   names = new Map<string, string>()
   remembered: Memo[] = []
   agentDefs: AgentDef[] = []
@@ -176,12 +186,15 @@ export class AgentInstance {
   name?: string
   sshOverride?: import('./ssh').SshTransport | null
   inbox: string[] = []
+  private pendingReports = new Set<string>()
   readSet = new Map<string, number>() // abs path -> mtimeMs at last read/write
   todos: TodoItem[] = []
   /** shared with the whole run when this is a child: teammate tasks appear in the root task list */
   tasks: TaskItem[] = []
   taskSeq = 0
+  bypass = false
   toolCount = 0
+  budget?: import('./agentControls').AgentBudget
   usage = { inputTokens: 0, outputTokens: 0 }
   lastInputTokens = 0
   activatedTools = new Set<string>()
@@ -255,7 +268,21 @@ export class AgentInstance {
     })
   }
 
+  pushReport(text: string): void {
+    if (!this.isRoot) this.pendingReports.add(text)
+    this.push(text)
+  }
+
+  /** If a worker exits between its final inbox check and delivery, the root takes over. */
+  forwardPendingReports(): void {
+    if (!this.pendingReports.size) return
+    for (const text of this.pendingReports) this.ctx.root.push(text)
+    this.inbox = this.inbox.filter(text => !this.pendingReports.has(text))
+    this.pendingReports.clear()
+  }
+
   drainInbox(): string[] {
+    this.pendingReports.clear()
     const out = this.inbox
     this.inbox = []
     return out

@@ -1,5 +1,6 @@
 import type { TaskItem, TodoItem } from '../../../shared/types'
 import type { AgentInstance, Tool } from '../instance'
+import { delegationAdvice } from '../agentControls'
 import { truncateMiddle } from './util'
 import { fireHooks, hookPayloadBase } from '../hooks'
 
@@ -119,7 +120,14 @@ export const TaskUpdate: Tool = {
       if (o) link(o, t)
     }
     const becameCompleted = !wasCompleted && t.status === 'completed'
-    if (t.status === 'deleted') inst.tasks = inst.tasks.filter((x) => x.id !== t.id)
+    if (t.status === 'deleted') {
+      // Keep the shared array identity for existing teammates.
+      inst.tasks.splice(inst.tasks.indexOf(t), 1)
+      for (const other of inst.tasks) {
+        other.blocks = other.blocks?.filter(id => id !== t.id)
+        other.blockedBy = other.blockedBy?.filter(id => id !== t.id)
+      }
+    }
     emitTasks(inst)
     if (becameCompleted) await fireHooks(inst.ctx.effectiveHooks || inst.ctx.deps.config().hooks, 'TaskCompleted', { ...hookPayloadBase(inst, inst.ctx.req.runId, inst.def?.name), task_id: t.id, subject: t.subject }, inst.emit, inst.ctx.hookWarned)
     return { output: 'Task #' + t.id + ' is now ' + t.status }
@@ -131,13 +139,16 @@ export const TaskList: Tool = {
   group: 'core',
   readOnly: true,
   parallel: true,
-  description: () => 'List the task list (ids, subjects, statuses, dependencies) and any background tasks (shells, monitors, agents) with their status.',
+  description: () => 'List the task list (ids, subjects, statuses, dependencies), delegation recommendations for ready unowned tasks, and any background tasks (shells, monitors, agents) with their status.',
   schema: { type: 'object', properties: {} },
   async run(inst) {
-    const lines = inst.tasks.map((t) => '#' + t.id + ' [' + t.status + '] ' + t.subject + (t.blockedBy && t.blockedBy.length ? ' (blocked by ' + t.blockedBy.map((b) => '#' + b).join(', ') + ')' : '') + (t.owner ? ' @' + t.owner : ''))
+    const completed = new Set(inst.tasks.filter(t => t.status === 'completed').map(t => t.id))
+    const lines = inst.tasks.map(t => ({ ...t, blockedBy: t.blockedBy?.filter(id => !completed.has(id)) })).map((t) => '#' + t.id + ' [' + t.status + '] ' + t.subject + (t.blockedBy && t.blockedBy.length ? ' (blocked by ' + t.blockedBy.map((b) => '#' + b).join(', ') + ')' : '') + (t.owner ? ' @' + t.owner : ''))
     const bg = inst.ctx.deps.tasks.list(inst.ctx.req.runId).map((t) => t.id + ' [' + t.kind + ', ' + t.status + '] ' + t.description)
     const out = []
     out.push(lines.length ? lines.join('\n') : '(no tasks)')
+    const advice = delegationAdvice(inst.tasks)
+    if (advice) out.push(advice)
     if (bg.length) out.push('\nBackground tasks:\n' + bg.join('\n'))
     return { output: out.join('\n') }
   }
@@ -149,11 +160,15 @@ export const TaskGet: Tool = {
   readOnly: true,
   parallel: true,
   description: () =>
-    'Get one task by id. For a background shell, monitor, agent or workflow task (ids like sh_… / ag_… / wf_…, or a Workflow call id) this returns its status and the latest output; for a task-list entry it returns the full details.',
+    'Get one task by id. For a background shell, monitor, agent or workflow task (ids like sh_… / ag_… / wf_…, or a Workflow call id) this returns its status and the latest output; for a task-list entry it returns the full details. Use report:… IDs for recent worker reports.',
   schema: { type: 'object', properties: { taskId: { type: 'string' } }, required: ['taskId'] },
   async run(inst, input) {
     const id = String(input.taskId || '')
-    const bg = inst.ctx.deps.tasks.get(id)
+    if (inst.isRoot && id.startsWith('report:')) {
+      const report = inst.ctx.req.priorReports?.find(r => r.id === id)
+      if (report) return { output: report.status + ': ' + report.result.slice(0, 6000) }
+    }
+    const bg = inst.ctx.deps.tasks.get(id, inst.ctx.req.runId)
     if (bg) {
       const dur = Math.round(((bg.endedAt || Date.now()) - bg.startedAt) / 1000)
       return { output: bg.kind + ' task ' + bg.id + ' ("' + bg.description + '")\nstatus: ' + bg.status + (bg.exitCode != null ? ' (exit ' + bg.exitCode + ')' : '') + '\nrunning for: ' + dur + 's\n--- output ---\n' + truncateMiddle(bg.output.slice(-1000000) || '(none yet)', 1_000_000) }
@@ -173,7 +188,7 @@ export const TaskStop: Tool = {
   schema: { type: 'object', properties: { task_id: { type: 'string' }, shell_id: { type: 'string' } } },
   async run(inst, input) {
     const id = String(input.task_id || input.shell_id || '')
-    const bg = inst.ctx.deps.tasks.get(id)
+    const bg = inst.ctx.deps.tasks.get(id, inst.ctx.req.runId)
     if (!bg) return { output: 'No background task with id ' + id, isError: true }
     if (bg.status !== 'running') return { output: 'Task ' + id + ' already ' + bg.status }
     bg.stop()

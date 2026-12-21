@@ -8,10 +8,9 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { copyTree, extractToTemp, root } from '../mods/archive'
-import { importSkillFromFolder, mcpManager, skillDirs } from './agentHost'
+import { configuredMcpServers, importSkillFromFolder, mcpManager, skillDirs } from './agentHost'
 import { updateConfig } from './appConfig'
 import { broadcast } from './windows'
-import { getConfigSync } from '../store'
 import { notify } from './notify'
 import { log } from './log'
 import type { ExtensionInstallRequest, ExtensionUserConfigField, McpServerConfig } from '../../shared/types'
@@ -167,7 +166,7 @@ async function addMcpServers(configs: McpServerConfig[]): Promise<number> {
   await updateConfig((c) => {
     c.capabilities.mcpServers = [...c.capabilities.mcpServers.filter((s) => !ids.has(s.id)), ...configs]
   })
-  await mcpManager.apply(getConfigSync().capabilities.mcpServers).catch((e) => log.warn('openImport: mcp apply failed', e))
+  await mcpManager.apply(configuredMcpServers()).catch((e) => log.warn('openImport: mcp apply failed', e))
   return configs.length
 }
 

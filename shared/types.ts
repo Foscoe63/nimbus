@@ -158,6 +158,8 @@ export interface Conversation {
   branch?: string
   permissionMode?: PermissionMode
   effort?: Effort
+  /** Only unfinished Code runs. No raw tool arguments, outputs or hidden reasoning. */
+  recovery?: { planMode: boolean; count?: number; workers: Array<{ description: string; tools: string[] }> }
   status?: 'idle' | 'running' | 'waiting' | 'blocked' | 'ready' | 'done' // code session label
   usage?: { inputTokens: number; outputTokens: number; cacheReadTokens?: number; cacheCreationTokens?: number }
   goal?: Goal
@@ -286,6 +288,10 @@ export interface McpServerState extends McpServerConfig {
 }
 
 export interface SkillInfo {
+  origin?: string
+  disabledBy?: string[]
+  disableModelInvocation?: boolean
+  userInvocable?: boolean
   id: string
   name: string
   description: string
@@ -358,6 +364,8 @@ export interface HookConfig {
 }
 
 export interface AgentRunRequest {
+  /** Bounded report snapshots from the active conversation only; not part of the provider prompt. */
+  priorReports?: Array<{ id: string; status: string; result: string }>
   runId: string
   providerId: string
   model: string
@@ -475,9 +483,10 @@ export type AgentEvent =
   | { type: 'usage'; inputTokens: number; outputTokens: number; cacheReadTokens?: number; cacheCreationTokens?: number }
   | { type: 'step'; index: number } // a new assistant turn begins (after tool results)
   // --- subagents (the Agent tool). Events of a subagent are wrapped and tagged with its id ---
-  | { type: 'subagent_start'; id: string; callId?: string; parentId?: string; agentType: string; description: string; name?: string; team?: string; phase?: string; model?: string; background?: boolean; isolation?: 'worktree'; startedAt: number }
-  | { type: 'subagent_event'; id: string; event: AgentEvent } // nested stream: text/thinking/tool_call/usage… of that subagent
-  | { type: 'subagent_done'; id: string; status: SubagentStatus; result: string; durationMs: number; toolCount: number; inputTokens?: number; outputTokens?: number }
+  | { type: 'subagent_start'; id: string; executionId?: string; resumed?: boolean; acceptsMessages?: boolean; callId?: string; parentId?: string; agentType: string; description: string; name?: string; team?: string; phase?: string; model?: string; background?: boolean; isolation?: 'worktree'; startedAt: number }
+  | { type: 'subagent_progress'; id: string; executionId: string; stage: 'queued' | 'running' | 'finalizing'; at: number }
+  | { type: 'subagent_event'; id: string; executionId?: string; event: AgentEvent } // nested stream: text/thinking/tool_call/usage… of that subagent
+  | { type: 'subagent_done'; id: string; executionId?: string; reason?: 'stop' | 'aborted' | 'error' | 'max_steps'; status: SubagentStatus; result: string; durationMs: number; toolCount: number; inputTokens?: number; outputTokens?: number }
   | { type: 'workflow_phase'; id: string; title: string } // a phase started inside a Workflow call (id = Workflow tool call id)
   | { type: 'workflow_done'; id: string; status: 'done' | 'error' | 'stopped'; result: string } // background workflow finished
   // --- interactive / planning ---

@@ -4,7 +4,17 @@ import type { AgentDef, McpServerState, SkillInfo } from '../../lib/types'
 
 export function useSkills(): SkillInfo[] {
   const [s, setS] = useState<SkillInfo[]>([])
-  useEffect(() => { let d = false; api.skillsList().then((x) => { if (!d) setS(x) }).catch(() => undefined); return () => { d = true } }, [])
+  useEffect(() => {
+    let revision = 0
+    const load = (): void => {
+      const requested = ++revision
+      api.skillsList().then(x => { if (revision === requested) setS(x) }).catch(() => undefined)
+    }
+    load()
+    const unsubscribe = api.onConfigUpdated(load)
+    window.addEventListener('focus', load)
+    return () => { revision++; unsubscribe(); window.removeEventListener('focus', load) }
+  }, [])
   return s
 }
 export function useAgents(cwd?: string): AgentDef[] {

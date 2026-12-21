@@ -6,7 +6,8 @@ import type {
 import { buildSystemPrompt } from '../../lib/systemPrompt'
 import { appendTextSegment, upsertToolSegment } from '../../lib/segments'
 import { ERROR_PREFIX, isErrorMessage, stripThinking } from './util'
-import { expandCommandMessage } from '../../lib/slash'
+import { userHistoryMessage } from '../../lib/slash'
+import { collectReports, reportDigest } from '../../lib/agentReports'
 
 export interface ConvInteraction {
   permission: PermissionRequest | null
@@ -159,6 +160,7 @@ export function useChatEngine(deps: EngineDeps) {
       let thinkingDirty = false
       let toolsDirty = false
       let tools: ToolCall[] = []
+      const executions = new Map<string, string | undefined>()
       let timer: ReturnType<typeof setTimeout> | null = null
       let finished = false
 
@@ -231,8 +233,12 @@ export function useChatEngine(deps: EngineDeps) {
       // Upsert a tool chip on the placeholder (streaming updates reuse the same id).
       const upsertTool = (tc: ToolCall): void => {
         const i = tools.findIndex((t) => t.id === tc.id)
-        if (i >= 0) tools[i] = tc
-        else tools.push(tc)
+        if (i >= 0) {
+          const prev = tools[i]
+          // A late launch receipt must not replace a handback.
+          if (prev.input.__sub && tc.name === 'Agent' && !('__sub' in tc.input)) return
+          tools[i] = { ...tc, input: { ...prev.input, ...tc.input } }
+        } else tools.push(tc)
         toolsDirty = true
         schedule()
       }
@@ -258,9 +264,10 @@ export function useChatEngine(deps: EngineDeps) {
       const history: ChatMessage[] = []
       for (const m of conv.messages) {
         if (m.id === placeholder.id || isErrorMessage(m)) continue
-        if (m.role === 'user') history.push({ role: 'user', content: expandCommandMessage(m), attachments: m.attachments })
+        if (m.role === 'user') history.push(userHistoryMessage(m))
         else if (m.role === 'assistant') {
-          const t = stripThinking(m.content)
+          const reports = (m.toolCalls || []).map(reportDigest).filter(Boolean).join('\n')
+          const t = [stripThinking(m.content), reports].filter(Boolean).join('\n\n')
           if (t.trim()) history.push({ role: 'assistant', content: t })
         }
       }
@@ -278,6 +285,7 @@ export function useChatEngine(deps: EngineDeps) {
           providerId,
           model: conv.model,
           messages: history,
+          priorReports: collectReports(conv.messages),
           systemPrompt: sys,
           cwd,
           permissionMode: conv.permissionMode || cfg.defaults.permissionMode,
@@ -320,21 +328,25 @@ export function useChatEngine(deps: EngineDeps) {
               pushNotice(convId, e.message)
               break
             case 'subagent_start':
+              executions.set(e.id, e.executionId)
               upsertTool({
                 id: e.id,
                 name: 'Agent',
-                input: { description: e.description, subagent_type: e.agentType },
+                input: { description: e.description, subagent_type: e.agentType, __sub: undefined },
                 status: 'running',
                 startedAt: e.startedAt
               })
               break
             case 'subagent_done': {
+              if (!executions.has(e.id) || executions.get(e.id) !== e.executionId) break
+              executions.delete(e.id)
               const prev = tools.find((t) => t.id === e.id)
               upsertTool({
                 id: e.id,
                 name: 'Agent',
-                input: prev?.input || {},
-                status: e.status === 'error' || e.status === 'aborted' ? 'error' : 'done',
+                input: { ...prev?.input, __sub: { executionId: e.executionId, status: e.status, reason: e.reason, result: e.result.slice(0, 6000),
+                  inputTokens: e.inputTokens, outputTokens: e.outputTokens, toolCount: e.toolCount } },
+                status: e.status === 'error' || e.status === 'aborted' || e.reason === 'max_steps' ? 'error' : 'done',
                 output: e.result,
                 durationMs: e.durationMs
               })

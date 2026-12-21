@@ -363,7 +363,18 @@ export class PermissionPolicy {
   }
 
   /** Decide what to do with a tool call. `dontAsk` turns every "ask" into a denial. */
-  evaluate(tool: string, input: Record<string, unknown>): Verdict {
+  evaluate(tool: string, input: Record<string, unknown>, mcp?: { serverId: string; tool: string; policy?: 'allow' | 'ask' | 'deny' }): Verdict {
+    // A live binding supersedes startup aliases and memoizes only the raw identity.
+    if (mcp) {
+      const summary = mcp.serverId + ' → ' + mcp.tool
+      if (mcp.policy === 'deny') return { decision: 'deny', reason: 'Denied by MCP policy: ' + summary }
+      if (mcp.policy === 'allow') return { decision: 'allow' }
+      const key = JSON.stringify([mcp.serverId, mcp.tool])
+      if (mcp.policy !== 'ask' && (this.opts.bypass || this.isRemembered('mcp', key) ||
+        (this.opts.mode === 'auto' && !/(send_message|create_event|delete_event|create_draft)/.test(mcp.tool)))) return { decision: 'allow' }
+      if (this.opts.dontAsk) return { decision: 'deny', reason: 'This agent may not ask: ' + summary }
+      return { decision: 'ask', kind: 'mcp', summary, memo: { kind: 'mcp', keys: [key], risky: mcp.policy === 'ask' } }
+    }
     const v = this.evaluateInner(tool, input)
     if (v.decision === 'ask' && this.opts.toolAllow && this.opts.toolAllow.has(tool)) return { decision: 'allow' }
     if (v.decision === 'ask' && this.opts.dontAsk) return { decision: 'deny', reason: 'Not permitted without asking, and this agent may not ask: ' + v.summary }

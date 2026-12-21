@@ -1,52 +1,60 @@
+import { discover } from './discovery'
 import fs from 'fs'
 import path from 'path'
-import type { RoutineInfo } from '../../../shared/types'
+import type { SkillBundle } from '../types'
+import { fetchPrompt, promptAliases } from '../skillRegistry'
+import type { RoutineInfo, SkillInfo } from '../../../shared/types'
 import type { AgentInstance, Tool } from '../instance'
 import { dirtyFiles, gitCreateWorktree, gitRemoveWorktree, listWorktrees } from '../../services/git'
 import { truncateMiddle } from './util'
 import { fireHooks, hookPayloadBase } from '../hooks'
 
 // ------------------------------------------------------------------ skills
+function modelSkills(inst: AgentInstance) {
+  const { deps, req } = inst.ctx
+  const list: Array<Pick<SkillInfo, 'name' | 'description'> & Partial<SkillInfo>> = deps.skills.list(req.tools.mcp)
+  return list.filter((s) => s.enabled !== false && !s.disableModelInvocation &&
+    (req.tools.mcp || (s.source !== 'mcp' && !/^mcp__/i.test(s.name))))
+}
+
+// Older hosts expose only list/read. Never fall through from a miss to an arbitrary server prompt.
+async function loadSkill(inst: AgentInstance, name: string, args: string): Promise<SkillBundle | null> {
+  const { deps, req } = inst.ctx
+  const mcp = req.tools.mcp ? deps.mcp : undefined
+  if (!mcp && /^mcp__/i.test(name)) return null
+  if (deps.skills.load) return deps.skills.load(name, args, mcp)
+  const matches = modelSkills(inst).filter((s) => s.name.toLowerCase() === name.toLowerCase())
+  if (matches.length !== 1) return null
+  const skill = matches[0]
+  if (!/^mcp__/i.test(name)) return deps.skills.read(skill.name)
+  if (!mcp) return null
+  const prompts = mcp.listPrompts().filter((p) => promptAliases(p).some((a) => a.toLowerCase() === name.toLowerCase()))
+  if (prompts.length !== 1) return null
+  return { ...skill, body: await fetchPrompt(mcp, prompts[0], args), dir: '', files: [] }
+}
+
 export const Skill: Tool = {
   name: 'Skill',
   group: 'core',
   readOnly: true,
   parallel: true,
-  description: (inst) => {
-    const list = inst.ctx.deps.skills.list()
-    return (
-      'Load a skill: a folder of instructions (SKILL.md) for a specialised task. Call it when the user asks for a skill by name or the task clearly matches one. Returns the skill body and lists any bundled files. ' +
-      (list.length ? 'Available skills:\n' + list.map((s) => '- ' + s.name + ': ' + s.description).join('\n') : 'No skills are installed.')
-    )
-  },
+  description: (inst) => 'Load instructions and bundled file names for a matching skill. Use ListSkills for descriptions. Available: ' +
+    modelSkills(inst).map((s) => s.name).sort().join(', '),
   schema: {
     type: 'object',
     properties: { skill: { type: 'string', description: 'Skill name' }, args: { type: 'string', description: 'Optional arguments for the skill' } },
     required: ['skill']
   },
   async run(inst, input) {
-    const name = String(input.skill || '').replace(/^\//, '')
-    const s = inst.ctx.deps.skills.read(name)
-    if (!s && name.toLowerCase().startsWith('mcp__')) {
-      const prompts = inst.ctx.deps.mcp.listPrompts()
-      const sanName = (s: string): string => s.replace(/[^A-Za-z0-9_-]+/g, '_').replace(/^_+|_+$/g, '')
-      const hit = prompts.find((p) => ('mcp__' + p.server + '__' + p.name).toLowerCase() === name.toLowerCase() || ('mcp__' + sanName(p.server) + '__' + sanName(p.name)).toLowerCase() === name.toLowerCase())
-      if (hit) {
-        const argNames = (hit.arguments || []).map((a) => a.name)
-        const raw = String(input.args || '').trim()
-        const parsed: Record<string, string> = {}
-        if (raw.includes('=')) { for (const part of raw.split(',').map((x) => x.trim()).filter(Boolean)) { const eq = part.indexOf('='); if (eq > 0) parsed[part.slice(0, eq).trim()] = part.slice(eq + 1).trim() } }
-        else if (raw) raw.split(',').map((x) => x.trim()).forEach((v, i) => { if (argNames[i]) parsed[argNames[i]] = v })
-        try {
-          const body = await inst.ctx.deps.mcp.getPrompt(hit.server, hit.name, parsed)
-          return { output: truncateMiddle('# MCP prompt: ' + name + ' (server ' + hit.server + ')\n\n' + body) }
-        } catch (e) { return { output: 'MCP prompt failed: ' + (e instanceof Error ? e.message : String(e)), isError: true } }
-      }
-    }
+    const name = String(input.skill || '').trim().replace(/^\//, '')
+    let s: SkillBundle | null
+    try { s = await loadSkill(inst, name, String(input.args || '')) }
+    catch (e) { return { output: 'Skill failed: ' + (e instanceof Error ? e.message : String(e)), isError: true } }
     if (!s) {
-      const names = inst.ctx.deps.skills.list().map((x) => x.name)
+      const names = modelSkills(inst).map((x) => x.name)
       return { output: 'Unknown skill "' + name + '".' + (names.length ? ' Available: ' + names.join(', ') : ' No skills are installed.'), isError: true }
     }
+    if (!s.dir && /^mcp__/i.test(s.name)) return { output: truncateMiddle('# MCP prompt: ' + s.name + '\n\n' + s.body) }
     const files = s.files.length ? '\n\nBundled files (relative to ' + s.dir + '):\n' + s.files.map((f) => '- ' + f).join('\n') : ''
     const args = input.args ? '\n\nArguments for this run: ' + String(input.args) : ''
     return { output: truncateMiddle('# Skill: ' + s.name + '\n\n' + s.body.trim() + files + args) }
@@ -58,11 +66,22 @@ export const ListSkills: Tool = {
   group: 'core',
   readOnly: true,
   parallel: true,
-  description: () => 'List installed skills with their descriptions.',
-  schema: { type: 'object', properties: {} },
-  async run(inst) {
-    const list = inst.ctx.deps.skills.list()
-    return { output: list.length ? list.map((s) => s.name + ' — ' + s.description).join('\n') : 'No skills are installed.' }
+  description: () => 'List skills briefly or search by intent (semantic:false for literal search).',
+  schema: {
+    type: 'object',
+    properties: { query: { type: 'string' }, max_results: { type: 'number' }, semantic: { type: 'boolean' } }
+  },
+  async run(inst, input) {
+    const list = modelSkills(inst)
+    if (!list.length) return { output: 'No skills are installed.' }
+    const query = String(input?.query || '').trim()
+    const hits = query ? discover(list, query, input.max_results, input.semantic !== false) : list
+    if (!hits.length) return { output: 'No matching skills.' }
+    const width = query ? 320 : 96
+    return { output: hits.map(s => {
+      const text = s.description.replace(/\s+/g, ' ').trim()
+      return s.name + ' — ' + (text.length > width ? text.slice(0, width) + '…' : text)
+    }).join('\n') }
   }
 }
 

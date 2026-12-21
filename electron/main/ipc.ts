@@ -10,7 +10,7 @@ import {
 import { check, listModels, streamChat } from '../providers/registry'
 import * as mlx from '../services/mlx'
 import { setConfig, updateConfig } from '../services/appConfig'
-import { agentHost, allAgentsList, createSkill, deleteSkill, importSkillFromFolder, mcpManager, openPluginsFolder, openSkillsFolder, pluginMcpConfigs, pluginsList, pluginsSetEnabled, skillsList } from '../services/agentHost'
+import { agentHost, allAgentsList, createSkill, deleteSkill, importSkillFromFolder, mcpManager, openPluginsFolder, openSkillsFolder, configuredMcpServers, pluginsList, pluginsSetEnabled, skillsList } from '../services/agentHost'
 import { prepareForRun, coworkApply } from '../services/cowork'
 import { sshTest } from '../agent/ssh'
 import { electronComputerDriver } from '../services/computer'
@@ -20,7 +20,6 @@ import { listVoices, speak, stopSpeaking, transcribeWav, voiceStatus } from '../
 import { importClaudeConfig } from '../services/claudeImport'
 import { cancelExtensionInstall, confirmExtensionInstall, getPendingExtensionInstall } from '../services/openImport'
 import { googleConnect, googleDisconnect, googleStatus } from '../services/google'
-import { googleServerConfigs } from '../services/agentHost'
 import { simErase, simInstall, simLaunch, simList, simOpenUrl, simShutdown, simBoot } from '../agent/simulator'
 import { registerModsIpc } from '../services/modsGlue'
 import { registerLayoutIpc } from './ipcLayout'
@@ -264,13 +263,13 @@ export function registerIpc(): void {
   // ---- MCP / skills ----
   const withConfigured = (): McpServerState[] => {
     const live = new Map(mcpManager.list().map((s) => [s.id, s]))
-    const configured = [...getConfigSync().capabilities.mcpServers, ...pluginMcpConfigs(), ...googleServerConfigs()]
+    const configured = configuredMcpServers()
     return configured.map((c) => live.get(c.id) || { ...c, status: 'stopped' as const, tools: [] })
   }
   h('mcp:list', () => withConfigured())
   h('mcp:apply', async (_e, servers: McpServerConfig[]) => {
     await updateConfig((c) => { c.capabilities.mcpServers = servers })
-    return mcpManager.apply(servers)
+    return mcpManager.apply(configuredMcpServers(servers))
   })
   h('skills:list', () => skillsList())
   h('skills:open-folder', () => { openSkillsFolder() })

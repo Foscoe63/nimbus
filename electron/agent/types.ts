@@ -80,8 +80,11 @@ export interface SkillBundle {
 
 export interface SkillsHost {
   /** enabled skills (name + description) */
-  list(): Array<{ name: string; description: string }>
+  list(mcpEnabled?: boolean): Array<{ name: string; description: string }>
   read(name: string): SkillBundle | null
+  /** Resolve a model-invocable skill. Absence of an MCP host means MCP is disabled. */
+  load?(name: string, args: string, mcp: McpHost | undefined): Promise<SkillBundle | null>
+  loadManual?(name: string, args: string, mcp: McpHost | undefined): Promise<SkillBundle | null>
 }
 
 export interface SideSessionStartArgs {
@@ -146,24 +149,32 @@ export interface McpEventRecord { server: string; method: string; params?: unkno
 
 export interface McpTaskInfo { taskId: string; server: string; status: string; result?: string; elicitation?: unknown }
 
+export interface McpToolBinding {
+  serverId: string
+  tool: string
+  revision?: number
+}
+
 export interface McpHost {
+  forRun?(runId: string): McpHost & { dispose(): void }
+  hasResources?(): boolean
   /** tool definitions currently exposed (already namespaced mcp__server__tool) */
-  tools(): Array<ToolDef & { server: string; serverId: string; tool: string }>
-  call(exposedName: string, args: Record<string, unknown>, signal: AbortSignal): Promise<{ text: string; isError: boolean }>
+  tools(): Array<ToolDef & McpToolBinding & { server: string }>
+  call(exposedName: string, args: Record<string, unknown>, signal: AbortSignal, binding?: McpToolBinding): Promise<{ text: string; isError: boolean }>
   listResources(server?: string): Promise<Array<{ server: string; uri: string; name?: string; description?: string; mimeType?: string }>>
   readResource(server: string | undefined, uri: string): Promise<string>
-  listPrompts(): Array<{ server: string; name: string; description?: string; arguments?: Array<{ name: string; description?: string; required?: boolean }> }>
-  getPrompt(server: string, prompt: string, args: Record<string, string>): Promise<string>
+  listPrompts(): Array<{ server: string; serverId?: string; name: string; description?: string; arguments?: Array<{ name: string; description?: string; required?: boolean }> }>
+  getPrompt(server: string, prompt: string, args: Record<string, string>, serverId?: string): Promise<string>
   waitForServers(servers?: string[], timeoutMs?: number, signal?: AbortSignal): Promise<Array<{ name: string; status: string; error?: string }>>
   refreshTools(server?: string): Promise<Array<{ server: string; tools: number }>>
   readResourceDir(server: string | undefined, uri: string): Promise<string>
-  taskCheck(taskId: string): Promise<McpTaskInfo>
+  taskCheck(taskId: string, signal?: AbortSignal): Promise<McpTaskInfo>
   taskResumePolling(taskId: string, signal: AbortSignal): Promise<McpTaskInfo>
   taskShowQuestion(taskId: string): McpTaskInfo
   eventsFor(server?: string): McpEventRecord[]
   waitForEvent(match: { server?: string; event?: string }, timeoutMs: number, signal: AbortSignal): Promise<McpEventRecord | null>
-  elicitationHandler?: (serverName: string, params: any) => Promise<any>
-  samplingHandler?: (serverName: string, params: any) => Promise<{ text: string; model: string }>
+  elicitationHandler?: (serverName: string, params: any, signal?: AbortSignal) => Promise<any>
+  samplingHandler?: (serverName: string, params: any, signal?: AbortSignal) => Promise<{ text: string; model: string }>
   onTaskNotice?: (message: string) => void
 }
 
@@ -371,7 +382,7 @@ export interface BgTask {
 export class BackgroundRegistry {
   private tasks = new Map<string, BgTask>()
   add(t: BgTask): void {
-    this.tasks.set(t.id, t)
+    this.tasks.set(JSON.stringify([t.ownerRunId, t.id]), t)
     // keep the registry bounded
     if (this.tasks.size > 200) {
       for (const [id, x] of this.tasks) {
@@ -379,11 +390,11 @@ export class BackgroundRegistry {
       }
     }
   }
-  get(id: string): BgTask | undefined {
-    return this.tasks.get(id)
+  get(id: string, runId: string): BgTask | undefined {
+    return this.tasks.get(JSON.stringify([runId, id]))
   }
   list(runId?: string): BgTask[] {
-    return Array.from(this.tasks.values()).filter((t) => !runId || t.ownerRunId === runId)
+    return Array.from(this.tasks.values()).filter((t) => runId === undefined || t.ownerRunId === runId)
   }
   stopAll(): void {
     for (const t of this.tasks.values()) if (t.status === 'running') { try { t.stop() } catch { /* ignore */ } }

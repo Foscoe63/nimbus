@@ -3,7 +3,7 @@ import { ChevronDown, Sparkles } from 'lucide-react'
 import { Menu, toast, type MenuItem } from '../common'
 import { api } from '../../lib/api'
 import type { SkillInfo } from '../../lib/types'
-import { allSkillPresets, computeDisabledForSet, detectSkillProfile, type CustomSkillPreset } from '../../lib/skillProfiles'
+import { allSkillPresets, disabledForPreset, detectSkillProfile, type CustomSkillPreset } from '../../lib/skillProfiles'
 import { useT } from '../../lib/i18n/useT'
 
 /** Composer-footer skill preset picker (Chat + Code): applies a preset to the global skills list. */
@@ -37,7 +37,7 @@ export function SkillPresetPicker() {
   const apply = async (def: (typeof presets)[number] | null): Promise<void> => {
     try {
       const cfg = await api.getConfig()
-      const disabled = def ? computeDisabledForSet(skills, def.skills) : []
+      const disabled = disabledForPreset(skills, cfg.capabilities.disabledSkills, def?.skills ?? null)
       await api.saveConfig({
         ...cfg,
         capabilities: { ...cfg.capabilities, disabledSkills: disabled },

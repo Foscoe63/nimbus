@@ -4,7 +4,7 @@ import fs from 'fs'
 import path from 'path'
 import type { AgentDef } from '../../shared/types'
 import type { AgentInstance, RunContext } from './instance'
-import { deferredToolList } from './tools'
+import { toolInventory } from './tools'
 
 export const SYSTEM_STATIC_BREAKPOINT = '\n<<NIMBUS_STATIC>>\n'
 
@@ -145,11 +145,14 @@ function withModes(base: string, inst: AgentInstance): string {
   if (inst.planMode) {
     extra.push('# Plan mode is ON\nYou may only use read-only tools. Do not modify anything. Investigate, then' + (inst.isRoot ? ' write your plan in markdown and call ExitPlanMode to ask for approval.' : ' reply with your plan.'))
   }
-  const deferred = deferredToolList(inst)
-  if (deferred.length > 0 && !base.includes('# Deferred tools')) {
+  // Forks inherit the parent's rendered system prompt, not its tool visibility.
+  base = base.replace(/\n\n# (?:Deferred tools\nThese tools exist but their schemas are not loaded;[^\n]*\n[^\n]*|MCP tools\nConnected MCP tools: [^\n]*)$/, '')
+  const { eager, deferred } = toolInventory(inst)
+  const connected = eager.filter((t) => t.name.startsWith('mcp__'))
+  if (deferred.length > 0) {
     extra.push('# Deferred tools\nThese tools exist but their schemas are not loaded; call ToolSearch with a query (or "select:name") to load them before use:\n' + deferred.map((t) => t.name).join(', '))
-  } else if (!inst.ctx.deferActive && inst.ctx.deps.mcp.tools().length && !base.includes('# MCP tools')) {
-    extra.push('# MCP tools\nConnected MCP tools: ' + inst.ctx.deps.mcp.tools().map((t) => t.name).join(', '))
+  } else if (connected.length) {
+    extra.push('# MCP tools\nConnected MCP tools: ' + connected.map((t) => t.name).join(', '))
   }
   return extra.length ? base + '\n\n' + extra.join('\n\n') : base
 }

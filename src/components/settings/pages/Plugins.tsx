@@ -5,6 +5,7 @@ import {
   type MenuItem
 } from '../../common'
 import { api, uid } from '../../../lib/api'
+import { canonicalDisabled } from '../../../lib/skillProfiles'
 import { MCP_PRESETS, presetToConfig } from '../../../lib/mcpPresets'
 import type { AgentDef, Conversation, McpServerConfig, McpServerState, PluginInfo, SkillInfo } from '../../../lib/types'
 import { DText, Dot, Link, Mono, Notice, basename, errMsg, matches, type PageCtx } from '../kit'
@@ -488,7 +489,7 @@ export function PluginsPage({ ctx }: { ctx: PageCtx }) {
     ctx.patch('capabilities.mcpServers', next)
     try { setMcp(await api.mcpApply(next.map(clean))); setMcpErr('') } catch (e) { setMcpErr(errMsg(e)); toast({ title: tr('plugins.toast.mcpUpdateFailed'), body: errMsg(e), kind: 'error' }) }
   }
-  const defs = (): McpServerConfig[] => servers.map(clean)
+  const defs = (): McpServerConfig[] => config.capabilities.mcpServers.map(clean)
   const setEnabled = (id: string, enabled: boolean) => void applyServers(defs().map((s) => (s.id === id ? { ...s, enabled } : s)))
   const restart = async (id: string) => {
     const base = defs()
@@ -511,6 +512,9 @@ export function PluginsPage({ ctx }: { ctx: PageCtx }) {
     try {
       const next = await api.pluginsSetEnabled(ids)
       setPlugins(next)
+      void loadSkills()
+      void loadMcp()
+      void loadAgents(projectDir)
       ctx.patch('capabilities.disabledPlugins', next.filter((x) => !x.enabled).map((x) => x.id))
     } catch (e) {
       toast({ title: tr('plugins.toast.pluginUpdateFailed'), body: errMsg(e), kind: 'error' })
@@ -558,7 +562,7 @@ export function PluginsPage({ ctx }: { ctx: PageCtx }) {
     }
   }
   const toggleSkill = (id: string, on: boolean) => {
-    const dis = new Set(config.capabilities.disabledSkills)
+    const dis = canonicalDisabled(skills ?? [], config.capabilities.disabledSkills)
     if (on) dis.delete(id); else dis.add(id)
     ctx.patch('capabilities.disabledSkills', [...dis])
   }
@@ -630,7 +634,7 @@ export function PluginsPage({ ctx }: { ctx: PageCtx }) {
   /* ---- filtering / sorting ---- */
   const cmpName = (a: { name: string }, b: { name: string }) => (sort === 'name-desc' ? b.name.localeCompare(a.name) : a.name.localeCompare(b.name))
   const fServers = servers.filter((s) => matches(filter, s.name + ' ' + (s.command ?? '') + ' ' + (s.args ?? []).join(' ') + ' ' + (s.url ?? '') + ' ' + (s.transport ?? '') + ' connector mcp server remote http sse')).sort((a, b) => (sort === 'status' ? statusRank[a.status] - statusRank[b.status] || cmpName(a, b) : cmpName(a, b)))
-  const disabledSkills = new Set(config.capabilities.disabledSkills)
+  const disabledSkills = canonicalDisabled(skills ?? [], config.capabilities.disabledSkills)
   const disabledAgents = new Set(config.capabilities.disabledAgents ?? [])
   const toggleAgent = (name: string, on: boolean) => {
     const cur = config.capabilities.disabledAgents ?? []
@@ -671,6 +675,7 @@ export function PluginsPage({ ctx }: { ctx: PageCtx }) {
   }
 
   const serverRow = (s: McpServerState) => {
+    const editable = config.capabilities.mcpServers.some(c => c.id === s.id)
     const menu: MenuItem[] = [
       { id: 'edit', label: tr('plugins.mcp.edit'), icon: <Pencil size={14} />, onSelect: () => setEditor({ open: true, server: clean(s) }) },
       ...(s.enabled ? [{ id: 'restart', label: tr('plugins.mcp.restart'), icon: <RotateCw size={14} />, onSelect: () => void restart(s.id) }] : []),
@@ -732,8 +737,8 @@ export function PluginsPage({ ctx }: { ctx: PageCtx }) {
           </div>
           <div className="st-plug-side">
             <span className="st-mcp-state">{stateText}</span>
-            <Toggle checked={s.enabled} label={s.name} onChange={(v) => setEnabled(s.id, v)} />
-            <Menu items={menu} placement="bottom-end" minWidth={180} trigger={(p) => <IconButton {...p} label={tr('plugins.row.moreActions')} icon={<Ellipsis size={16} />} />} />
+            {editable && <Toggle checked={s.enabled} label={s.name} onChange={(v) => setEnabled(s.id, v)} />}
+            {editable && <Menu items={menu} placement="bottom-end" minWidth={180} trigger={(p) => <IconButton {...p} label={tr('plugins.row.moreActions')} icon={<Ellipsis size={16} />} />} />}
             <IconButton
               label={expanded ? tr('plugins.mcp.collapseTools') : tr('plugins.mcp.expandTools')}
               icon={<ChevronDown size={16} className={'st-chev' + (expanded ? ' is-open' : '')} />}

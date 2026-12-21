@@ -32,7 +32,7 @@ export const SKILL_PROFILES: Record<SkillProfileKey, SkillProfileDef> = {
   }
 }
 
-export interface SkillLike { id: string; name: string; source: string; enabled: boolean }
+export interface SkillLike { id: string; name: string; source: string; enabled: boolean; disabledBy?: string[] }
 
 export interface CustomSkillPreset { name: string; skills: string[] }
 
@@ -42,6 +42,30 @@ export interface AnySkillPreset { key: string; label: string; description: strin
 export function allSkillPresets(customs: CustomSkillPreset[] = []): AnySkillPreset[] {
   const builtins = (Object.keys(SKILL_PROFILES) as SkillProfileKey[]).map((k) => ({ key: k, ...SKILL_PROFILES[k] }))
   return [...builtins, ...customs.map((c, i) => ({ key: 'user:' + i, label: c.name, description: c.skills.length + ' skills (your preset)', skills: c.skills, custom: true }))]
+}
+
+/** Migrate only matched legacy keys. Keep unavailable sources and all other disabled choices. */
+export function canonicalDisabled(skills: SkillLike[], disabled: string[]): Set<string> {
+  const keys = new Set(disabled)
+  const current = new Set(disabled)
+  for (const skill of skills) {
+    for (const old of skill.disabledBy ?? []) {
+      if (!current.has(old)) continue
+      keys.delete(old)
+      keys.add(skill.id)
+    }
+  }
+  return keys
+}
+
+export function disabledForPreset(skills: SkillLike[], previous: string[], keep: string[] | null): string[] {
+  const keys = canonicalDisabled(skills, previous)
+  for (const skill of skills) {
+    if (skill.source !== 'user') continue
+    if (!keep || keep.includes(skill.id) || keep.includes(skill.name)) keys.delete(skill.id)
+    else keys.add(skill.id)
+  }
+  return [...keys]
 }
 
 /** Disabled-names list for an explicit enabled skill-name set. MCP prompt skills are left alone. */

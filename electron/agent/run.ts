@@ -1,4 +1,5 @@
 // Entry point for one agent run: builds the run context, normalizes history, drives the loop, emits done.
+import { applyManualSkill } from './manualSkill'
 import { withTrace } from './trace'
 import type { AgentEvent, AgentRunRequest, ChatMessage } from '../../shared/types'
 import { AgentInstance, RunContext } from './instance'
@@ -147,6 +148,7 @@ export function startAgentRun(reqIn: AgentRunRequest, depsIn: AgentDeps, emitIn:
     planMode: Boolean(req.planMode) || (def ? def.permissionMode === 'plan' : false),
     cwd: req.cwd
   })
+  root.bypass = req.bypassPermissions
   ctx.root = root
 
   const done = (async () => {
@@ -164,6 +166,7 @@ export function startAgentRun(reqIn: AgentRunRequest, depsIn: AgentDeps, emitIn:
       }
       ctx.agentDefs = (deps.listAgentDefs ? deps.listAgentDefs(req.cwd) : loadAgents(req.cwd, deps.userAgentsDir)).filter((d) => !(deps.config().disabledAgents || []).some((x) => x.toLowerCase() === d.name.toLowerCase()))
       try { const offered = await modsBridge.agentOfferList(ctx.agentDefs); if (offered.length) ctx.agentDefs = ctx.agentDefs.filter((d) => offered.includes(d.name)) } catch { /* keep all */ }
+      await applyManualSkill(req, deps, root.messages)
       if (root.effort === 'low') {
         const lastUser = [...root.messages].reverse().find((m) => m.role === 'user')
         const promptText = lastUser ? lastUser.content : ''
@@ -262,6 +265,13 @@ export function startAgentRun(reqIn: AgentRunRequest, depsIn: AgentDeps, emitIn:
         }
       } catch { /* hooks never crash the run */ }
       try { deps.buddy?.({ event: reason === 'error' ? 'run_error' : 'run_finished', sessionId: req.runId, title: 'Code session ' + reason, status: reason, time: new Date().toISOString() }) } catch { /* ignore */ }
+      // Even error, abort and step-limit exits must not overtake a worker's terminal event.
+      ctx.closing = true
+      const workflows = [...ctx.bgJobs]
+      for (const job of workflows) job.stop()
+      const outstanding = [...ctx.handles.values()].filter(h => h.status === 'running')
+      for (const h of outstanding) h.inst.controller.abort()
+      await Promise.allSettled([...outstanding, ...workflows].map(h => h.promise))
       root.ended = true
       emit({ type: 'done', reason })
       // Mods hear the turn is complete after 'done': the renderer has persisted the final text by then,

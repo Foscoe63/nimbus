@@ -1,6 +1,7 @@
-import type { AgentInstance, Tool } from '../instance'
+import { discover } from './discovery'
+import type { AgentInstance, Tool, ToolHandle } from '../instance'
 import { modsBridge } from '../../mods/bridge'
-import type { ToolDef } from '../types'
+import type { McpToolBinding, ToolDef } from '../types'
 import { Edit, Glob, Grep, NotebookEdit, Read, Write } from './fs'
 import { Bash, Monitor } from './shell'
 import { WebFetch, WebSearch } from './web'
@@ -52,38 +53,38 @@ const CHAT_TOOLS = new Set([
   'browser_open', 'browser_text', 'browser_screenshot', 'screen_capture', 'browser_click', 'browser_type', 'browser_evaluate'
 ])
 
+// A text-emulated call is evidence that this model needs schemas in-band.
+export const textToolAgents = new WeakSet<AgentInstance>()
+
 export const ToolSearch: Tool = {
   name: 'ToolSearch',
   group: 'core',
   readOnly: true,
-  parallel: true,
-  available: (inst) => inst.ctx.deferActive,
+  parallel: false,
   description: () =>
-    'Load deferred tools whose schemas are not loaded yet (names are listed under "Deferred tools" in the system prompt). Search by keywords (matches tool names and descriptions) or use "select:name1,name2" to load specific tools; matching tools become callable on your next turn.',
+    'Load deferred tools by intent or keywords (semantic:false for literal search), or select:name1,name2 for exact names. Callable next turn.',
   schema: {
     type: 'object',
-    properties: { query: { type: 'string' }, max_results: { type: 'number' } },
+    properties: { query: { type: 'string' }, max_results: { type: 'number' }, semantic: { type: 'boolean' } },
     required: ['query']
   },
   async run(inst, input) {
     const q = String(input.query || '').trim()
-    const max = Math.max(1, Math.min(Number(input.max_results) || 5, 20))
-    const all = deferredToolList(inst)
+    const all = toolInventory(inst).searchable.map((t) => definition(t, inst))
     let hits: typeof all
     if (q.startsWith('select:')) {
       const names = q.slice(7).split(',').map((s) => s.trim().toLowerCase())
-      hits = all.filter((t) => names.includes(t.name.toLowerCase()))
+      hits = []
+      for (const name of new Set(names)) {
+        const matches = all.filter((t) => t.name.toLowerCase() === name)
+        if (matches.length === 1) hits.push(matches[0])
+      }
     } else {
-      const terms = q.toLowerCase().split(/\s+/).filter(Boolean)
-      hits = all
-        .map((t) => ({ t, score: terms.reduce((n, w) => n + (t.name.toLowerCase().includes(w) ? 2 : 0) + (t.description.toLowerCase().includes(w) ? 1 : 0), 0) }))
-        .filter((x) => x.score > 0)
-        .sort((a, b) => b.score - a.score)
-        .slice(0, max)
-        .map((x) => x.t)
+      hits = discover(all, q, input.max_results, input.semantic !== false)
     }
     if (!hits.length) return { output: 'No deferred tool matched "' + q + '".' }
     for (const t of hits) inst.activatedTools.add(t.name)
+    if (!textToolAgents.has(inst)) return { output: 'Available next turn: ' + hits.map((t) => t.name).join(', ') }
     return { output: 'Loaded ' + hits.length + ' tool(s); you can call them now:\n\n' + hits.map((t) => t.name + ' — ' + t.description + '\nschema: ' + JSON.stringify(t.schema)).join('\n\n') }
   }
 }
@@ -115,22 +116,39 @@ export const STATIC_TOOLS: Tool[] = [
   ChromeTabs, ChromeActiveTab, ChromeNavigate, ChromeEval, ChromeScreenshot
 ]
 
+export const dispatchPolicies = new WeakMap<ToolHandle, string | undefined>()
+const selections = new WeakMap<Tool, McpToolBinding>()
+export function mcpPolicy(inst: AgentInstance, tool: Tool) {
+  const d = selections.get(tool)
+  if (!d) return undefined
+  const policy = inst.ctx.deps.config().mcpToolPolicies?.[d.serverId]?.[d.tool]
+  return { ...d, policy }
+}
+
 function mcpToolObjects(inst: AgentInstance): Tool[] {
   const policies = inst.ctx.deps.config().mcpToolPolicies || {}
   return inst.ctx.deps.mcp.tools().filter((d) => policies[d.serverId]?.[d.tool] !== 'deny').map(
-    (d): Tool => ({
-      name: d.name,
-      group: 'mcp',
-      readOnly: false,
-      parallel: false,
-      defer: true,
-      description: () => d.description,
-      schema: d.schema,
-      async run(i, input) {
-        const r = await i.ctx.deps.mcp.call(d.name, input, i.signal)
-        return { output: r.text || '(empty result)', isError: r.isError }
+    (d): Tool => {
+      const wrapper: Tool = {
+        name: d.name,
+        group: 'mcp',
+        readOnly: false,
+        parallel: false,
+        defer: true,
+        description: () => d.description,
+        schema: d.schema,
+        async run(i, input, handle) {
+          const current = mcpPolicy(i, wrapper)!
+          if (!i.ctx.req.tools.mcp || current.policy === 'deny' || (dispatchPolicies.has(handle) ? dispatchPolicies.get(handle) !== current.policy : current.policy === 'ask')) {
+            return { output: 'MCP policy requires fresh approval or denies this action.', isError: true }
+          }
+          const r = await i.ctx.deps.mcp.call(d.name, input, i.signal, d)
+          return { output: r.text || '(empty result)', isError: r.isError }
+        }
       }
-    })
+      selections.set(wrapper, d)
+      return wrapper
+    }
   )
 }
 
@@ -185,7 +203,11 @@ function allowedByDef(inst: AgentInstance, t: Tool): boolean {
     return l === t.name.toLowerCase() || (family && l.startsWith(t.name.toLowerCase() + '_'))
   }
   // Whole-tool bans only on the exact name; legacy per-action bans (simulator_boot) are enforced inside the wrapper.
-  if (def.disallowedTools && def.disallowedTools.some((x) => x.toLowerCase() === t.name.toLowerCase())) return false
+  if (def.disallowedTools?.some((x) => {
+    const key = x.toLowerCase()
+    return key === t.name.toLowerCase() || (t.name.startsWith('mcp__') &&
+      (key === 'mcp' || (key.startsWith('mcp__') && key.endsWith('__') && t.name.toLowerCase().startsWith(key))))
+  })) return false
   if (def.tools === 'all') return inst.isRoot ? true : !ALWAYS_EXCLUDED_FOR_CHILDREN.has(t.name)
   const list = def.tools.map((x) => x.toLowerCase())
   if (t.name.startsWith('mcp__')) return list.some((x) => x === 'mcp' || x === t.name.toLowerCase() || (x.startsWith('mcp__') && t.name.toLowerCase().startsWith(x)))
@@ -193,7 +215,7 @@ function allowedByDef(inst: AgentInstance, t: Tool): boolean {
 }
 
 interface EligibleInfo {
-  mcpCount: number
+  hasResources: boolean
   hasSkills: boolean
 }
 
@@ -204,21 +226,39 @@ function eligible(inst: AgentInstance, t: Tool, info: EligibleInfo): boolean {
   if (t.available && !t.available(inst)) return false
   if ((t.name === 'Skill' || t.name === 'ListSkills') && !info.hasSkills) return false
   if ((t.name.startsWith('browser_') || t.name === 'screen_capture') && !ctx.deps.browser && !ctx.deps.captureScreen) return false
-  if ((t.name === 'ListMcpResources' || t.name === 'ReadMcpResource') && info.mcpCount === 0) return false
+  if ((t === ListMcpResources || t === ReadMcpResource || t === ReadMcpResourceDir) && !info.hasResources) return false
   if (inst.planMode && !t.readOnly) return false
   if (inst.def && inst.def.readOnly && !t.readOnly) return false
   if (!allowedByDef(inst, t)) return false
   return true
 }
 
-/** Deferred tools currently available to this agent but not yet loaded by ToolSearch. */
-export function deferredToolList(inst: AgentInstance): Array<{ name: string; description: string; schema: Record<string, unknown> }> {
-  if (!inst.ctx.deferActive) return []
-  const mcp = mcpToolObjects(inst)
-  const info: EligibleInfo = { mcpCount: mcp.length, hasSkills: inst.ctx.deps.skills.list().length > 0 }
-  return [...STATIC_TOOLS, ...mcp]
-    .filter((t) => isDeferred(t, inst, mcp.length) && !inst.activatedTools.has(t.name) && !defListsToolExplicitly(inst, t) && eligible(inst, t, info))
-    .map((t) => ({ name: t.name, description: t.description(inst), schema: t.schema }))
+function definition(t: Tool, inst: AgentInstance): ToolDef {
+  return { name: t.name, description: t.description(inst), schema: t.schema }
+}
+
+// Compute from this agent's allowlist, never from the last turn of a sibling.
+// Keep activated entries searchable so overlapping searches are idempotent.
+export function toolInventory(inst: AgentInstance) {
+  const { req, deps } = inst.ctx
+  const mcp = req.tools.mcp ? mcpToolObjects(inst) : []
+  const info = {
+    hasResources: req.tools.mcp && (deps.mcp.hasResources?.() ?? mcp.length > 0),
+    hasSkills: deps.skills.list(req.tools.mcp).length > 0
+  }
+  const pool = [...STATIC_TOOLS, ...modToolObjects(), ...mcp]
+  const live = pool.filter((t) => t !== ToolSearch && eligible(inst, t, info))
+  const count = live.filter((t) => selections.has(t)).length
+  const canSearch = eligible(inst, ToolSearch, info) && (req.chatMode || live.length > DEFER_THRESHOLD)
+  const searchable = canSearch ? live.filter((t) => isDeferred(t, inst, count) && !defListsToolExplicitly(inst, t)) : []
+  const deferred = new Set(searchable.filter((t) => !inst.activatedTools.has(t.name)))
+  const eager = live.filter((t) => !deferred.has(t))
+  if (searchable.length) eager.push(ToolSearch)
+  return { eager, searchable, deferred: [...deferred] }
+}
+
+export function deferredToolList(inst: AgentInstance): ToolDef[] {
+  return toolInventory(inst).deferred.map((t) => definition(t, inst))
 }
 
 export interface ToolSet {
@@ -227,28 +267,11 @@ export interface ToolSet {
   defs: ToolDef[]
 }
 
-/** The tools offered to this agent on this turn (group gating, plan mode, read-only agents, deferral). */
 export function collectTools(inst: AgentInstance): ToolSet {
-  const ctx = inst.ctx
-  const mcp = mcpToolObjects(inst)
-  const mods = modToolObjects()
-  const info: EligibleInfo = { mcpCount: mcp.length, hasSkills: ctx.deps.skills.list().length > 0 }
-  const pool: Tool[] = [...STATIC_TOOLS, ...mods, ...mcp]
-  if (inst.isRoot) {
-    // Activate deferral only when the tools actually offered this turn exceed the threshold.
-    const live = pool.filter((t) => t.name !== 'ToolSearch' && eligible(inst, t, info))
-    // Chat defers its non-chat tools regardless of count; code mode only past the threshold.
-    ctx.deferActive = live.some((t) => isDeferred(t, inst, mcp.length)) && (Boolean(ctx.req.chatMode) || live.length > DEFER_THRESHOLD)
-  }
-  const out: Tool[] = []
-  for (const t of pool) {
-    if (!eligible(inst, t, info)) continue
-    if (ctx.deferActive && isDeferred(t, inst, mcp.length) && !inst.activatedTools.has(t.name) && !defListsToolExplicitly(inst, t)) continue
-    out.push(t)
-  }
+  const { eager: tools } = toolInventory(inst)
   return {
-    tools: out,
-    byName: new Map(out.map((t) => [t.name, t])),
-    defs: out.map((t) => ({ name: t.name, description: t.description(inst), schema: t.schema })).sort((a, b) => a.name.localeCompare(b.name))
+    tools,
+    byName: new Map(tools.map((t) => [t.name, t])),
+    defs: tools.map((t) => definition(t, inst)).sort((a, b) => a.name.localeCompare(b.name))
   }
 }

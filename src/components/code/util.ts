@@ -1,5 +1,6 @@
 import type { ChatMessage, Conversation, ToolCall } from '../../lib/types'
-import { expandCommandMessage } from '../../lib/slash'
+import { expandCommandMessage, userHistoryMessage } from '../../lib/slash'
+import { reportDigest } from '../../lib/agentReports'
 import { getT } from '../../lib/i18n'
 export { expandCommandMessage }
 
@@ -148,6 +149,11 @@ export function activeContext(messages: ChatMessage[]): ChatMessage[] {
 function digestTool(c: ToolCall): string {
   const i = c.input || {}
   const key = str(i.command ?? i.file_path ?? i.pattern ?? i.path ?? i.url ?? i.query ?? i.description ?? '')
+  const report = reportDigest(c)
+  if (report) {
+    const summary = canonTool(c.name) === 'Workflow' ? str(i.__wf && (i.__wf as { result?: string }).result || c.output || '') : ''
+    return '- ' + canonTool(c.name) + ' → ' + (summary ? clip(summary, 220) + '\n' : '') + report
+  }
   const out = (c.output || '').replace(/\s+/g, ' ').trim()
   return '- ' + canonTool(c.name) + (key ? ' ' + clip(key, 120) : '') + (c.status === 'error' ? ' (failed)' : c.status === 'denied' ? ' (denied)' : '') + (out ? ' → ' + clip(out, 220) : '')
 }
@@ -169,7 +175,7 @@ export function buildHistory(messages: ChatMessage[]): ChatMessage[] {
       continue
     }
     if (m.role === 'user') {
-      out.push({ role: 'user', content: expandCommandMessage(m), attachments: m.attachments })
+      out.push(userHistoryMessage(m))
       continue
     }
     let content = m.content || ''

@@ -175,7 +175,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       skill: false
     }))
     const taken = new Set([...builtins.map((c) => c.name.toLowerCase()), ...mods.map((c) => c.name.toLowerCase())])
-    const skills = (p.skills || []).filter((s) => s.enabled && !taken.has(s.name.toLowerCase())).map((s) => ({
+    const skills = (p.skills || []).filter((s) => s.enabled && s.userInvocable !== false && !taken.has(s.name.toLowerCase())).map((s) => ({
       key: 'skill:' + s.name,
       name: s.name,
       description: s.description || t('chat.composer.runSkill'),

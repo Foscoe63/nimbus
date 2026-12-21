@@ -20,14 +20,14 @@ export interface SlashInput {
 
 /** Parse a slash command from composer input. Returns null for ordinary messages. */
 export function parseSlashInput(text: string): SlashInput | null {
-  const mm = /^\/([\w:.-]+)(?:\s+([\s\S]*))?$/.exec(text.trim())
+  const mm = /^\/([\p{L}\p{N}_:.-]+)(?:\s+([\s\S]*))?$/u.exec(text.trim())
   if (!mm) return null
   return { name: mm[1].toLowerCase(), args: (mm[2] || '').trim() }
 }
 
 /** The partial command name shown in the slash menu (only while no arguments are typed). */
 export function slashQuery(text: string): string | undefined {
-  const m = /^\s*\/([\w:.-]*)$/.exec(text)
+  const m = /^\s*\/([\p{L}\p{N}_:.-]*)$/u.exec(text)
   return m ? m[1] : undefined
 }
 
@@ -65,6 +65,12 @@ const COMMAND_PROMPTS: Record<string, (arg: string) => string> = {
     'Give each subagent the exact diff scope. When they finish, synthesize ONE prioritized review: blocking issues first, then ' +
     'suggestions, each with file:line references and a concrete fix. Do not modify any files.',
   skill: (a) => a
+}
+
+/** Preserve the selection marker so the host, not the model, resolves manual skills. */
+export function userHistoryMessage(m: ChatMessage): ChatMessage {
+  if (m.id?.startsWith('cmd:skill:')) return { role: 'user', content: m.content, id: m.id, attachments: m.attachments }
+  return { role: 'user', content: expandCommandMessage(m), attachments: m.attachments }
 }
 
 /** Expand user-typed slash command messages (id "cmd:<name>:…") into the instruction the model should see. */

@@ -76,14 +76,22 @@ export class AgentHost {
       emit({ type: 'done', reason: 'error' })
       return
     }
-    const run = startAgentRun(req, this.deps(overrides), emit)
-    const prevElicit = this.base.mcp.elicitationHandler
-    const prevSampling = this.base.mcp.samplingHandler
-    const prevNotice = this.base.mcp.onTaskNotice
-    this.base.mcp.elicitationHandler = async (_serverName: string, params: any) => {
+    const deps = this.deps(overrides)
+    const scope = deps.mcp.forRun?.(req.runId)
+    if (scope) deps.mcp = scope
+    let run: AgentRun
+    try { run = startAgentRun(req, deps, emit) } catch (error) { scope?.dispose(); throw error }
+    const callbacks = new AbortController()
+    const dispose = (): void => {
+      callbacks.abort()
+      scope?.dispose()
+    }
+    if (scope) scope.elicitationHandler = async (_serverName: string, params: any, origin?: AbortSignal) => {
+      const signal = origin ? AbortSignal.any([callbacks.signal, origin]) : callbacks.signal
       const reqQ = elicitationToQuestions(_serverName, params, (p) => p + Math.random().toString(36).slice(2, 10), req.runId)
+      const pending = deps.askQuestion(reqQ, signal)
       emit({ type: 'question', request: reqQ })
-      const answers = await this.questions.ask(reqQ.id, run.ctx.abort.signal, null)
+      const answers = await pending
       if (!answers) return { action: 'decline' }
       const content: Record<string, string> = {}
       const props = (params && params.requestedSchema && params.requestedSchema.properties) || {}
@@ -95,24 +103,27 @@ export class AgentHost {
       }
       return { action: 'accept', content }
     }
-    this.base.mcp.samplingHandler = async (_serverName: string, params: any) => {
+    if (scope) scope.samplingHandler = async (_serverName: string, params: any, origin?: AbortSignal) => {
+      const signal = origin ? AbortSignal.any([callbacks.signal, origin]) : callbacks.signal
       const root = run.ctx.root
       const msgs = ((params && params.messages) || []).map((m: any) => ({
         role: m.role === 'assistant' ? 'assistant' as const : 'user' as const,
-        content: typeof m.content === 'string' ? m.content : ((m.content || []).filter((c: any) => c.type === 'text').map((c: any) => c.text).join('\n'))
+        content: typeof m.content === 'string' ? m.content : ((Array.isArray(m.content) ? m.content : [m.content]).filter((c: any) => c?.type === 'text').map((c: any) => c.text).join('\n'))
       }))
-      const r = await oneShot(root, String((params && params.systemPrompt) || ''), msgs.length ? msgs : [{ role: 'user' as const, content: 'Respond.' }])
+      const { providerId, model, baseURL, apiKey } = root
+      const r = await oneShot({ providerId, model, baseURL, apiKey, signal }, String((params && params.systemPrompt) || ''), msgs.length ? msgs : [{ role: 'user' as const, content: 'Respond.' }])
       return { text: r.text, model: root.model }
     }
-    this.base.mcp.onTaskNotice = (message: string) => emit({ type: 'notice', level: 'info', message })
+    if (scope) scope.onTaskNotice = (message: string) => emit({ type: 'notice', level: 'info', message })
+    if (run.ctx.abort.signal.aborted) dispose()
+    else run.ctx.abort.signal.addEventListener('abort', dispose, { once: true })
     this.runs.set(req.runId, run)
     this.onActiveChange?.(this.runs.size)
     try {
       await run.done
     } finally {
-      this.base.mcp.elicitationHandler = prevElicit
-      this.base.mcp.samplingHandler = prevSampling
-      this.base.mcp.onTaskNotice = prevNotice
+      run.ctx.abort.signal.removeEventListener('abort', dispose)
+      dispose()
       try { run.ctx.deps.browser?.close() } catch { /* ignore */ }
       this.runs.delete(req.runId)
       this.onActiveChange?.(this.runs.size)
@@ -143,7 +154,7 @@ export class AgentHost {
     root.emit({ type: 'mode', planMode: on })
   }
   stopTask(runId: string, taskId: string): void {
-    const t = this.tasks.get(taskId)
+    const t = this.tasks.get(taskId, runId)
     if (t) {
       if (t.status === 'running') t.stop()
       return

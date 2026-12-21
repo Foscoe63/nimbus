@@ -1,10 +1,12 @@
 // MCP client behind a transport interface: stdio, streamable HTTP, legacy SSE. No electron imports.
 // Supports tools/resources/prompts, async tasks (tasks/get|result polling), elicitation and sampling
 // (when a run handler is installed by the host), and a per-server notification ring buffer.
+import { createHash, randomUUID } from 'crypto'
+import { setTimeout as delay } from 'timers/promises'
 import os from 'os'
 import { spawn, type ChildProcess } from 'child_process'
 import type { McpServerConfig, McpServerState } from '../../shared/types'
-import type { McpEventRecord, McpHost, McpTaskInfo, ToolDef } from './types'
+import type { McpEventRecord, McpHost, McpTaskInfo, McpToolBinding, ToolDef } from './types'
 import { CalendarClient, DocsClient, DriveClient, GmailClient, SheetsClient, credentialOf, type GoogleCreds, type GoogleEndpoints, type GoogleKind, type GoogleTokenStore } from './google'
 import { childEnv } from './env'
 import { resolveConnectorConfig } from '../services/connectors'
@@ -12,6 +14,11 @@ import { spawnNodeScript } from '../services/nodeRunner'
 
 const PROTOCOL = '2024-11-05'
 const EVENT_BUFFER_MAX = 200
+const CATALOG_EVENTS = new Set(['notifications/tools/list_changed', 'notifications/prompts/list_changed', 'notifications/resources/list_changed'])
+type EventListener = (event: McpEventRecord, owner?: McpManager) => void
+function metadataOnly({ server, method, at }: McpEventRecord): McpEventRecord {
+  return { server, method, at }
+}
 
 interface RawTool { name: string; description?: string; inputSchema?: Record<string, unknown> }
 interface RawPrompt { name: string; description?: string; arguments?: Array<{ name: string; description?: string; required?: boolean }> }
@@ -20,9 +27,9 @@ function san(s: string): string { return s.replace(/[^A-Za-z0-9_-]+/g, '_').repl
 
 // ------------------------------------------------------------------ transports
 export interface McpTransport {
-  send(obj: any): void
+  send(obj: any, signal?: AbortSignal): void
   close(): void
-  onMessage: ((msg: any) => void) | null
+  onMessage: ((msg: any, origin?: number) => void) | null
   onExit: ((why: string) => void) | null
   stderrTail(): string
 }
@@ -97,8 +104,8 @@ export class StdioTransport implements McpTransport {
   }
 }
 
-async function readSseStream(res: Response, onData: (data: string) => void): Promise<void> {
-  if (!res.body) return
+async function readSseStream(res: Response, onData: (data: string, event: string) => void): Promise<void> {
+  if (!res.body) throw new Error('Missing SSE stream')
   const reader = res.body.getReader()
   const dec = new TextDecoder()
   let buf = ''
@@ -106,19 +113,17 @@ async function readSseStream(res: Response, onData: (data: string) => void): Pro
     for (;;) {
       const item = await reader.read()
       if (item.done) break
-      buf += dec.decode(item.value, { stream: true })
+      buf = (buf + dec.decode(item.value, { stream: true })).replace(/\r\n/g, '\n')
       let idx: number
       while ((idx = buf.indexOf('\n\n')) >= 0) {
-        const block = buf.slice(0, idx)
+        const lines = buf.slice(0, idx).split('\n')
         buf = buf.slice(idx + 2)
-        for (const line of block.split('\n')) {
-          const t = line.trim()
-          if (t.startsWith('data:')) onData(t.slice(5).trim())
-        }
+        const event = lines.find(line => line.startsWith('event:'))?.slice(6).trim() || ''
+        const data = lines.filter(line => line.startsWith('data:')).map(line => line.slice(5).trimStart()).join('\n')
+        if (data) onData(data, event)
       }
     }
-  } catch { /* stream closed */ }
-  try { reader.releaseLock() } catch { /* ignore */ }
+  } finally { reader.releaseLock() }
 }
 
 export class HttpTransport implements McpTransport {
@@ -139,84 +144,97 @@ export class HttpTransport implements McpTransport {
     if (this.sessionId) h['mcp-session-id'] = this.sessionId
     return h
   }
+  private endpoint?: Promise<string>
+  private retry?: ReturnType<typeof setTimeout>
+  private backoff = 500
+
   async start(): Promise<void> {
-    if (this.legacySse) { void this.openLegacyStream(); return }
-    this.openGetStream()
-  }
-  private endpointUrl: string | null = null
-  private endpointWaiters: Array<(u: string) => void> = []
-  private async openLegacyStream(): Promise<void> {
-    try {
-      const res = await fetch(this.url, { headers: { accept: 'text/event-stream', ...(this.headers || {}) }, signal: this.ac.signal })
-      if (!res.ok || !res.body) throw new Error('HTTP ' + res.status)
-      const reader = res.body.getReader()
-      const dec = new TextDecoder()
-      let buf = ''
-      for (;;) {
-        const item = await reader.read()
-        if (item.done) break
-        buf += dec.decode(item.value, { stream: true })
-        let idx: number
-        while ((idx = buf.indexOf('\n\n')) >= 0) {
-          const block = buf.slice(0, idx)
-          buf = buf.slice(idx + 2)
-          let ev = ''
-          const datas: string[] = []
-          for (const line of block.split('\n')) {
-            const t = line.trim()
-            if (t.startsWith('event:')) ev = t.slice(6).trim()
-            else if (t.startsWith('data:')) datas.push(t.slice(5).trim())
-          }
-          const data = datas.join('\n')
-          if (ev === 'endpoint' || (!ev && data && (data.startsWith('http') || data.startsWith('/')) && !this.endpointUrl)) {
-            try { this.endpointUrl = new URL(data, this.url).toString() } catch { this.endpointUrl = data }
-            for (const w of this.endpointWaiters.splice(0)) w(this.endpointUrl)
-          } else if (data) {
-            try { this.onMessage?.(JSON.parse(data)) } catch { /* ignore */ }
-          }
-        }
-      }
-    } catch { /* stream ended */ }
-  }
-  private openGetStream(): void {
-    if (this.streamStarted) return
-    this.streamStarted = true
-    void (async () => {
-      try {
-        const res = await fetch(this.url, { headers: this.hdrs(false), signal: this.ac.signal })
-        const sid = res.headers.get('mcp-session-id')
-        if (sid) this.sessionId = sid
-        if (!res.ok || !res.body) return
-        await readSseStream(res, (data) => { try { this.onMessage?.(JSON.parse(data)) } catch { /* ignore */ } })
-      } catch { /* server notifications are best-effort */ }
-    })()
-  }
-  async sendAsync(obj: any): Promise<void> {
-    if (this.legacySse) {
-      if (!this.endpointUrl) await new Promise<string>((resolve) => { this.endpointWaiters.push(resolve); setTimeout(() => resolve(this.url), 10000) })
-      const target = this.endpointUrl || this.url
-      try { await fetch(target, { method: 'POST', headers: this.hdrs(true), body: JSON.stringify(obj), signal: this.ac.signal }) } catch { /* surfaced via request timeout */ }
-      return
+    if (this.ac.signal.aborted) return
+    if (this.legacySse && !this.endpoint) {
+      this.endpoint = new Promise<string>((resolve, reject) => {
+        void this.openLegacyStream(resolve).catch(error => {
+          reject(error)
+          if (!this.ac.signal.aborted) this.onExit?.(String(error))
+        })
+        this.ac.signal.addEventListener('abort', () => reject(new Error('Transport closed')), { once: true })
+      })
+      void this.endpoint.catch(() => undefined)
     }
+  }
+  private receive(data: string, origin?: number): void {
+    if (this.ac.signal.aborted) return
+    try { this.onMessage?.(JSON.parse(data), origin) } catch { /* ignore malformed messages */ }
+  }
+  private async openLegacyStream(ready: (url: string) => void): Promise<void> {
+    const res = await fetch(this.url, { headers: this.hdrs(false), signal: this.ac.signal })
+    if (!res.ok) throw new Error('HTTP ' + res.status)
+    await readSseStream(res, (data, event) => {
+      if (event === 'endpoint' || (!event && /^(https?:|\/)/.test(data))) {
+        const url = new URL(data, this.url)
+        if (url.origin !== new URL(this.url).origin) throw new Error('Unexpected MCP endpoint origin')
+        ready(url.href)
+      } else this.receive(data)
+    })
+    throw new Error('Legacy SSE stream ended')
+  }
+  // GET is optional and session-bound. Reconnect only the listener, never replay a tool call.
+  private async openGetStream(): Promise<void> {
+    if (this.streamStarted || this.ac.signal.aborted) return
+    this.streamStarted = true
     try {
-      const res = await fetch(this.url, { method: 'POST', headers: this.hdrs(true), body: JSON.stringify(obj), signal: this.ac.signal })
+      const res = await fetch(this.url, { headers: this.hdrs(false), signal: this.ac.signal })
+      if (res.status === 405 || res.status === 501) return
+      if (res.status === 404 && this.sessionId) { this.onExit?.('session expired'); return }
+      if (res.ok) await readSseStream(res, data => { this.backoff = 500; this.receive(data) })
+    } catch { /* transient listener failure */ }
+    if (this.ac.signal.aborted) return
+    this.retry = setTimeout(() => {
+      this.streamStarted = false
+      void this.openGetStream()
+    }, this.backoff)
+    this.retry.unref()
+    this.backoff = Math.min(30000, this.backoff * 2)
+  }
+  async sendAsync(obj: any, requestSignal?: AbortSignal): Promise<void> {
+    const signal = requestSignal ? AbortSignal.any([this.ac.signal, requestSignal]) : this.ac.signal
+    const origin = obj.method && typeof obj.id === 'number' ? obj.id : undefined
+    try {
+      signal.throwIfAborted()
+      const url = this.endpoint ? await this.endpoint : this.url
+      signal.throwIfAborted()
+      const res = await fetch(url, { method: 'POST', headers: this.hdrs(true), body: JSON.stringify(obj), signal })
+      if (res.status === 404 && this.sessionId) { this.onExit?.('session expired'); return }
+      if (!res.ok) throw new Error('HTTP ' + res.status)
       const sid = res.headers.get('mcp-session-id')
-      if (sid) this.sessionId = sid
+      if (sid && obj.method === 'initialize') this.sessionId = sid
+      if (!this.legacySse && obj.method === 'notifications/initialized') void this.openGetStream()
       if (res.status === 202 || !res.body) return
-      const ct = res.headers.get('content-type') || ''
-      if (ct.includes('text/event-stream')) {
-        await readSseStream(res, (data) => { try { this.onMessage?.(JSON.parse(data)) } catch { /* ignore */ } })
+      if (res.headers.get('content-type')?.includes('text/event-stream')) {
+        await readSseStream(res, data => this.receive(data, origin))
+        if (origin !== undefined && !signal.aborted) throw new Error('MCP response stream ended before a reply')
       } else {
         const text = await res.text()
-        if (text.trim()) { try { this.onMessage?.(JSON.parse(text)) } catch { /* ignore */ } }
+        if (text.trim()) this.receive(text, origin)
       }
-    } catch { /* surfaced via request timeout */ }
+    } catch (error) {
+      if (origin !== undefined && !signal.aborted) this.onMessage?.({ id: origin, error: { message: String(error) } })
+    }
   }
-  send(obj: any): void { void this.sendAsync(obj) }
-  close(): void { try { this.ac.abort() } catch { /* ignore */ } }
+  send(obj: any, signal?: AbortSignal): void { void this.sendAsync(obj, signal) }
+  close(): void {
+    clearTimeout(this.retry)
+    this.ac.abort()
+  }
 }
 
 // ------------------------------------------------------------------ client
+let revision = 0
+interface Pending {
+  signal: AbortSignal
+  owner?: McpManager
+  finish(error?: Error, result?: any): void
+}
+
 export class McpClient {
   status: McpServerState['status'] = 'stopped'
   error?: string
@@ -225,14 +243,21 @@ export class McpClient {
   hasResources = false
   hasPrompts = false
   events: McpEventRecord[] = []
+  private listeners = new Set<EventListener>()
+  subscribe(listener: EventListener): () => void {
+    this.listeners.add(listener)
+    return () => this.listeners.delete(listener)
+  }
   serverProtocolVersion: string | null = null
-  elicitationHandler: ((params: any) => Promise<any>) | null = null
-  samplingHandler: ((params: any) => Promise<any>) | null = null
-  samplingCapable: (() => boolean) | null = null
+  revision = ++revision
+  connection = 0
+  private hasTools = false
   private transport: McpTransport | null = null
   private nextId = 1
-  private pending = new Map<number, { resolve(v: any): void; reject(e: Error): void; timer: ReturnType<typeof setTimeout> }>()
-  private stopping = false
+  private pending = new Map<number, Pending>()
+  private generations = { tools: 0, prompts: 0 }
+  private reconnect?: ReturnType<typeof setTimeout>
+  private backoff = 500
 
   constructor(public cfg: McpServerConfig, private onChange: () => void, private resolveConnector?: (cfg: McpServerConfig) => McpServerConfig) {}
 
@@ -253,7 +278,8 @@ export class McpClient {
 
   async start(): Promise<void> {
     if (this.transport) return
-    this.stopping = false
+    clearTimeout(this.reconnect)
+    this.connection++
     this.rawTools = []
     this.set('starting')
     const mode = this.cfg.transport || (this.cfg.url ? 'http' : 'stdio')
@@ -262,27 +288,27 @@ export class McpClient {
     let transport: McpTransport
     try { transport = this.makeTransport() } catch (e) { this.set('error', e instanceof Error ? e.message : String(e)); return }
     this.transport = transport
-    transport.onMessage = (msg) => this.onMessage(msg)
-    transport.onExit = (why) => this.onExit(why)
+    transport.onMessage = (msg, origin) => { if (transport === this.transport) this.onMessage(msg, origin) }
+    transport.onExit = (why) => { if (transport === this.transport) this.onExit(why) }
     try {
       if (transport instanceof StdioTransport) transport.start()
-      else if (transport instanceof HttpTransport && this.cfg.transport === 'sse') void transport.start()
       else if (transport instanceof HttpTransport) void transport.start()
-    } catch (e) { this.set('error', String(e)); this.transport = null; return }
-    try {
-      const capabilities: Record<string, unknown> = { elicitation: { form: {}, url: {} }, roots: { listChanged: false } }
-      if (this.samplingCapable ? this.samplingCapable() : this.samplingHandler) capabilities.sampling = {}
+      const capabilities = { elicitation: { form: {}, url: {} }, roots: { listChanged: false }, sampling: {} }
       const init = await this.request('initialize', { protocolVersion: PROTOCOL, capabilities, clientInfo: { name: 'nimbus', version: '1.0.0' } }, 45000)
+      if (this.transport !== transport) return
+      this.hasTools = Boolean(init?.capabilities?.tools)
       this.serverProtocolVersion = init && typeof init.protocolVersion === 'string' ? init.protocolVersion : null
       if (transport instanceof HttpTransport && this.serverProtocolVersion) transport.setProtocolVersion(this.serverProtocolVersion)
       this.hasResources = Boolean(init && init.capabilities && init.capabilities.resources)
       this.hasPrompts = Boolean(init && init.capabilities && init.capabilities.prompts)
       this.notify('notifications/initialized')
-      await this.refreshTools()
-      if (this.hasPrompts) { try { await this.refreshPrompts() } catch { /* optional */ } }
-      if (!this.stopping) this.set('ready')
+      const results = await Promise.allSettled([this.refreshTools(), this.refreshPrompts()])
+      if (this.transport !== transport) return
+      if (results[0].status === 'rejected' && !this.hasPrompts && !this.hasResources) throw results[0].reason
+      this.backoff = 500
+      this.set('ready')
     } catch (e) {
-      if (this.stopping) return
+      if (this.transport !== transport) return
       const msg = (e instanceof Error ? e.message : String(e)) + (this.stderrTail() ? ' \u2014 ' + this.stderrTail().trim().split('\n').slice(-3).join(' | ') : '')
       this.killTransport()
       this.set('error', msg)
@@ -290,59 +316,87 @@ export class McpClient {
   }
 
   async refreshToolsNow(): Promise<number> { await this.refreshTools(); return this.rawTools.length }
-  private async refreshPrompts(): Promise<void> {
-    const all: RawPrompt[] = []
+  async pages(kind: 'tools' | 'prompts' | 'resources', owner?: McpManager): Promise<any[]> {
+    const all: any[] = []
+    const seen = new Set<string>()
+    const epoch = this.connection
     let cursor: string | undefined
-    for (let i = 0; i < 20; i++) {
-      const r = await this.request('prompts/list', cursor ? { cursor } : {}, 30000)
-      all.push(...((r && r.prompts) || []))
-      cursor = r && r.nextCursor
-      if (!cursor) break
-    }
-    this.rawPrompts = all
+    do {
+      const page = await this.request(kind + '/list', cursor ? { cursor } : {}, 30000, undefined, owner)
+      if (this.connection !== epoch) throw new Error('MCP connection changed')
+      if (!Array.isArray(page?.[kind])) throw new Error('Invalid MCP ' + kind + ' list')
+      all.push(...page[kind])
+      cursor = page.nextCursor
+      if (cursor) {
+        if (seen.has(cursor) || seen.size >= 999) throw new Error('Invalid MCP pagination')
+        seen.add(cursor)
+      }
+    } while (cursor)
+    return all
+  }
+  private async refreshPrompts(): Promise<void> {
+    if (!this.hasPrompts) return
+    const generation = ++this.generations.prompts
+    const all = await this.pages('prompts')
+    if (generation === this.generations.prompts) this.rawPrompts = all
   }
   private async refreshTools(): Promise<void> {
-    const all: RawTool[] = []
-    let cursor: string | undefined
-    for (let i = 0; i < 20; i++) {
-      const r = await this.request('tools/list', cursor ? { cursor } : {}, 30000)
-      all.push(...((r && r.tools) || []))
-      cursor = r && r.nextCursor
-      if (!cursor) break
+    if (!this.hasTools) return
+    const generation = ++this.generations.tools
+    const all = await this.pages('tools')
+    if (generation === this.generations.tools) {
+      this.rawTools = all
+      this.revision = ++revision
     }
-    this.rawTools = all
   }
 
-  private onMessage(msg: any): void {
-    if (msg && msg.method && msg.id != null) { void this.onServerRequest(msg); return }
+  private onMessage(msg: any, origin?: number): void {
+    const params = msg?.params
+    const meta = params?._meta
+    const related = origin ?? meta?.relatedRequestId ?? meta?.requestId ?? params?.relatedRequestId ?? params?.requestId ?? params?.progressToken ?? meta?.progressToken
+    const source = this.pending.get(related)
+    if (msg && msg.method && msg.id != null) { void this.onServerRequest(msg, source); return }
     if (msg && msg.id != null && (msg.result !== undefined || msg.error)) {
+      if (origin !== undefined && origin !== msg.id) return
       const p = this.pending.get(msg.id)
       if (!p) return
-      this.pending.delete(msg.id)
-      clearTimeout(p.timer)
-      if (msg.error) p.reject(new Error((msg.error && msg.error.message) || 'MCP error ' + (msg.error && msg.error.code)))
-      else p.resolve(msg.result)
+      if (msg.error) p.finish(new Error((msg.error && msg.error.message) || 'MCP error ' + (msg.error && msg.error.code)))
+      else p.finish(undefined, msg.result)
       return
     }
-    if (msg && msg.method) {
-      this.events.push({ server: this.cfg.name, method: msg.method, params: msg.params, at: Date.now() })
+    if (typeof msg?.method === 'string') {
+      const event = { server: this.cfg.name, method: msg.method, params: msg.params, at: Date.now() }
+      if (source?.owner) source.owner.recordEvent(this, event)
+      else if (related == null) this.events.push(event)
+      // Stale/unknown request IDs must never fall back to an unsolicited subscription.
+      if (source?.owner || related == null) {
+        for (const listener of this.listeners) listener(event, source?.owner)
+      }
       if (this.events.length > EVENT_BUFFER_MAX) this.events.splice(0, this.events.length - EVENT_BUFFER_MAX)
-      if (msg.method === 'notifications/tools/list_changed' && this.status === 'ready') void this.refreshTools().then(() => this.onChange()).catch(() => undefined)
-      if (msg.method === 'notifications/prompts/list_changed' && this.status === 'ready') void this.refreshPrompts().then(() => this.onChange()).catch(() => undefined)
+      if (msg.method === 'notifications/tools/list_changed') void this.refreshTools().then(() => this.onChange()).catch(() => undefined)
+      if (msg.method === 'notifications/prompts/list_changed') void this.refreshPrompts().then(() => this.onChange()).catch(() => undefined)
     }
   }
 
-  private async onServerRequest(msg: any): Promise<void> {
-    const reply = (obj: any): void => { try { this.transport?.send(obj) } catch { /* gone */ } }
+  private async onServerRequest(msg: any, source?: Pending): Promise<void> {
+    const transport = this.transport
+    const owner = source?.owner
+    const reply = (obj: any): void => {
+      if (this.transport !== transport) return
+      if (source?.signal.aborted) {
+        obj = { jsonrpc: '2.0', id: msg.id, error: { code: -32800, message: 'Originating request ended' } }
+      }
+      try { transport?.send(obj) } catch { /* gone */ }
+    }
     try {
       if (msg.method === 'ping') reply({ jsonrpc: '2.0', id: msg.id, result: {} })
       else if (msg.method === 'roots/list') reply({ jsonrpc: '2.0', id: msg.id, result: { roots: [] } })
       else if (msg.method === 'elicitation/create') {
-        const res = this.elicitationHandler ? await this.elicitationHandler(msg.params || {}) : { action: 'cancel' }
+        const res = owner?.elicitationHandler ? await owner.elicitationHandler(this.cfg.name, msg.params || {}, source?.signal) : { action: 'cancel' }
         reply({ jsonrpc: '2.0', id: msg.id, result: res })
       } else if (msg.method === 'sampling/createMessage') {
-        if (!this.samplingHandler) { reply({ jsonrpc: '2.0', id: msg.id, error: { code: -32601, message: 'Sampling is not available in this client' } }); return }
-        const out = await this.samplingHandler(msg.params || {})
+        if (!owner?.samplingHandler) { reply({ jsonrpc: '2.0', id: msg.id, error: { code: -32601, message: 'Sampling is not available in this client' } }); return }
+        const out = await owner.samplingHandler(this.cfg.name, msg.params || {}, source?.signal)
         reply({ jsonrpc: '2.0', id: msg.id, result: { model: out.model || 'nimbus', stopReason: 'endTurn', role: 'assistant', content: [{ type: 'text', text: out.text || '' }] } })
       } else reply({ jsonrpc: '2.0', id: msg.id, error: { code: -32601, message: 'Method not supported' } })
     } catch (e) {
@@ -352,49 +406,74 @@ export class McpClient {
 
   private notify(method: string, params?: unknown): void { try { this.transport?.send({ jsonrpc: '2.0', method, ...(params ? { params } : {}) }) } catch { /* gone */ } }
 
-  request(method: string, params: unknown, timeoutMs: number, signal?: AbortSignal): Promise<any> {
+  request(method: string, params: unknown, timeoutMs: number, signal?: AbortSignal, owner?: McpManager): Promise<any> {
     return new Promise((resolve, reject) => {
-      if (!this.transport) return reject(new Error('MCP server is not running'))
+      const transport = this.transport
+      if (!transport) return reject(new Error('MCP server is not running'))
+      if (owner) signal = signal ? AbortSignal.any([signal, owner.signal]) : owner.signal
+      if (signal?.aborted) return reject(new Error('aborted'))
       const id = this.nextId++
-      const timer = setTimeout(() => { this.pending.delete(id); reject(new Error('MCP request "' + method + '" timed out after ' + Math.round(timeoutMs / 1000) + 's')) }, timeoutMs)
-      this.pending.set(id, { resolve, reject, timer })
-      if (signal) {
-        const onAbort = (): void => {
-          const p = this.pending.get(id)
-          if (!p) return
-          this.pending.delete(id)
-          clearTimeout(p.timer)
-          this.notify('notifications/cancelled', { requestId: id, reason: 'aborted' })
-          reject(new Error('aborted'))
-        }
-        if (signal.aborted) onAbort()
-        else signal.addEventListener('abort', onAbort, { once: true })
+      const ac = new AbortController()
+      const finish = (error?: Error, result?: any): void => {
+        if (!this.pending.delete(id)) return
+        clearTimeout(timer)
+        signal?.removeEventListener('abort', onAbort)
+        ac.abort()
+        if (error) reject(error)
+        else resolve(result)
       }
-      try { this.transport.send({ jsonrpc: '2.0', id, method, params }) } catch (e) { this.pending.delete(id); clearTimeout(timer); reject(e instanceof Error ? e : new Error(String(e))) }
+      const onAbort = (): void => {
+        finish(new Error('aborted'))
+        this.notify('notifications/cancelled', { requestId: id, reason: 'aborted' })
+      }
+      const timer = setTimeout(() => finish(new Error('MCP request "' + method + '" timed out')), timeoutMs)
+      this.pending.set(id, { owner, finish, signal: ac.signal })
+      signal?.addEventListener('abort', onAbort, { once: true })
+      if (owner) params = { ...(params as object), _meta: { progressToken: id } }
+      try { transport.send({ jsonrpc: '2.0', id, method, params }, ac.signal) }
+      catch (e) { finish(e instanceof Error ? e : new Error(String(e))) }
     })
   }
 
   private onExit(why: string): void {
-    for (const [, p] of this.pending) { clearTimeout(p.timer); p.reject(new Error('MCP server ' + why)) }
-    this.pending.clear()
-    this.transport = null
-    if (this.stopping) { this.rawTools = []; this.set('stopped'); return }
-    this.rawTools = []
-    this.set('error', 'Server ' + why + (this.stderrTail() ? ': ' + this.stderrTail().trim().split('\n').slice(-2).join(' | ') : ''))
+    const tail = this.stderrTail()
+    const retry = this.transport instanceof HttpTransport
+    this.killTransport()
+    if (retry) {
+      this.reconnect = setTimeout(() => void this.start(), this.backoff)
+      this.reconnect.unref()
+      this.backoff = Math.min(this.backoff * 2, 30000)
+    }
+    this.set('error', 'Server ' + why + (tail ? ': ' + tail.trim().split('\n').slice(-2).join(' | ') : ''))
   }
 
-  private killTransport(): void { try { this.transport?.close() } catch { /* ignore */ } this.transport = null }
+  private killTransport(): void {
+    const transport = this.transport
+    this.transport = null
+    this.connection++
+    this.generations.tools++
+    this.generations.prompts++
+    this.revision = ++revision
+    this.rawTools = []
+    this.rawPrompts = []
+    this.hasTools = this.hasPrompts = this.hasResources = false
+    this.serverProtocolVersion = null
+    for (const p of this.pending.values()) p.finish(new Error('MCP server stopped'))
+    if (transport) {
+      transport.onMessage = transport.onExit = null
+      try { transport.close() } catch { /* gone */ }
+    }
+  }
   stop(): void {
-    this.stopping = true
+    clearTimeout(this.reconnect)
     this.killTransport()
-    if (this.status !== 'stopped') { this.rawTools = []; this.set('stopped') }
+    if (this.status !== 'stopped') this.set('stopped')
   }
 }
 
-
 // ---- built-in Google connectors (in-process MCP servers) ----
 export const GOOGLE_SERVER_IDS: Record<string, GoogleKind> = { 'google-gmail': 'gmail', 'google-calendar': 'calendar', 'google-sheets': 'sheets', 'google-docs': 'docs', 'google-drive': 'drive' }
-export function isGoogleServerId(id: string): boolean { return id in GOOGLE_SERVER_IDS }
+export function isGoogleServerId(id: string): boolean { return Object.hasOwn(GOOGLE_SERVER_IDS, id) }
 
 export interface GoogleProvider { store(): GoogleTokenStore; save(s: GoogleTokenStore): void; creds(): GoogleCreds; endpoints?: GoogleEndpoints }
 
@@ -466,14 +545,49 @@ async function dispatchGoogleTool(kind: GoogleKind, tool: string, args: Record<s
   throw new Error('Unknown Google tool: ' + tool)
 }
 // ------------------------------------------------------------------ manager
-interface TaskRecord extends McpTaskInfo { poller?: Promise<void> }
+interface TaskRecord extends McpTaskInfo {
+  client: McpClient
+  connection: number
+  remoteId: string
+  poller?: Promise<void>
+  current?: Promise<void>
+}
+type Exposed = ToolDef & McpToolBinding & { server: string; client: McpClient }
+function digest(...parts: string[]): string {
+  return createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 12)
+}
 
 export class McpManager implements McpHost {
   private clients = new Map<string, McpClient>()
   private taskRecords = new Map<string, TaskRecord>()
+  private lifetime = new AbortController()
+  private events = new WeakMap<McpClient, McpEventRecord[]>()
+  get signal(): AbortSignal { return this.lifetime.signal }
+
+  constructor(private parent?: McpManager, readonly runId?: string) {
+    if (parent) {
+      this.clients = parent.clients
+      this.onChange = parent.changed
+    }
+  }
+  forRun(runId: string): McpHost & { dispose(): void } {
+    return new McpManager(this.parent || this, runId)
+  }
+  dispose(): void {
+    this.lifetime.abort()
+    this.taskRecords.clear()
+    this.events = new WeakMap()
+    this.elicitationHandler = this.samplingHandler = this.onTaskNotice = undefined
+  }
+  recordEvent(client: McpClient, event: McpEventRecord): void {
+    const events = this.events.get(client) || []
+    events.push(event)
+    if (events.length > EVENT_BUFFER_MAX) events.shift()
+    this.events.set(client, events)
+  }
   onChange?: () => void
-  elicitationHandler?: McpHost['elicitationHandler']
-  samplingHandler?: McpHost['samplingHandler']
+  elicitationHandler?: (server: string, params: any, signal?: AbortSignal) => Promise<any>
+  samplingHandler?: (server: string, params: any, signal?: AbortSignal) => Promise<{ text: string; model: string }>
   onTaskNotice?: (message: string) => void
   googleProvider?: GoogleProvider | null
   /** Optional override for resolving nimbus:<connector> commands (defaults to resolveConnectorConfig). */
@@ -490,7 +604,7 @@ export class McpManager implements McpHost {
     for (const cfg of configs) {
       if (isGoogleServerId(cfg.id)) {
         let gc = this.clients.get(cfg.id)
-        if (!gc) { gc = new McpClient(cfg, this.changed); this.clients.set(cfg.id, gc) }
+        if (!gc || sig(gc.cfg) !== sig(cfg)) { gc?.stop(); gc = new McpClient(cfg, this.changed); this.clients.set(cfg.id, gc) }
         this.refreshGoogleClient(gc)
         continue
       }
@@ -498,21 +612,21 @@ export class McpManager implements McpHost {
       if (cur && sig(cur.cfg) === sig(cfg)) { if (cfg.enabled && (cur.status === 'error' || cur.status === 'stopped')) starting.push(cur.start()); continue }
       if (cur) cur.stop()
       const client = new McpClient(cfg, this.changed, this.connectorResolver)
-      client.elicitationHandler = (params) => this.elicitationHandler ? this.elicitationHandler(cfg.name, params) : Promise.resolve({ action: 'cancel' })
-      client.samplingHandler = (params) => this.samplingHandler ? this.samplingHandler(cfg.name, params) : Promise.reject(new Error('Sampling is not available in this client'))
-      client.samplingCapable = () => Boolean(this.samplingHandler)
       this.clients.set(cfg.id, client)
       if (cfg.enabled) starting.push(client.start())
     }
-    await Promise.race([Promise.allSettled(starting), new Promise((r) => setTimeout(r, 20000))])
-    return configs.map((c) => (this.clients.get(c.id) as McpClient).state)
+    const timeout = new AbortController()
+    try { await Promise.race([Promise.allSettled(starting), delay(20000, undefined, { signal: timeout.signal })]) }
+    finally { timeout.abort() }
+    return this.list()
   }
 
   private refreshGoogleClient(client: McpClient): void {
     const kind = GOOGLE_SERVER_IDS[client.cfg.id]
     const provider = this.googleProvider
     const tok = provider ? credentialOf(provider.store()) : undefined
-    const connected = Boolean(provider && tok && tok.refreshToken)
+    const connected = Boolean(client.cfg.enabled && provider && tok && tok.refreshToken)
+    if (connected !== (client.status === 'ready')) client.revision = ++revision
     client.rawTools = connected ? (GOOGLE_TOOL_DEFS[kind] as any) : []
     client.status = connected ? 'ready' : 'stopped'
     client.error = connected ? undefined : 'Not connected'
@@ -522,40 +636,66 @@ export class McpManager implements McpHost {
   stopAll(): void { for (const c of this.clients.values()) c.stop() }
 
   // ---- tools ----
-  private exposed(): Array<ToolDef & { server: string; serverId: string; tool: string; client: McpClient }> {
-    const out: Array<ToolDef & { server: string; serverId: string; tool: string; client: McpClient }> = []
+  private exposed(): Exposed[] {
+    const out: Exposed[] = []
+    const counts = new Map<string, number>()
     for (const c of this.clients.values()) {
-      if (c.status !== 'ready') continue
+      if (c.status !== 'ready' || c.cfg.enabled === false) continue
+      const seen = new Set<string>()
       for (const t of c.rawTools) {
-        out.push({ name: ('mcp__' + san(c.cfg.name) + '__' + san(t.name)).slice(0, 64), description: (t.description || t.name) + ' (MCP server: ' + c.cfg.name + ')', schema: t.inputSchema && typeof t.inputSchema === 'object' ? t.inputSchema : { type: 'object', properties: {} }, server: c.cfg.name, serverId: c.cfg.id, tool: t.name, client: c })
+        if (typeof t?.name !== 'string' || !t.name || seen.has(t.name)) continue
+        seen.add(t.name)
+        const name = 'mcp__' + san(c.cfg.name) + '__' + san(t.name)
+        counts.set(name, (counts.get(name) || 0) + 1)
+        out.push({
+          name, description: (t.description || t.name) + ' (MCP server: ' + c.cfg.name + ')',
+          schema: t.inputSchema && typeof t.inputSchema === 'object' ? t.inputSchema : { type: 'object', properties: {} },
+          server: c.cfg.name, serverId: c.cfg.id, tool: t.name, revision: c.revision, client: c
+        })
       }
+    }
+    // Reserve literal names first so even a raw name resembling a suffix cannot shadow another tool.
+    const used = new Set(counts.keys())
+    const conflicts = out.filter(t => t.name.length > 64 || counts.get(t.name)! > 1)
+    for (const t of conflicts.sort((a, b) => JSON.stringify([a.serverId, a.tool]).localeCompare(JSON.stringify([b.serverId, b.tool])))) {
+      const prefix = t.name.slice(0, 50)
+      let attempt = 0
+      do { t.name = prefix + '__' + digest(t.serverId, t.tool, String(attempt++)) } while (used.has(t.name))
+      used.add(t.name)
     }
     return out
   }
-  tools(): Array<ToolDef & { server: string; serverId: string; tool: string }> { return this.exposed().map(({ client: _c, ...rest }) => rest) }
+  tools(): Array<Omit<Exposed, 'client'>> { return this.exposed().map(({ client: _c, ...rest }) => rest) }
 
   private extractTaskId(result: any): string | null {
     if (!result || typeof result !== 'object') return null
     const meta = result._meta || {}
-    const v = meta.taskId || meta.relatedTaskId || result.taskId || (result.structuredContent && result.structuredContent.taskId)
+    const v = result.task?.taskId || meta.taskId || meta.relatedTaskId || result.taskId || (result.structuredContent && result.structuredContent.taskId)
     return typeof v === 'string' && v ? v : null
   }
 
-  async call(exposedName: string, args: Record<string, unknown>, signal: AbortSignal): Promise<{ text: string; isError: boolean }> {
+  async call(exposedName: string, args: Record<string, unknown>, signal: AbortSignal, binding?: McpToolBinding): Promise<{ text: string; isError: boolean }> {
+    if (signal.aborted || this.signal.aborted) return { text: 'MCP request aborted', isError: true }
     const t = this.exposed().find((x) => x.name === exposedName)
+    if (binding && (!t || t.serverId !== binding.serverId || t.tool !== binding.tool || (binding.revision !== undefined && t.revision !== binding.revision))) {
+      return { text: 'Stale MCP tool selection; refresh the catalog before retrying', isError: true }
+    }
     if (!t) return { text: 'MCP tool ' + exposedName + ' is not available (server stopped?)', isError: true }
     if (isGoogleServerId(t.client.cfg.id)) {
       try {
-        if (!this.googleProvider) return { text: 'Google connector is not configured', isError: true }
-        const result = await dispatchGoogleTool(GOOGLE_SERVER_IDS[t.client.cfg.id], t.tool, args || {}, this.googleProvider)
+        const provider = (this.parent || this).googleProvider
+        if (!provider) return { text: 'Google connector is not configured', isError: true }
+        const result = await dispatchGoogleTool(GOOGLE_SERVER_IDS[t.client.cfg.id], t.tool, args || {}, provider)
         return { text: typeof result === 'string' ? result : JSON.stringify(result, null, 1), isError: false }
       } catch (e) { return { text: 'Google tool failed: ' + (e instanceof Error ? e.message : String(e)), isError: true } }
     }
     try {
-      const r = await t.client.request('tools/call', { name: t.tool, arguments: args || {} }, 300000, signal)
-      const taskId = this.extractTaskId(r)
-      if (taskId) {
-        this.registerTask(t.client, taskId)
+      const connection = t.client.connection
+      const r = await t.client.request('tools/call', { name: t.tool, arguments: args || {} }, 300000, signal, this)
+      if (connection !== t.client.connection || this.signal.aborted || signal.aborted) throw new Error('MCP call cancelled')
+      const remoteId = this.extractTaskId(r)
+      if (remoteId) {
+        const { taskId } = this.registerTask(t.client, remoteId)
         void this.pollTask(taskId)
         return { text: contentToText(r) + '\n[Async MCP task ' + taskId + ' started on ' + t.server + '; use McpTaskCheck / McpTaskResumePolling for its result.]', isError: Boolean(r && r.isError) }
       }
@@ -564,33 +704,53 @@ export class McpManager implements McpHost {
   }
 
   // ---- async tasks ----
-  private registerTask(client: McpClient, taskId: string): TaskRecord {
-    let rec = this.taskRecords.get(taskId)
-    if (!rec) { rec = { taskId, server: client.cfg.name, status: 'working' }; this.taskRecords.set(taskId, rec) }
+  private registerTask(client: McpClient, remoteId: string): TaskRecord {
+    for (const rec of this.taskRecords.values()) {
+      if (rec.remoteId === remoteId && rec.client === client && rec.connection === client.connection) return rec
+    }
+    const taskId = 'mcp-task-' + randomUUID()
+    const rec = { taskId, remoteId, server: client.cfg.name, client, connection: client.connection, status: 'working' }
+    this.taskRecords.set(taskId, rec)
     return rec
   }
-  private clientForTask(rec: TaskRecord): McpClient | undefined {
-    return Array.from(this.clients.values()).find((c) => c.cfg.name === rec.server)
+  private async pollOnce(rec: TaskRecord, signal = this.signal): Promise<McpTaskInfo> {
+    if (signal.aborted) return this.taskShowQuestion(rec.taskId)
+    if (!rec.current && !['completed', 'failed', 'cancelled'].includes(rec.status)) {
+      rec.current = this.updateTask(rec).finally(() => { rec.current = undefined })
+    }
+    const current = rec.current
+    if (current && !signal.aborted) {
+      // The run owns this poll and any question it opened. A child only owns its wait.
+      let detach!: () => void
+      const cancelled = new Promise<void>(resolve => {
+        detach = () => resolve()
+        signal.addEventListener('abort', detach, { once: true })
+      })
+      try { await Promise.race([current, cancelled]) }
+      finally { signal.removeEventListener('abort', detach) }
+    }
+    return this.taskShowQuestion(rec.taskId)
   }
-  private async pollOnce(rec: TaskRecord): Promise<McpTaskInfo> {
-    const client = this.clientForTask(rec)
-    if (!client) { rec.status = 'failed'; rec.result = 'MCP server is no longer connected'; return rec }
+  private async updateTask(rec: TaskRecord): Promise<void> {
+    const { client, remoteId: taskId } = rec
+    const send = (method: string, params: object): Promise<any> => {
+      if (this.clients.get(client.cfg.id) !== client || rec.connection !== client.connection || this.signal.aborted) {
+        throw new Error('MCP server is no longer connected')
+      }
+      return client.request(method, params, 30000, undefined, this)
+    }
     try {
-      const r = await client.request('tasks/get', { taskId: rec.taskId }, 30000)
-      if (r && typeof r.status === 'string') rec.status = r.status
-      if (r && r.elicitation) rec.elicitation = r.elicitation
+      const r = await send('tasks/get', { taskId })
+      if (typeof r?.status === 'string') rec.status = r.status
+      if (r?.elicitation) rec.elicitation = r.elicitation
       if (rec.status === 'input-required' && rec.elicitation && this.elicitationHandler) {
-        const answer = await this.elicitationHandler(rec.server, rec.elicitation).catch(() => ({ action: 'cancel' }))
-        try { await client.request('tasks/respond', { taskId: rec.taskId, result: answer }, 30000) } catch { /* best effort */ }
+        const answer = await this.elicitationHandler(rec.server, rec.elicitation, this.signal).catch(() => ({ action: 'cancel' }))
+        await send('tasks/respond', { taskId, result: answer })
         rec.elicitation = undefined
       }
-      if (rec.status === 'completed' && !rec.result) {
-        const res = await client.request('tasks/result', { taskId: rec.taskId }, 30000)
-        rec.result = contentToText(res)
-      }
-      if (rec.status === 'failed' && r && r.error) rec.result = String(r.error.message || r.error)
+      if (rec.status === 'completed') rec.result = contentToText(await send('tasks/result', { taskId }))
+      if (rec.status === 'failed' && r?.error) rec.result = String(r.error.message || r.error)
     } catch (e) { rec.status = 'failed'; rec.result = e instanceof Error ? e.message : String(e) }
-    return rec
   }
   private async pollTask(taskId: string): Promise<void> {
     const rec = this.taskRecords.get(taskId)
@@ -599,27 +759,30 @@ export class McpManager implements McpHost {
       const deadline = Date.now() + 10 * 60 * 1000
       while (Date.now() < deadline) {
         const info = await this.pollOnce(rec)
+        if (this.signal.aborted) return
         if (['completed', 'failed', 'cancelled'].includes(info.status)) { this.onTaskNotice?.('MCP task ' + taskId + ' on ' + rec.server + ' ' + info.status); return }
-        await new Promise((r) => setTimeout(r, 2000))
+        await delay(2000, undefined, { signal: this.signal })
       }
       this.onTaskNotice?.('MCP task ' + taskId + ' on ' + rec.server + ' still running after 10 minutes')
     })()
     await rec.poller.catch(() => undefined)
   }
-  async taskCheck(taskId: string): Promise<McpTaskInfo> {
+  async taskCheck(taskId: string, signal?: AbortSignal): Promise<McpTaskInfo> {
     const rec = this.taskRecords.get(taskId)
     if (!rec) return { taskId, server: '', status: 'unknown', result: 'Unknown task ' + taskId + ' (not started by this session)' }
-    return this.pollOnce(rec)
+    return this.pollOnce(rec, signal ? AbortSignal.any([signal, this.signal]) : this.signal)
   }
   async taskResumePolling(taskId: string, signal: AbortSignal): Promise<McpTaskInfo> {
     const rec = this.taskRecords.get(taskId)
     if (!rec) return { taskId, server: '', status: 'unknown', result: 'Unknown task ' + taskId }
+    signal = AbortSignal.any([signal, this.signal])
     while (!signal.aborted) {
-      const info = await this.pollOnce(rec)
+      const info = await this.pollOnce(rec, signal)
+      if (signal.aborted) break
       if (['completed', 'failed', 'cancelled'].includes(info.status)) return info
-      await new Promise((r) => setTimeout(r, 1000))
+      await delay(1000, undefined, { signal }).catch(() => undefined)
     }
-    return rec
+    return this.taskShowQuestion(taskId)
   }
   taskShowQuestion(taskId: string): McpTaskInfo {
     const rec = this.taskRecords.get(taskId)
@@ -638,7 +801,7 @@ export class McpManager implements McpHost {
     for (;;) {
       const cs = this.matchingClients(servers)
       const settled = cs.length > 0 && cs.every((c) => c.status === 'ready' || c.status === 'error' || c.status === 'stopped')
-      if (settled || Date.now() >= deadline || (signal && signal.aborted)) {
+      if (settled || this.signal.aborted || Date.now() >= deadline || (signal && signal.aborted)) {
         return cs.map((c) => ({ name: c.cfg.name, status: c.status, error: c.error }))
       }
       await new Promise((r) => setTimeout(r, 250))
@@ -657,38 +820,60 @@ export class McpManager implements McpHost {
   // ---- events ----
   eventsFor(server?: string): McpEventRecord[] {
     const out: McpEventRecord[] = []
-    for (const c of this.matchingClients(server ? [server] : undefined)) out.push(...c.events)
+    if (this.signal.aborted) return out
+    for (const c of this.matchingClients(server ? [server] : undefined)) {
+      out.push(...(this.events.get(c) || []))
+      if (this.parent) out.push(...c.events.filter(e => CATALOG_EVENTS.has(e.method)).map(metadataOnly))
+      else out.push(...c.events)
+    }
     return out.sort((a, b) => a.at - b.at)
   }
   async waitForEvent(match: { server?: string; event?: string }, timeoutMs: number, signal: AbortSignal): Promise<McpEventRecord | null> {
-    const started = Date.now()
-    const deadline = started + Math.max(0, timeoutMs)
-    const matches = (e: McpEventRecord): boolean => {
-      if (match.server && e.server !== match.server && !this.matchingClients([match.server]).some((c) => c.cfg.name === e.server)) return false
-      if (match.event && e.method !== match.event && !e.method.includes(match.event)) return false
-      return true
-    }
-    for (;;) {
-      const hit = this.eventsFor(match.server).filter((e) => e.at >= started && matches(e))[0]
-      if (hit) return hit
-      if (Date.now() >= deadline || signal.aborted) return null
-      await new Promise((r) => setTimeout(r, 100))
-    }
+    signal = AbortSignal.any([signal, this.signal])
+    if (signal.aborted || timeoutMs <= 0) return null
+    const clients = this.matchingClients(match.server ? [match.server] : undefined)
+    if (!clients.length) return null
+    const explicit = Boolean(match.server && match.event && clients.length === 1)
+    return new Promise(resolve => {
+      const finish = (event: McpEventRecord | null): void => {
+        clearTimeout(timer)
+        signal.removeEventListener('abort', cancel)
+        for (const unsubscribe of subscriptions) unsubscribe()
+        resolve(event)
+      }
+      const cancel = (): void => finish(null)
+      const timer = setTimeout(cancel, timeoutMs)
+      signal.addEventListener('abort', cancel, { once: true })
+      const subscriptions = clients.map(client => client.subscribe((event, owner) => {
+        if (match.event && !event.method.includes(match.event)) return
+        if (owner) {
+          if (owner === this) finish(event)
+          return
+        }
+        // Only catalog changes are public by default. Other unowned events require
+        // a live, unambiguous server + exact method opt-in. Never expose their payload.
+        if (!this.parent) finish(event)
+        else if (CATALOG_EVENTS.has(event.method) || (explicit && event.method === match.event)) {
+          finish(metadataOnly(event))
+        }
+      }))
+    })
   }
 
   // ---- prompts ----
-  listPrompts(): Array<{ server: string; name: string; description?: string; arguments?: Array<{ name: string; description?: string; required?: boolean }> }> {
-    const out: Array<{ server: string; name: string; description?: string; arguments?: Array<{ name: string; description?: string; required?: boolean }> }> = []
+  listPrompts(): Array<RawPrompt & { server: string; serverId: string }> {
+    const out: Array<RawPrompt & { server: string; serverId: string }> = []
     for (const c of this.clients.values()) {
       if (c.status !== 'ready' || !c.hasPrompts) continue
-      for (const p of c.rawPrompts) out.push({ server: c.cfg.name, name: p.name, description: p.description, arguments: p.arguments })
+      for (const p of c.rawPrompts) out.push({ server: c.cfg.name, serverId: c.cfg.id, name: p.name, description: p.description, arguments: p.arguments })
     }
     return out
   }
-  async getPrompt(server: string, prompt: string, args: Record<string, string>): Promise<string> {
-    const c = Array.from(this.clients.values()).find((x) => x.status === 'ready' && (x.cfg.name === server || x.cfg.id === server))
-    if (!c) throw new Error('No connected MCP server "' + server + '" with prompts')
-    const r = await c.request('prompts/get', { name: prompt, arguments: args || {} }, 30000)
+  async getPrompt(server: string, prompt: string, args: Record<string, string>, serverId?: string): Promise<string> {
+    const matches = this.matchingClients([server]).filter(c => c.status === 'ready' && c.hasPrompts &&
+      (serverId === undefined || c.cfg.id === serverId) && c.rawPrompts.some(p => p.name === prompt))
+    if (matches.length !== 1) throw new Error('Unavailable or ambiguous MCP prompt on "' + server + '"')
+    const r = await matches[0].request('prompts/get', { name: prompt, arguments: args || {} }, 30000, undefined, this)
     const parts: string[] = []
     for (const msg of (r && r.messages) || []) {
       const content = msg.content || {}
@@ -700,6 +885,7 @@ export class McpManager implements McpHost {
   }
 
   // ---- resources ----
+  hasResources(): boolean { return this.resourceClients().length > 0 }
   private resourceClients(server?: string): McpClient[] {
     return Array.from(this.clients.values()).filter((c) => c.status === 'ready' && c.hasResources && (!server || c.cfg.name === server || c.cfg.id === server))
   }
@@ -707,8 +893,7 @@ export class McpManager implements McpHost {
     const out: Array<{ server: string; uri: string; name?: string; description?: string; mimeType?: string }> = []
     for (const c of this.resourceClients(server)) {
       try {
-        const r = await c.request('resources/list', {}, 20000)
-        for (const x of (r && r.resources) || []) out.push({ server: c.cfg.name, uri: x.uri, name: x.name, description: x.description, mimeType: x.mimeType })
+        for (const x of await c.pages('resources', this)) out.push({ server: c.cfg.name, uri: x.uri, name: x.name, description: x.description, mimeType: x.mimeType })
       } catch { /* server without resources */ }
     }
     return out
@@ -719,7 +904,7 @@ export class McpManager implements McpHost {
     let lastErr: unknown = null
     for (const c of candidates) {
       try {
-        const r = await c.request('resources/read', { uri }, 30000)
+        const r = await c.request('resources/read', { uri }, 30000, undefined, this)
         return ((r && r.contents) || []).map((x: any) => (typeof x.text === 'string' ? x.text : '[binary ' + (x.mimeType || 'data') + ' resource]')).join('\n')
       } catch (e) { lastErr = e }
     }

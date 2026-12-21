@@ -99,7 +99,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   // ---- slash menu ----
   const allCmds = useMemo(() => {
     const names = new Set(p.commands.map((c) => c.name.toLowerCase()))
-    const skillCmds: SlashCommand[] = p.skills.filter((s) => s.enabled && !names.has(s.name.toLowerCase())).map((s) => ({ name: s.name, description: s.description || tr('code.composer.runSkill'), arg: tr('code.composer.arguments'), skill: true, run: () => undefined }))
+    const skillCmds: SlashCommand[] = p.skills.filter((s) => s.enabled && s.userInvocable !== false && !names.has(s.name.toLowerCase())).map((s) => ({ name: s.name, description: s.description || tr('code.composer.runSkill'), arg: tr('code.composer.arguments'), skill: true, run: () => undefined }))
     return [...p.commands, ...skillCmds]
   }, [p.commands, p.skills, tr])
   const q = slashQuery(text)
@@ -250,7 +250,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     {
       id: 'plugins', label: tr('code.composer.plugins'), icon: <Plug size={15} />,
       submenu: [
-        ...p.skills.filter((s) => s.enabled).slice(0, 12).map((s) => ({ id: 'sk-' + s.id, label: '/' + s.name, description: s.description ? s.description.slice(0, 80) : undefined, icon: <Sparkles size={14} />, onSelect: () => { setText('/' + s.name + ' '); setTimeout(() => ta.current?.focus(), 0) } })),
+        ...p.skills.filter((s) => s.enabled && s.userInvocable !== false).slice(0, 12).map((s) => ({ id: 'sk-' + s.id, label: '/' + s.name, description: s.description ? s.description.slice(0, 80) : undefined, icon: <Sparkles size={14} />, onSelect: () => { setText('/' + s.name + ' '); setTimeout(() => ta.current?.focus(), 0) } })),
         { id: 'plug-manage', label: tr('code.composer.managePlugins'), onSelect: () => p.onOpenSettings('plugins') }
       ]
     }

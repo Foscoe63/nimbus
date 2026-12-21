@@ -3,6 +3,7 @@
 //   <root>/<plugin>/manifest.json                   (Nimbus-native layout)
 // Plugin contents: skills/<skill>/SKILL.md, agents/*.md, .mcp.json, hooks/hooks.json.
 import fs from 'fs'
+import { byRevision, directoryEntries } from './skillRevision'
 import path from 'path'
 import { createHash } from 'crypto'
 import type { HookConfig, McpServerConfig, PluginInfo } from '../../shared/types'
@@ -34,10 +35,15 @@ export function slugifyPluginName(name: string): string {
   return s || 'plugin'
 }
 
+const manifestByRevision = byRevision(readJson)
+function manifestAt(file: string): Record<string, any> | null {
+  try { return manifestByRevision(file) } catch { return null }
+}
+
 function isPluginRootDir(dir: string): { manifest: Record<string, any>; manifestFile: string } | null {
-  const pm = readJson(path.join(dir, '.claude-plugin', 'plugin.json'))
+  const pm = manifestAt(path.join(dir, '.claude-plugin', 'plugin.json'))
   if (pm) return { manifest: pm, manifestFile: path.join(dir, '.claude-plugin', 'plugin.json') }
-  const mm = readJson(path.join(dir, 'manifest.json'))
+  const mm = manifestAt(path.join(dir, 'manifest.json'))
   if (mm) return { manifest: mm, manifestFile: path.join(dir, 'manifest.json') }
   return null
 }
@@ -68,7 +74,7 @@ function walkForPlugins(root: string, rootKind: 'claude' | 'nimbus', dir: string
   }
   if (depth >= MAX_DEPTH) return
   let entries: fs.Dirent[] = []
-  try { entries = fs.readdirSync(dir, { withFileTypes: true }) } catch { return }
+  try { entries = directoryEntries(dir) } catch { return }
   for (const e of entries) {
     if (!e.isDirectory() || SKIP_DIRS.has(e.name) || ['skills', 'agents', 'hooks', '.claude-plugin', 'commands'].includes(e.name)) continue
     walkForPlugins(root, rootKind, path.join(dir, e.name), depth + 1, out, seenPaths, usedIds)
@@ -95,19 +101,26 @@ export function discoverPluginDirs(searchDirs: string[]): PluginDir[] {
   return out
 }
 
-export function countPluginSkills(pluginDir: string): number {
-  let n = 0
-  if (fs.existsSync(path.join(pluginDir, 'SKILL.md'))) n++
-  const skillsDir = path.join(pluginDir, 'skills')
-  let entries: fs.Dirent[] = []
-  try { entries = fs.readdirSync(skillsDir, { withFileTypes: true }) } catch { return n }
+/** Include single-skill plugins, flat Markdown skills and conventional skill folders. */
+export function pluginSkillFiles(pluginDir: string): string[] {
+  const files: string[] = []
+  const add = (file: string): void => {
+    try { if (fs.statSync(file).isFile()) files.push(file) } catch { /* missing */ }
+  }
+  add(path.join(pluginDir, 'SKILL.md'))
+  const dir = path.join(pluginDir, 'skills')
+  let entries: fs.Dirent[]
+  try { entries = directoryEntries(dir) } catch { return files }
   for (const e of entries) {
     if (e.name.startsWith('.')) continue
-    const p = path.join(skillsDir, e.name)
-    if (e.isDirectory() && fs.existsSync(path.join(p, 'SKILL.md'))) n++
-    else if (e.isFile() && e.name.toLowerCase().endsWith('.md')) n++
+    if (e.isDirectory() || e.isSymbolicLink()) add(path.join(dir, e.name, 'SKILL.md'))
+    else if (e.isFile() && /\.md$/i.test(e.name)) files.push(path.join(dir, e.name))
   }
-  return n
+  return files
+}
+
+export function countPluginSkills(pluginDir: string): number {
+  return pluginSkillFiles(pluginDir).length
 }
 
 export function countPluginAgents(pluginDir: string): number {

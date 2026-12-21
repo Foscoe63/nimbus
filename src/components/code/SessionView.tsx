@@ -14,7 +14,8 @@ import { Transcript } from './Transcript'
 import { SubagentStrip } from './SubagentStrip'
 import type { ViewLevel } from './ToolLine'
 import {
-  addNote, applyCowork, compactSession, replaceMessages, effectiveMessages, recoverInterrupted, removeQueued, retryLast, sendMessage, sendQueuedNow,
+  addNote, applyCowork, compactSession, dismissInterrupted, replaceMessages, effectiveMessages, recoverInterrupted, removeQueued,
+  resumeInterrupted, retryLast, sendMessage, sendQueuedNow,
   setPlanMode, stopRun, stopTask, useLive
 } from './useAgentRun'
 import { afterLastClear, FEEDBACK_URL, clip, contextBreakdown, copyText, isSshCwd, sessionEnv, transcriptToMarkdown } from './util'
@@ -283,6 +284,18 @@ export function SessionView(p: SessionViewProps) {
 
       <div className="cd-composer-dock is-session">
         <div className="cd-dock-inner">
+          {live.recoveryAvailable && !live.running && !live.prepping && !sideBusy && (
+            <div className="cd-cowork-banner" role="status" style={{ flexWrap: 'wrap' }}>
+              <div style={{ flex: '1 1 280px' }}>
+                {live.recoveryCount > 0 && <strong style={{ display: 'block' }}>{tr('code.session.interruptedActions', { count: live.recoveryCount })}</strong>}
+                {tr('code.session.recoveryInfo')}
+              </div>
+              <div style={{ display: 'flex', gap: 6, marginInlineStart: 'auto' }}>
+                <Button size="sm" variant="ghost" onClick={() => void dismissInterrupted(sess)}>{tr('code.session.dismiss')}</Button>
+                <Button size="sm" variant="primary" onClick={() => void resumeInterrupted(sess)}>{tr('code.session.continue')}</Button>
+              </div>
+            </div>
+          )}
           {session.sandboxed && !session.coworkApplied && (
             <div className="cd-cowork-banner" role="status">
               <span>{tr('code.session.coworkBanner')}</span>

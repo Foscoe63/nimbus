@@ -1,14 +1,14 @@
 // The agent loop: assistant turn -> tool calls -> tool results -> next turn. Used for the main agent and every subagent.
 import type { PermissionRequest, ToolCall, ToolStatus } from '../../shared/types'
 import type { AgentInstance } from './instance'
-import { collectTools, STATIC_TOOLS, type ToolSet } from './tools'
+import { collectTools, dispatchPolicies, mcpPolicy, textToolAgents, STATIC_TOOLS, type ToolSet } from './tools'
 import { modsBridge } from '../mods/bridge'
 import { streamAnthropicTurn, streamOpenAITurn } from './llm'
 import { buildSystemPrompt } from './prompt'
 import { isAnthropic, providerBase } from './oneshot'
 import { isMlxBaseURL, resolveMlxTarget } from '../services/mlx'
 import { maybeCompact, estimateTokens } from './compact'
-import { stuckFor } from './stuck'
+import { stableStringify, stuckFor } from './stuck'
 import { findInstructionFile } from './projectMemory'
 import path from 'path'
 import fsNode from 'fs'
@@ -18,7 +18,8 @@ import { truncateMiddle, MAX_RESULT_CHARS } from './tools/util'
 import { fireHooks, hookPayloadBase, runHooks } from './hooks'
 import { classifierBlocked } from './permissions'
 import { oneShot } from './oneshot'
-import type { TurnResult } from './types'
+import type { LoopMessage, TurnResult } from './types'
+import { repairCalls } from './repairCalls'
 
 export interface LoopResult {
   reason: 'stop' | 'aborted' | 'error' | 'max_steps'
@@ -88,8 +89,8 @@ export class TextGate {
   }
 }
 
-export function parseTextToolCalls(text: string, names: Set<string>): { calls: Array<{ id: string; name: string; input: Record<string, unknown> }>; rest: string } | null {
-  const calls: Array<{ id: string; name: string; input: Record<string, unknown> }> = []
+export function parseTextToolCalls(text: string, names: Set<string>): { calls: TurnResult['toolCalls']; rest: string } | null {
+  const calls: TurnResult['toolCalls'] = []
   const lower = new Map(Array.from(names).map((n) => [n.toLowerCase(), n]))
   const take = (obj: any): boolean => {
     if (!obj || typeof obj !== 'object') return false
@@ -99,8 +100,11 @@ export function parseTextToolCalls(text: string, names: Set<string>): { calls: A
     if (typeof name !== 'string') return false
     const real = lower.get(name.toLowerCase())
     if (!real) return false
-    if (typeof args === 'string') { try { args = JSON.parse(args) } catch { args = {} } }
-    calls.push({ id: rid(), name: real, input: args && typeof args === 'object' && !Array.isArray(args) ? args : {} })
+    if (args === undefined) args = {}
+    if (typeof args === 'string') { try { args = JSON.parse(args) } catch { /* report below */ } }
+    if (!args || typeof args !== 'object' || Array.isArray(args)) {
+      calls.push({ id: rid(), name: real, input: {}, parseError: 'Expected JSON object: ' + String(args).slice(0, 200) })
+    } else calls.push({ id: rid(), name: real, input: args })
     return true
   }
   let rest = text
@@ -124,8 +128,12 @@ export function parseTextToolCalls(text: string, names: Set<string>): { calls: A
 }
 
 // ---------------------------------------------------------------- one provider turn
-async function streamTurn(inst: AgentInstance, set: ToolSet): Promise<{ turn: TurnResult; text: string; calls: TurnResult['toolCalls'] }> {
+async function streamTurn(inst: AgentInstance, set: ToolSet, repairHistory?: LoopMessage[]): Promise<{ turn: TurnResult; text: string; calls: TurnResult['toolCalls'] }> {
   const system = buildSystemPrompt(inst)
+  const messages = repairHistory ?? inst.messages
+  const budget = inst.budget
+  const estimatedInput = budget ? estimateTokens(system, messages) + Math.ceil(JSON.stringify(set.defs).length / 4) : 0
+  budget?.check(estimatedInput)
   // Idle watchdog: a provider stream that sends nothing for 120s is dead —
   // abort with a clear error instead of hanging the run forever.
   const ac = new AbortController()
@@ -137,21 +145,32 @@ async function streamTurn(inst: AgentInstance, set: ToolSet): Promise<{ turn: Tu
     if (idleTimer) clearTimeout(idleTimer)
     idleTimer = setTimeout(() => ac.abort(new Error('Provider stream timed out after 120s without sending any data. Check your connection or provider status, then retry.')), 120000)
   }
-  const gate = new TextGate(set.tools.length > 0, (s) => inst.emit({ type: 'text', content: s }))
+  const started = new Map<string, string>()
+  const used = new Set(inst.messages.flatMap((m) => m.toolCalls?.map((c) => c.id) ?? []))
+  const gate = new TextGate(set.tools.length > 0, (s) => !repairHistory && inst.emit({ type: 'text', content: s }))
   const handlers = {
     onText: (s: string) => { armIdle(); gate.push(s) },
-    onThinking: (s: string) => { armIdle(); inst.emit({ type: 'thinking', content: s }) },
-    onRetry: (message: string) => { armIdle(); inst.emit({ type: 'notice', level: 'warn', message }) },
+    onThinking: (s: string) => { armIdle(); if (!repairHistory) inst.emit({ type: 'thinking', content: s }) },
+    onRetry: (message: string) => {
+      // The transport has no usage record for failed attempts. Never silently
+      // replenish a budget by retrying an unmetered request.
+      budget?.stop('usage unknown after provider failure; automatic retry blocked.')
+      armIdle()
+      inst.emit({ type: 'notice', level: 'warn', message })
+    },
     onWait: () => armIdle(),
-    onToolStart: (id: string, name: string) =>
+    onToolStart: (id: string, name: string) => {
+      if (repairHistory || used.has(id) || started.has(id)) return
+      started.set(id, name)
       inst.emitCall({ id, name, input: {}, status: 'pending', startedAt: Date.now() })
+    }
   }
   const params = {
     baseURL: providerBase(inst.providerId, inst.baseURL),
     apiKey: inst.apiKey,
     model: inst.model,
     system,
-    messages: inst.messages,
+    messages,
     sessionId: inst.ctx.req.runId,
     tools: set.defs,
     effort: inst.effort,
@@ -167,6 +186,10 @@ async function streamTurn(inst: AgentInstance, set: ToolSet): Promise<{ turn: Tu
     }
     armIdle()
     turn = isAnthropic(inst.providerId) ? await streamAnthropicTurn(params, handlers) : await streamOpenAITurn(params, handlers)
+  } catch (e) {
+    if (budget) budget.blocked ??= 'Agent incomplete: provider stream interrupted; usage unknown.'
+    for (const [id, name] of started) inst.emitCall({ id, name, input: {}, status: 'error', output: 'Provider stream interrupted' })
+    throw e
   } finally {
     if (idleTimer) clearTimeout(idleTimer)
     inst.signal.removeEventListener('abort', onOuterAbort)
@@ -176,13 +199,46 @@ async function streamTurn(inst: AgentInstance, set: ToolSet): Promise<{ turn: Tu
   if (!calls.length && gate.holding) {
     const parsed = parseTextToolCalls(text, new Set(set.tools.map((t) => t.name)))
     if (parsed) {
+      textToolAgents.add(inst)
       calls = parsed.calls
       text = parsed.rest
       gate.discard()
     } else gate.flush()
   } else gate.flush()
-  if (!turn.usage) {
-    turn.usage = { inputTokens: estimateTokens(system, inst.messages), outputTokens: Math.ceil((text.length + JSON.stringify(calls).length) / 4) }
+  const estimated = !turn.usage || (!turn.usage.outputTokens && Boolean(text || turn.thinking || calls.length))
+  if (!turn.usage || (budget && estimated)) {
+    const thinking = budget ? turn.thinking || '' : ''
+    turn.usage = {
+      ...turn.usage,
+      inputTokens: turn.usage?.inputTokens ?? (estimatedInput || estimateTokens(system, messages)),
+      outputTokens: Math.ceil((text.length + thinking.length + JSON.stringify(calls).length) / 4)
+    }
+  }
+  const u = turn.usage
+  inst.usage.inputTokens += u.inputTokens
+  inst.usage.outputTokens += u.outputTokens
+  inst.lastInputTokens = u.inputTokens
+  inst.emit({ type: 'usage', ...u })
+  if (budget) {
+    try { budget.charge(u.inputTokens, u.outputTokens, estimated) } catch (e) {
+      for (const [id, name] of started) inst.emitCall({ id, name, input: {}, status: 'error', output: String(e) })
+      throw e
+    }
+  }
+  if (!repairHistory) {
+    const originals = new Map<string, typeof calls[number]>()
+    calls = calls.filter((c) => {
+      const original = originals.get(c.id)
+      if (!original && c.id) originals.set(c.id, c)
+      return !original || original.name !== c.name || original.parseError !== c.parseError ||
+        stableStringify(original.input) !== stableStringify(c.input)
+    })
+    for (const c of calls) {
+      started.delete(c.id)
+      if (!c.id || used.has(c.id)) c.id = rid()
+      used.add(c.id)
+    }
+    for (const [id, name] of started) inst.emitCall({ id, name, input: {}, status: 'error', output: 'Incomplete tool call' })
   }
   return { turn, text, calls }
 }
@@ -239,9 +295,22 @@ async function execTool(inst: AgentInstance, set: ToolSet, c: { id: string; name
     if (exists) return finish('error', c.name + ' is not available to you right now (disabled in Settings, or not permitted for this agent).')
     return finish('error', 'Unknown tool "' + c.name + '". Available tools: ' + set.tools.map((t) => t.name).join(', '))
   }
+  // The tool set is a snapshot from before the turn. A sibling call or the
+  // root can enter plan mode while hooks, approvals or mods are awaiting.
+  const planDenial = (input: Record<string, unknown>): string | undefined => {
+    if (!(inst.planMode || ctx.root?.planMode || inst.parent?.planMode)) return
+    if (!tool.readOnly) return 'Plan mode is on: ' + tool.name + ' is no longer allowed.'
+    if (tool.name === 'Bash') {
+      const violation = readOnlyBashViolation(String(input.command || ''))
+      if (violation) return 'Plan mode is on: ' + violation
+    }
+  }
+  const denied = planDenial(c.input)
+  if (denied) return finish('denied', denied)
   if (c.parseError) return finish('error', 'Invalid arguments for ' + c.name + ': ' + c.parseError)
   if (inst.signal.aborted) return finish('error', 'Aborted')
-  const isModToolCall = modsBridge.isModTool(tool.name)
+  const selection = mcpPolicy(inst, tool)
+  const isModToolCall = !selection && modsBridge.isModTool(tool.name)
 
   // PreToolUse hooks (can deny or rewrite input)
   if (!isModToolCall) {
@@ -266,7 +335,7 @@ async function execTool(inst: AgentInstance, set: ToolSet, c: { id: string; name
     const v = readOnlyBashViolation(String(c.input.command || ''))
     if (v) return finish('error', 'Rejected: ' + v + '. This agent is read-only.')
   } else {
-    const verdict = inst.policy.evaluate(tool.name, c.input)
+    const verdict = inst.policy.evaluate(tool.name, c.input, selection)
     if (verdict.decision === 'deny') return finish('denied', verdict.reason)
     if (verdict.decision === 'ask') {
       call.status = 'awaiting'
@@ -282,7 +351,7 @@ async function execTool(inst: AgentInstance, set: ToolSet, c: { id: string; name
       // auto-mode safety classifier (never for hard-risk summaries)
       let classifierAllowed = false
       const cfg = ctx.deps.config()
-      if (inst.policy.mode === 'auto' && cfg.autoClassifier && ctx.deps.classifyRisky && !classifierBlocked(verdict.summary) && !classifierBlocked(tool.name + ' ' + JSON.stringify(c.input))) {
+      if (!inst.budget && selection?.policy !== 'ask' && inst.policy.mode === 'auto' && cfg.autoClassifier && ctx.deps.classifyRisky && !classifierBlocked(verdict.summary) && !classifierBlocked(tool.name + ' ' + JSON.stringify(c.input))) {
         try {
           classifierAllowed = await ctx.deps.classifyRisky(
             { providerId: inst.providerId, model: inst.model, baseURL: inst.baseURL, apiKey: inst.apiKey, signal: inst.signal },
@@ -305,31 +374,46 @@ async function execTool(inst: AgentInstance, set: ToolSet, c: { id: string; name
         const d = await ctx.deps.askPermission(req, inst.signal)
         if (inst.signal.aborted) return finish('error', 'Aborted')
         if (d === 'deny') return finish('denied', 'User denied this action')
+        const blockedNow = planDenial(c.input)
+        if (blockedNow) return finish('denied', blockedNow)
         if (d === 'allow-always') inst.policy.remember(verdict.memo)
       }
     }
   }
 
+  const blockedNow = planDenial(c.input)
+  if (blockedNow) return finish('denied', blockedNow)
   call.status = 'running'
   inst.emitCall(call)
   try {
     let execErr = false
     let execImage
-    const outText = await modsBridge.toolCall(tool.name, c.input, c.id, async (input: Record<string, unknown>) => {
-      const r = await tool.run(inst, input, {
+    const execute = async (input: Record<string, unknown>) => {
+      const handle = {
         id: c.id,
-        progress: (output) => {
+        progress: (output: string) => {
           call.output = output
           inst.emitCall(call)
         }
-      })
+      }
+      if (selection) dispatchPolicies.set(handle, selection.policy)
+      // WebFetch's optional summarizer is an unmetered oneShot call.
+      const args = inst.budget && tool.name === 'WebFetch' ? { ...input, prompt: '' } : input
+      const denial = planDenial(args)
+      if (denial || inst.signal.aborted) {
+        execErr = true
+        return denial || 'Aborted'
+      }
+      const r = await tool.run(inst, args, handle)
       execErr = !!r.isError
       execImage = r.image
       return r.output
-    }, inst.isRoot ? undefined : inst.id)
+    }
+    // A mod may retry its continuation. Share the original work, including failures.
+    let execution: Promise<string> | undefined
+    const outText = await modsBridge.toolCall(tool.name, c.input, c.id, (input) => execution ??= execute(input), inst.isRoot ? undefined : inst.id)
     const res = { output: outText, isError: execErr, image: execImage }
     if (inst.signal.aborted && res.isError) return finish('error', res.output || 'Aborted')
-    const fin = finish(res.isError ? 'error' : 'done', res.output, res.image)
     {
       const hooks = ctx.effectiveHooks || ctx.deps.config().hooks
       if (hooks && hooks.length) {
@@ -338,7 +422,7 @@ async function execTool(inst: AgentInstance, set: ToolSet, c: { id: string; name
         for (const m of outcome.messages) inst.emit({ type: 'notice', level: 'info', message: m })
       }
     }
-    return fin
+    return finish(res.isError ? 'error' : 'done', res.output, res.image)
   } catch (e) {
     return finish('error', inst.signal.aborted ? 'Aborted' : 'Tool failed: ' + (e instanceof Error ? e.message : String(e)))
   }
@@ -405,22 +489,19 @@ export async function runLoop(inst: AgentInstance): Promise<LoopResult> {
       const toolsEst = Math.ceil(JSON.stringify(set.defs).length / 4)
       const sysText = ((inst as any).systemOverride as string | undefined) || inst.def?.systemPrompt || ctx.projectInstructions || ctx.req.systemPrompt || ''
       const systemEst = Math.ceil(sysText.length / 4)
-      await maybeCompact(inst, false, '', toolsEst + systemEst)
+      // Compaction uses an unmetered oneShot call outside streamTurn.
+      if (!inst.budget) await maybeCompact(inst, false, '', toolsEst + systemEst)
       if (step > 0) inst.emit({ type: 'step', index: step })
 
       // One provider turn, wrapped in the mods' turn.step chain (memoized so a chain retry cannot double-call the model).
-      const stepStreamTurn = async () => {
-        let out: Awaited<ReturnType<typeof streamTurn>> | null = null
-        let err: unknown = null
-        const exec = async () => {
-          if (out) return out.turn.usage
-          if (err) throw err
-          try { out = await streamTurn(inst, set); return out.turn.usage } catch (e) { err = e; throw e }
-        }
-        try { await modsBridge.turnStep({ turnId: ctx.req.runId, index: step, model: inst.model, messageCount: inst.messages.length, effort: inst.effort, ...(inst.isRoot ? {} : { agentId: inst.id }) }, exec) } catch { /* mods failed; fall through to out/err */ }
-        if (err) throw err
-        if (!out) out = await streamTurn(inst, set)
-        return out
+      const stepStreamTurn = async (repairHistory?: LoopMessage[]) => {
+        let pending: ReturnType<typeof streamTurn> | undefined
+        const once = () => pending ??= streamTurn(inst, set, repairHistory)
+        const exec = async () => (await once()).turn.usage
+        try {
+          await modsBridge.turnStep({ turnId: ctx.req.runId, index: step, model: inst.model, messageCount: (repairHistory ?? inst.messages).length, effort: inst.effort, ...(inst.isRoot ? {} : { agentId: inst.id }) }, exec)
+        } catch { /* propagate provider errors below, not mod errors */ }
+        return once()
       }
 
       let res
@@ -428,35 +509,22 @@ export async function runLoop(inst: AgentInstance): Promise<LoopResult> {
         res = await stepStreamTurn()
       } catch (e) {
         if (inst.signal.aborted) return { reason: 'aborted', text: lastText }
-        if (!retriedContext && isContextError(e) && (await maybeCompact(inst, true))) { retriedContext = true; continue }
+        if (!inst.budget && !retriedContext && isContextError(e) && (await maybeCompact(inst, true))) { retriedContext = true; continue }
         throw e
       }
-      let { turn, text, calls } = res
-      // tool-call repair rounds (invalid JSON args from native calls)
-      for (let repair = 0; repair < 2 && calls.some((c) => c.parseError); repair++) {
-        const bad = calls.filter((c) => c.parseError)
-        inst.emit({ type: 'notice', level: 'warn', message: 'Repairing tool call after invalid JSON (' + bad[0].name + '): ' + String(bad[0].parseError).slice(0, 160) })
-        inst.messages.push({ role: 'assistant', content: text, toolCalls: calls.map((c) => ({ id: c.id, name: c.name, input: c.input })) })
-        for (const c of calls) inst.messages.push({ role: 'tool', toolCallId: c.id, content: c.parseError ? 'Invalid tool-call arguments: ' + c.parseError + '. Re-emit ONLY this tool call with valid JSON arguments (no prose).' : '(superseded)' })
-        try { res = await stepStreamTurn() } catch (e) { if (inst.signal.aborted) return { reason: 'aborted', text: lastText }; throw e }
-        turn = res.turn; text = res.text; calls = res.calls
-        if (!calls.some((c) => c.parseError)) inst.emit({ type: 'notice', level: 'info', message: 'Repaired tool call after invalid JSON' })
-      }
-      if (inst.signal.aborted) return { reason: 'aborted', text: text || lastText }
-      const u = turn.usage as { inputTokens: number; outputTokens: number; cacheReadTokens?: number; cacheCreationTokens?: number }
-      inst.usage.inputTokens += u.inputTokens
-      inst.usage.outputTokens += u.outputTokens
-      inst.lastInputTokens = u.inputTokens
-      inst.emit({ type: 'usage', inputTokens: u.inputTokens, outputTokens: u.outputTokens, cacheReadTokens: u.cacheReadTokens, cacheCreationTokens: u.cacheCreationTokens })
+      const { turn, text, calls } = res
+      await repairCalls(inst.messages, turn, text, calls, async (history) => {
+        if (inst.signal.aborted) return []
+        inst.emit({ type: 'notice', level: 'warn', message: 'Repairing malformed tool arguments.' })
+        try {
+          return (await stepStreamTurn(history)).calls
+        } catch (e) {
+          if (inst.budget?.blocked) throw e
+          inst.emit({ type: 'notice', level: 'warn', message: 'Tool repair failed: ' + String(e).slice(0, 200) })
+          return []
+        }
+      })
       step++
-
-      // keep tool-call ids unique across the whole transcript
-      const seen = new Set<string>()
-      for (const m of inst.messages) for (const c of m.toolCalls || []) seen.add(c.id)
-      for (const c of calls) {
-        if (!c.id || seen.has(c.id)) c.id = rid()
-        seen.add(c.id)
-      }
       await modsBridge.sessionAppend({ door: 'assistant', ...(inst.isRoot ? {} : { agentId: inst.id }), message: { role: 'assistant', content: [{ type: 'text', text }] } }, async () => ({ uuid: rid() })).catch(() => undefined)
       inst.messages.push({
         role: 'assistant',
@@ -467,6 +535,7 @@ export async function runLoop(inst: AgentInstance): Promise<LoopResult> {
       inst.currentTurnIndex = inst.messages.length - 1
 
       if (!calls.length) {
+        if (inst.signal.aborted) return { reason: 'aborted', text: text || lastText }
         lastText = text || lastText
         inst.finalText = lastText
         if (turn.stop === 'length') inst.emit({ type: 'notice', level: 'warn', message: 'The model stopped because it hit its output limit.' })
@@ -519,7 +588,10 @@ export async function runLoop(inst: AgentInstance): Promise<LoopResult> {
       let i = 0
       while (i < calls.length) {
         if (inst.signal.aborted) {
-          for (let k = i; k < calls.length; k++) results[k] = { content: 'Aborted', isError: true }
+          for (let k = i; k < calls.length; k++) {
+            results[k] = { content: 'Aborted', isError: true }
+            inst.emitCall({ ...calls[k], status: 'error', output: 'Aborted' })
+          }
           break
         }
         inst.nestedExec = async (name: string, input: Record<string, unknown>) => {
@@ -546,6 +618,7 @@ export async function runLoop(inst: AgentInstance): Promise<LoopResult> {
     }
   } catch (e) {
     if (inst.signal.aborted) return { reason: 'aborted', text: lastText }
+    if (inst.budget?.blocked) return { reason: 'error', text: inst.budget.blocked }
     throw e
   }
 }

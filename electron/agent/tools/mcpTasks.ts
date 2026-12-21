@@ -42,7 +42,7 @@ export const McpTaskCheck: Tool = {
   description: () => 'Check an async MCP task once: returns its status, and its result text when completed.',
   schema: { type: 'object', properties: { task_id: { type: 'string' } }, required: ['task_id'] },
   async run(inst, input) {
-    const t = await inst.ctx.deps.mcp.taskCheck(String(input.task_id || ''))
+    const t = await inst.ctx.deps.mcp.taskCheck(String(input.task_id || ''), inst.signal)
     return { output: fmtTask(t) }
   }
 }
@@ -52,7 +52,7 @@ export const McpTaskResumePolling: Tool = {
   group: 'mcp',
   readOnly: true,
   parallel: false,
-  description: () => 'Resume polling an async MCP task until it reaches a terminal state (completed/failed/cancelled) or the run is aborted, then return its result.',
+  description: () => 'Wait for the final result of an async MCP task. Stopping this wait does not cancel the shared task.',
   schema: { type: 'object', properties: { task_id: { type: 'string' } }, required: ['task_id'] },
   async run(inst, input) {
     const t = await inst.ctx.deps.mcp.taskResumePolling(String(input.task_id || ''), inst.signal)
@@ -94,11 +94,12 @@ export const McpEvents: Tool = {
   group: 'mcp',
   readOnly: true,
   parallel: false,
-  description: () => 'Wait for a notification from an MCP server: matches by method (exact or substring) arriving after this call starts; timeout_ms defaults to 30000. Returns the event JSON, or a timeout notice. Use delivery:poll if push was missed.',
-  schema: { type: 'object', properties: { server: { type: 'string' }, event: { type: 'string' }, arguments: { type: 'object' }, description: { type: 'string' }, delivery: { type: 'string', enum: ['push', 'poll'] }, timeout_ms: { type: 'number' } } },
+  description: () => 'Wait for a new MCP notification (default 30s, no replay). Run-owned events include params. Catalog changes and unsolicited events return metadata only. For unsolicited events, specify a unique server name or ID and the exact event method; otherwise filters match method substrings on run-owned events and catalog changes.',
+  schema: { type: 'object', properties: { server: { type: 'string' }, event: { type: 'string' }, timeout_ms: { type: 'number' } } },
   async run(inst, input) {
     const timeout = Math.min(Math.max(Number(input.timeout_ms) || 30000, 0), 120000)
     const hit = await inst.ctx.deps.mcp.waitForEvent({ server: input.server ? String(input.server) : undefined, event: input.event ? String(input.event) : undefined }, timeout, inst.signal)
+    if (inst.signal.aborted) return { output: 'MCP event wait cancelled.' }
     if (!hit) return { output: 'No matching MCP event arrived within ' + Math.round(timeout / 1000) + 's (timeout).' }
     return { output: JSON.stringify({ server: hit.server, method: hit.method, params: hit.params ?? null, at: new Date(hit.at).toISOString() }, null, 1) }
   }

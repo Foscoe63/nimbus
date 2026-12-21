@@ -4,7 +4,7 @@ import { Badge, Button, Checkbox, Section, Select, TextField, Toggle, formatByte
 import { api } from '../../../lib/api'
 import type { AppInfo, UpdaterStatus } from '../../../types/preload'
 import type { AppConfig, SkillInfo } from '../../../lib/types'
-import { allSkillPresets, computeDisabledForSet, detectSkillProfile, type AnySkillPreset } from '../../../lib/skillProfiles'
+import { allSkillPresets, disabledForPreset, detectSkillProfile, type AnySkillPreset } from '../../../lib/skillProfiles'
 import { DText, Link, SRow, errMsg, session, type PageCtx } from '../kit'
 import { TrustedFoldersModal } from '../managers'
 import { WatchTeachModal } from '../../shell/WatchTeachModal'
@@ -99,13 +99,13 @@ export function DesktopPage({ ctx }: { ctx: PageCtx }) {
   const enabledCount = userSkills.filter((s) => s.enabled).length
   const applyPreset = (def: AnySkillPreset | null): void => {
     if (!def) {
-      ctx.patch('capabilities.disabledSkills', [])
+      ctx.patch('capabilities.disabledSkills', disabledForPreset(skills, ctx.config.capabilities.disabledSkills, null))
       ctx.patch('desktop.skillProfile', 'custom')
-      setSkills((s) => s.map((x) => ({ ...x, enabled: true })))
+      setSkills((s) => s.map((x) => ({ ...x, enabled: x.source === 'user' || x.enabled })))
       toast({ title: t('settings.desktop.allSkillsEnabled'), body: t('settings.desktop.allSkillsEnabledBody', { count: userSkills.length }), kind: 'success', duration: 3500 })
       return
     }
-    const disabled = computeDisabledForSet(skills, def.skills)
+    const disabled = disabledForPreset(skills, ctx.config.capabilities.disabledSkills, def.skills)
     ctx.patch('capabilities.disabledSkills', disabled)
     ctx.patch('desktop.skillProfile', def.key)
     setSkills((s) => s.map((x) => ({ ...x, enabled: x.source !== 'user' ? x.enabled : !disabled.includes(x.name) && !disabled.includes(x.id) })))
@@ -123,7 +123,7 @@ export function DesktopPage({ ctx }: { ctx: PageCtx }) {
     if (!name || !presetSelected.length) return
     const next = [...customs, { name, skills: presetSelected }]
     ctx.patch('desktop.skillPresets', next)
-    const disabled = computeDisabledForSet(skills, presetSelected)
+    const disabled = disabledForPreset(skills, ctx.config.capabilities.disabledSkills, presetSelected)
     ctx.patch('capabilities.disabledSkills', disabled)
     ctx.patch('desktop.skillProfile', 'user:' + (next.length - 1))
     setSkills((s) => s.map((x) => ({ ...x, enabled: x.source !== 'user' ? x.enabled : !disabled.includes(x.name) && !disabled.includes(x.id) })))

@@ -42,9 +42,9 @@ export interface ChatSkillHit {
 }
 
 /** Match a typed slash command against the enabled skills. */
-export function resolveChatSkill(text: string, skills: ReadonlyArray<Pick<SkillInfo, 'name' | 'enabled'>>): ChatSkillHit | null {
+export function resolveChatSkill(text: string, skills: ReadonlyArray<Pick<SkillInfo, 'name' | 'enabled' | 'userInvocable'>>): ChatSkillHit | null {
   const input = parseSlashInput(text)
   if (!input) return null
-  const skill = skills.find((s) => s.enabled && s.name.toLowerCase() === input.name)
+  const skill = skills.find((s) => s.enabled && s.userInvocable !== false && s.name.toLowerCase() === input.name)
   return skill ? { name: skill.name, args: input.args } : null
 }
