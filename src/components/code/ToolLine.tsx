@@ -16,17 +16,19 @@ import { useT } from '../../lib/i18n/useT'
 
 export type ViewLevel = 'normal' | 'focus' | 'thinking' | 'verbose'
 
-function iconFor(name: string): ReactNode {
+function iconFor(name: string, input?: Record<string, unknown>): ReactNode {
   const c = canonTool(name)
   const p = { size: 14, strokeWidth: 1.9 }
-  if (name.startsWith('computer_')) {
-    if (name.includes('screenshot')) return <Camera {...p} />
-    if (name.includes('click') || name.includes('mouse') || name.includes('scroll') || name.includes('drag')) return <MousePointerClick {...p} />
-    if (name.includes('type') || name.includes('key')) return <Keyboard {...p} />
+  if (name === 'computer' || name.startsWith('computer_')) {
+    const op = name === 'computer' ? str(input?.action || '') : name.slice('computer_'.length)
+    if (op.includes('screenshot') || op === 'capture') return <Camera {...p} />
+    if (op.includes('click') || op.includes('mouse') || op.includes('scroll') || op.includes('drag') || op === 'move') return <MousePointerClick {...p} />
+    if (op.includes('type') || op.includes('key')) return <Keyboard {...p} />
     return <Monitor {...p} />
   }
   if (name.startsWith('browser_')) return <Globe {...p} />
-  if (name.startsWith('simulator_')) return <Smartphone {...p} />
+  if (name === 'simulator' || name.startsWith('simulator_')) return <Smartphone {...p} />
+  if (name === 'android' || name.startsWith('android_')) return <Smartphone {...p} />
   switch (c) {
     case 'Bash': return <Terminal {...p} />
     case 'Read': return <FileText {...p} />
@@ -79,18 +81,23 @@ function summaryOf(call: ToolCall, cwd?: string): { label: string; detail: strin
   const t = getT()
   const c = canonTool(call.name)
   const i = call.input || {}
-  if (call.name.startsWith('computer_')) {
-    const op = call.name.slice('computer_'.length)
+  if (call.name === 'computer' || call.name.startsWith('computer_')) {
+    const op = call.name === 'computer' ? str(i.action) : call.name.slice('computer_'.length)
     const label = op === 'screenshot' ? t('code.tool.screenshot') : prettify(op)
-    const detail = str(i.text || i.prompt || i.description || (i.keys ? (Array.isArray(i.keys) ? i.keys.join('+') : str(i.keys)) : '') || (i.x != null ? Math.round(Number(i.x)) + ', ' + Math.round(Number(i.y)) : '') || str(i.path || i.file_path))
+    const detail = str(i.text || i.prompt || i.description || (i.keys ? (Array.isArray(i.keys) ? i.keys.join('+') : str(i.keys)) : '') || (i.x != null ? Math.round(Number(i.x)) + ', ' + Math.round(Number(i.y)) : '') || str(i.path || i.file_path || i.app || i.url))
     return { label, detail }
   }
-  if (call.name.startsWith('simulator_')) {
-    const op = call.name.slice('simulator_'.length)
+  if (call.name === 'simulator' || call.name.startsWith('simulator_')) {
+    const op = call.name === 'simulator' ? str(i.action) : call.name.slice('simulator_'.length)
     const dev = str(i.device || i.deviceName || i.name || '')
     const label = op === 'screenshot' ? t('code.tool.simulatorScreenshot') : t('code.tool.simulatorLabel', { op: prettify(op) + (dev ? ' ' + dev : '') })
     const detail = str(i.appPath || i.path || i.bundleId || i.url || i.udid || dev)
     return { label, detail }
+  }
+  if (call.name === 'android' || call.name.startsWith('android_')) {
+    const op = call.name === 'android' ? str(i.action) : call.name.slice('android_'.length)
+    const detail = str(i.serial || i.avd || i.name || i.app_path || i.package || i.cwd || i.project_path || i.url || '')
+    return { label: 'Android ' + prettify(op), detail }
   }
   if (call.name.startsWith('browser_')) {
     const op = call.name.slice('browser_'.length)
@@ -221,7 +228,7 @@ export function ToolLine({ call, cwd, view = 'normal', compact, onOpenPreview }:
         aria-expanded={hasBody ? expanded : undefined}
         title={str(call.input?.description) || undefined}
       >
-        <span className="cd-tl-icon">{iconFor(call.name)}</span>
+        <span className="cd-tl-icon">{iconFor(call.name, call.input)}</span>
         <span className="cd-tl-name">{label}</span>
         <span className={'cd-tl-detail' + (c === 'Bash' ? ' is-mono' : '')}>{detail}</span>
         {edit && (

@@ -423,7 +423,17 @@ export class ModHost {
 
   // ---------- session.append / session.compact / session.measure / engine.create ----------
   async sessionAppend(info: any, exec: () => Promise<any>): Promise<any> { return this.raise('session.append', info, exec) }
-  async sessionCompact(info: any, exec: () => Promise<any>): Promise<any> { return this.raise('session.compact', info, exec) }
+  async sessionCompact(info: any, exec: () => Promise<any>): Promise<any> {
+    const r = await this.raise('session.compact', info, exec)
+    // The measured context size is stale once earlier turns are summarised: reset it to the post-compact estimate
+    // so mods (token counter) and the context pill drop immediately instead of at the next completed turn.
+    if (r && typeof r.tokensAfter === 'number' && !info?.agentId) {
+      this.lastContextTokens = Math.max(1, r.tokensAfter)
+      void this.raiseMeasure().catch(() => undefined)
+      this.dirty()
+    }
+    return r
+  }
   usageNow(): any {
     const u = this.env.sessionUsage(this.session.convId) || {}
     if (this.lastContextTokens > 0 && u.context) { const window = u.context.window || 200000; u.context = { tokens: this.lastContextTokens, window, percent: Math.round((this.lastContextTokens / window) * 100) } }

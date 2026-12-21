@@ -27,6 +27,7 @@ const WINDOW_TABLE: Array<[RegExp, number]> = [
   [/gemini/i, 256000],
   [/qwen3/i, 128000],
   [/llama-4/i, 128000],
+  [/deepseek.*v4/i, 1048576],
   [/deepseek/i, 128000],
   [/qwen/i, 128000],
   [/llama/i, 128000]
@@ -84,12 +85,17 @@ export async function maybeCompact(inst: AgentInstance, force: boolean, system =
       }]
     )
     summary = r.text.trim()
-  } catch {
+  } catch (e) {
+    inst.emit({ type: 'notice', level: 'warn', message: 'Could not summarise context: ' + (e instanceof Error ? e.message : String(e)) })
     return { skip: true }
   }
-  if (!summary) return { skip: true }
+  if (!summary) {
+    inst.emit({ type: 'notice', level: 'warn', message: 'Could not summarise context: the model returned an empty summary.' })
+    return { skip: true }
+  }
   inst.messages = [{ role: 'user', content: '[Summary of the earlier part of this conversation, generated automatically to free up context]\n\n' + summary }, ...tail]
   inst.lastInputTokens = 0
+  if (inst.isRoot) inst.emit({ type: 'compacted', summary, messageCount: head.length })
   return { tokensBefore, tokensAfter: estimateTokens(system, inst.messages) + estBase }
   }
   // Mods may observe/wrap compaction, but a misbehaving mod must never block it:

@@ -29,6 +29,8 @@ export interface Tool {
   parallel: boolean | ((inst: AgentInstance, input: Record<string, unknown>) => boolean)
   description(inst: AgentInstance): string
   schema: Record<string, unknown>
+  /** hidden behind ToolSearch until loaded (when deferral is active) */
+  defer?: boolean
   available?(inst: AgentInstance): boolean
   run(inst: AgentInstance, input: Record<string, any>, h: ToolHandle): Promise<ToolResult>
 }

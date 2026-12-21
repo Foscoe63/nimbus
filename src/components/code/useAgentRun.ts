@@ -451,6 +451,19 @@ function onEvent(rec: Rec, runId: string, e: AgentEvent): void {
       addSystem(rec, 'notice:' + e.level + ':', e.message)
       commit(rec, {}, false)
       break
+    case 'compacted': {
+      // Mirror the engine's compaction: put a summary marker just before the current turn's
+      // prompt so the pill and the next run's history drop everything older.
+      let at = -1
+      for (let i = rec.work.length - 1; i >= 0; i--) if (rec.work[i].role === 'user') { at = i; break }
+      if (at > 0) {
+        rec.work.splice(at, 0, { ts: Date.now(), id: 'compact:' + uid(), role: 'system', content: e.summary.trim() })
+        if (rec.curIdx >= at) rec.curIdx++
+        rec.dirtyMsgs = true
+      }
+      commit(rec, {})
+      break
+    }
     case 'error':
       addSystem(rec, 'error:', e.error)
       commit(rec, { error: e.error })
@@ -509,12 +522,14 @@ export async function compactSession(sessionId: string, how: 'manual' | 'auto' =
     persist(rec, true)
     return false
   }
+  let compactErr = ''
   commit(rec, { prepping: how === 'auto' ? 'Context is nearly full — compacting…' : 'Compacting conversation…' })
   const summary = await new Promise<string>((resolve) => {
     let done = false
     const finish = (v: string): void => { if (!done) { done = true; resolve(v) } }
     const timer = setTimeout(() => finish(''), 120000)
     let acc = ''
+    compactErr = ''
     api.sendChat(
       {
         providerId: conv.providerId, model: conv.model, apiKey: pc?.apiKey, baseURL: pc?.baseURL,
@@ -522,14 +537,14 @@ export async function compactSession(sessionId: string, how: 'manual' | 'auto' =
       },
       (c) => {
         if (c.type === 'delta') acc += c.content
-        else if (c.type === 'error') { clearTimeout(timer); finish('') }
+        else if (c.type === 'error') { compactErr = String((c as any).error ?? (c as any).message ?? 'unknown error'); clearTimeout(timer); finish('') }
         else { clearTimeout(timer); finish(acc) }
       }
     )
   })
   if (!summary.trim()) {
     commit(rec, { prepping: null })
-    addSystem(rec, 'notice:warn:', 'Could not compact the conversation (the model returned no summary).')
+    addSystem(rec, 'notice:warn:', 'Could not compact the conversation (' + (compactErr || 'the model returned no summary, or timed out after 120s') + ').')
     commit(rec, {})
     persist(rec, true)
     return false

@@ -374,6 +374,19 @@ export class PermissionPolicy {
     const { mode, bypass, cwd } = this.opts
     const auto = mode === 'auto'
 
+    // Collapsed device tools (simulator/android/computer) evaluate as their legacy per-action tool.
+    if (tool === 'simulator' || tool === 'android' || tool === 'computer') {
+      const action = String(input.action || '').trim()
+      if (!action) return { decision: 'deny', reason: 'Missing action for the ' + tool + ' tool.' }
+      const inner: Record<string, unknown> = { ...input }
+      delete inner.action
+      if (tool === 'simulator' && action === 'gesture' && inner.gesture !== undefined) {
+        inner.action = inner.gesture
+        delete inner.gesture
+      }
+      return this.evaluateInner(tool + '_' + action, inner)
+    }
+
     if (tool === 'Bash' || tool === 'Monitor') {
       const command = String(input.command || '')
       if (!command) return { decision: 'allow' }
