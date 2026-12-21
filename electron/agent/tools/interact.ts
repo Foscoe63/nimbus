@@ -23,7 +23,7 @@ export const AskUserQuestion: Tool = {
   parallel: false,
   available: (inst) => inst.isRoot,
   description: () =>
-    'Ask the user 1-4 multiple-choice questions when you need a decision or missing information that you cannot get from the code. Each question has a short header chip, 2-4 options (label + description) and multiSelect. The user can always type a different answer. Do not use it to ask for plan approval (use ExitPlanMode) or for things you can find out yourself.',
+    'Ask the user 1-4 multiple-choice questions for a decision or missing information you cannot get from the code. Each question has a short header, 2-4 options (label + description) and multiSelect; the user can type a different answer. Do not use for plan approval (use ExitPlanMode) or things you can find out yourself.',
   schema: {
     type: 'object',
     properties: {
@@ -84,7 +84,7 @@ export const EnterPlanMode: Tool = {
   parallel: false,
   available: (inst) => inst.isRoot && !inst.planMode,
   description: () =>
-    'Switch into plan mode before starting a non-trivial change (new feature, refactor, several valid approaches, many files). In plan mode you may only explore with read-only tools; you then present a plan with ExitPlanMode and wait for approval. Do not use it for small fixes or pure questions.',
+    'Switch into plan mode before a non-trivial change (new feature, refactor, several approaches, many files). In plan mode only read-only tools are allowed; present a plan with ExitPlanMode and wait for approval. Do not use for small fixes or pure questions.',
   schema: { type: 'object', properties: {} },
   async run(inst) {
     setPlanMode(inst, true)
@@ -99,7 +99,7 @@ export const ExitPlanMode: Tool = {
   parallel: false,
   available: (inst) => inst.isRoot && inst.planMode,
   description: () =>
-    'Finish planning. Write the full plan as markdown in your message text first (steps, files to change, risks), then call this tool to present it. It blocks until the user approves or asks for changes. Optionally list the shell commands you will need in allowedPrompts.',
+    'Finish planning: write the full plan as markdown in your message first (steps, files, risks), then call this to present it. Blocks until the user approves or asks for changes. Optionally list needed shell commands in allowedPrompts.',
   schema: {
     type: 'object',
     properties: {

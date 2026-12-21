@@ -17,9 +17,7 @@ import { Workflow } from './workflow'
 import { GetGoal, PauseGoal, SetGoal } from './goals'
 import { BrowserClick, BrowserEvaluate, BrowserOpen, BrowserScreenshot, BrowserText, BrowserType, ScreenCapture } from './browsert'
 import { BrowserRepl } from './browserRepl'
-import { ComputerAppActivate, ComputerAppClick, ComputerAppKey, ComputerAppScreenshot, ComputerAppType, ComputerApps, ComputerAx, ComputerBatch, ComputerCapture, ComputerClick, ComputerClipboardRead, ComputerClipboardWrite, ComputerDrag, ComputerHoldKey, ComputerKey, ComputerMouseDown, ComputerMouseUp, ComputerMove, ComputerScreens, ComputerScroll, ComputerType } from './computer'
-import { SimulatorAppearance, SimulatorBoot, SimulatorBridgeStatus, SimulatorBuild, SimulatorBuildRun, SimulatorCreate, SimulatorDelete, SimulatorGesture, SimulatorGetAppContainer, SimulatorInstall, SimulatorLaunch, SimulatorList, SimulatorListApps, SimulatorListDeviceTypes, SimulatorListRuntimes, SimulatorOpenUrl, SimulatorPush, SimulatorReset, SimulatorScreenshot, SimulatorShutdown, SimulatorStatusBar, SimulatorTapElement, SimulatorUi, SimulatorUiTree } from './simulator'
-import { AndroidAvdCreate, AndroidAvdDelete, AndroidAvdImages, AndroidAvdReset, AndroidApps, AndroidBuild, AndroidBuildRun, AndroidCurrentFocus, AndroidInstall, AndroidKeyEvent, AndroidLaunch, AndroidList, AndroidOpenUrl, AndroidScreenshot, AndroidSdkInstallTool, AndroidSdkStatusTool, AndroidSetup, AndroidStart, AndroidStop, AndroidSwipe, AndroidTap, AndroidText, AndroidUi } from './android'
+import { Android, Computer, Simulator } from './device'
 import { LAYOUT_TOOLS } from './layout'
 import { RunCode } from './codeMode'
 import { ChromeActiveTab, ChromeEval, ChromeNavigate, ChromeScreenshot, ChromeTabs } from './chromeExt'
@@ -29,15 +27,39 @@ import { CreateArtifact, ListArtifacts, ReadArtifact, ReadArtifactMessages, Upda
 
 export const DEFER_THRESHOLD = 40
 
+/** Static tools hidden behind ToolSearch when deferral is active (names list stays in the system prompt). */
+const DEFERRED_STATIC = new Set([
+  'simulator', 'android', 'computer',
+  ...LAYOUT_TOOLS.map((t) => t.name),
+  'LSP',
+  'start_session', 'hand_off_to_session', 'list_sessions', 'read_transcript', 'get_session', 'send_message', 'stop_session',
+  'SetGoal', 'GetGoal', 'PauseGoal',
+  'PushNotification', 'ReadNotifications',
+  'WaitForMcpServers', 'RefreshMcpTools', 'McpTaskCheck', 'McpTaskResumePolling', 'McpTaskShowQuestion', 'ReadMcpResourceDir', 'McpEvents',
+  'chrome_tabs', 'chrome_active_tab', 'chrome_navigate', 'chrome_eval', 'chrome_screenshot', 'browser_repl',
+  'EnterWorktree', 'ExitWorktree'
+])
+
+/** Tools sent eagerly in chat mode (conversational assistant). Every other tool stays reachable but deferred behind ToolSearch, so chat loses no capability. */
+const CHAT_TOOLS = new Set([
+  'Read', 'Write', 'Edit', 'NotebookEdit', 'Glob', 'Grep',
+  'WebFetch', 'WebSearch', 'AskUserQuestion',
+  'Skill', 'ListSkills',
+  'ScheduleWakeup', 'CronCreate', 'CronDelete', 'CronList', 'ListRoutines', 'RunRoutine',
+  'memory_list', 'memory_read', 'memory_write',
+  'ListMcpResources', 'ReadMcpResource', 'ToolSearch',
+  'CreateArtifact', 'UpdateArtifact', 'ListArtifacts', 'ReadArtifact', 'ReadArtifactMessages',
+  'browser_open', 'browser_text', 'browser_screenshot', 'screen_capture', 'browser_click', 'browser_type', 'browser_evaluate'
+])
+
 export const ToolSearch: Tool = {
   name: 'ToolSearch',
   group: 'core',
   readOnly: true,
   parallel: true,
   available: (inst) => inst.ctx.deferActive,
-  description: (inst) =>
-    'Load deferred tools. Some MCP tools are not loaded up front to save context. Search by keywords (matches tool names and descriptions) or use "select:name1,name2" to load specific tools; matching tools become callable on your next turn. ' +
-    'Deferred tools: ' + deferredList(inst).map((t) => t.name).join(', '),
+  description: () =>
+    'Load deferred tools whose schemas are not loaded yet (names are listed under "Deferred tools" in the system prompt). Search by keywords (matches tool names and descriptions) or use "select:name1,name2" to load specific tools; matching tools become callable on your next turn.',
   schema: {
     type: 'object',
     properties: { query: { type: 'string' }, max_results: { type: 'number' } },
@@ -46,7 +68,7 @@ export const ToolSearch: Tool = {
   async run(inst, input) {
     const q = String(input.query || '').trim()
     const max = Math.max(1, Math.min(Number(input.max_results) || 5, 20))
-    const all = deferredList(inst)
+    const all = deferredToolList(inst)
     let hits: typeof all
     if (q.startsWith('select:')) {
       const names = q.slice(7).split(',').map((s) => s.trim().toLowerCase())
@@ -84,13 +106,11 @@ export const STATIC_TOOLS: Tool[] = [
   BrowserOpen, BrowserText, BrowserScreenshot, ScreenCapture,
   ListAgents, PushNotification, ReadNotifications,
   BrowserClick, BrowserType, BrowserEvaluate, BrowserRepl,
-  ComputerClick, ComputerDrag, ComputerType, ComputerKey, ComputerScroll, ComputerMove, ComputerAx,
-  ComputerClipboardRead, ComputerClipboardWrite, ComputerMouseDown, ComputerMouseUp, ComputerHoldKey, ComputerBatch, ComputerScreens, ComputerCapture, ComputerApps, ComputerAppActivate, ComputerAppClick, ComputerAppType, ComputerAppKey, ComputerAppScreenshot,
+  Computer,
   WaitForMcpServers, RefreshMcpTools, McpTaskCheck, McpTaskResumePolling, McpTaskShowQuestion, ReadMcpResourceDir, McpEvents,
   CreateArtifact, UpdateArtifact, ListArtifacts, ReadArtifact, ReadArtifactMessages,
   ...LAYOUT_TOOLS,
-  SimulatorList, SimulatorBoot, SimulatorShutdown, SimulatorInstall, SimulatorLaunch, SimulatorScreenshot, SimulatorOpenUrl, SimulatorUi, SimulatorGesture, SimulatorListApps, SimulatorGetAppContainer, SimulatorPush, SimulatorAppearance, SimulatorStatusBar, SimulatorBuild, SimulatorBuildRun, SimulatorUiTree, SimulatorTapElement, SimulatorBridgeStatus, SimulatorListRuntimes, SimulatorListDeviceTypes, SimulatorCreate, SimulatorDelete, SimulatorReset,
-  AndroidList, AndroidStart, AndroidStop, AndroidInstall, AndroidLaunch, AndroidOpenUrl, AndroidScreenshot, AndroidTap, AndroidSwipe, AndroidText, AndroidKeyEvent, AndroidUi, AndroidApps, AndroidCurrentFocus, AndroidBuild, AndroidBuildRun, AndroidAvdImages, AndroidAvdCreate, AndroidAvdDelete, AndroidSdkStatusTool, AndroidSetup, AndroidSdkInstallTool, AndroidAvdReset,
+  Simulator, Android,
   RunCode,
   ChromeTabs, ChromeActiveTab, ChromeNavigate, ChromeEval, ChromeScreenshot
 ]
@@ -103,6 +123,7 @@ function mcpToolObjects(inst: AgentInstance): Tool[] {
       group: 'mcp',
       readOnly: false,
       parallel: false,
+      defer: true,
       description: () => d.description,
       schema: d.schema,
       async run(i, input) {
@@ -130,21 +151,74 @@ function modToolObjects(): Tool[] {
   }))
 }
 
-function deferredList(inst: AgentInstance): Array<{ name: string; description: string; schema: Record<string, unknown> }> {
-  if (!inst.ctx.deferActive) return []
-  return inst.ctx.deps.mcp.tools().filter((t) => !inst.activatedTools.has(t.name)).map((t) => ({ name: t.name, description: t.description, schema: t.schema }))
+/** MCP tools are deferred like before only once 4+ are connected; static tools by flag/name, and in chat everything outside CHAT_TOOLS. */
+function isDeferred(t: Tool, inst: AgentInstance, mcpCount: number): boolean {
+  if (t.name.startsWith('mcp__')) return mcpCount >= 4
+  if (t.defer === true || DEFERRED_STATIC.has(t.name)) return true
+  return Boolean(inst.ctx.req.chatMode) && t.group !== 'mcp' && !CHAT_TOOLS.has(t.name)
 }
 
 const ALWAYS_EXCLUDED_FOR_CHILDREN = new Set(['AskUserQuestion', 'EnterPlanMode', 'ExitPlanMode', 'Workflow', 'SetGoal', 'PauseGoal'])
 
+function isFamilyName(name: string): boolean {
+  return name === 'simulator' || name === 'android' || name === 'computer'
+}
+
+/** True when an agent definition explicitly lists this tool (or a legacy device action of its family). */
+function defListsToolExplicitly(inst: AgentInstance, t: Tool): boolean {
+  const def = inst.def
+  if (!def || def.tools === 'all') return false
+  const lname = t.name.toLowerCase()
+  const family = isFamilyName(t.name)
+  return def.tools.some((x) => {
+    const l = x.toLowerCase()
+    return l === lname || (family && l.startsWith(lname + '_'))
+  })
+}
+
 function allowedByDef(inst: AgentInstance, t: Tool): boolean {
   const def = inst.def
   if (!def) return true
+  const family = isFamilyName(t.name)
+  const matches = (x: string): boolean => {
+    const l = x.toLowerCase()
+    return l === t.name.toLowerCase() || (family && l.startsWith(t.name.toLowerCase() + '_'))
+  }
+  // Whole-tool bans only on the exact name; legacy per-action bans (simulator_boot) are enforced inside the wrapper.
   if (def.disallowedTools && def.disallowedTools.some((x) => x.toLowerCase() === t.name.toLowerCase())) return false
   if (def.tools === 'all') return inst.isRoot ? true : !ALWAYS_EXCLUDED_FOR_CHILDREN.has(t.name)
   const list = def.tools.map((x) => x.toLowerCase())
   if (t.name.startsWith('mcp__')) return list.some((x) => x === 'mcp' || x === t.name.toLowerCase() || (x.startsWith('mcp__') && t.name.toLowerCase().startsWith(x)))
-  return list.includes(t.name.toLowerCase())
+  return list.some(matches)
+}
+
+interface EligibleInfo {
+  mcpCount: number
+  hasSkills: boolean
+}
+
+function eligible(inst: AgentInstance, t: Tool, info: EligibleInfo): boolean {
+  const ctx = inst.ctx
+  const groups = ctx.req.tools
+  if (t.group !== 'core' && !groups[t.group]) return false
+  if (t.available && !t.available(inst)) return false
+  if ((t.name === 'Skill' || t.name === 'ListSkills') && !info.hasSkills) return false
+  if ((t.name.startsWith('browser_') || t.name === 'screen_capture') && !ctx.deps.browser && !ctx.deps.captureScreen) return false
+  if ((t.name === 'ListMcpResources' || t.name === 'ReadMcpResource') && info.mcpCount === 0) return false
+  if (inst.planMode && !t.readOnly) return false
+  if (inst.def && inst.def.readOnly && !t.readOnly) return false
+  if (!allowedByDef(inst, t)) return false
+  return true
+}
+
+/** Deferred tools currently available to this agent but not yet loaded by ToolSearch. */
+export function deferredToolList(inst: AgentInstance): Array<{ name: string; description: string; schema: Record<string, unknown> }> {
+  if (!inst.ctx.deferActive) return []
+  const mcp = mcpToolObjects(inst)
+  const info: EligibleInfo = { mcpCount: mcp.length, hasSkills: inst.ctx.deps.skills.list().length > 0 }
+  return [...STATIC_TOOLS, ...mcp]
+    .filter((t) => isDeferred(t, inst, mcp.length) && !inst.activatedTools.has(t.name) && !defListsToolExplicitly(inst, t) && eligible(inst, t, info))
+    .map((t) => ({ name: t.name, description: t.description(inst), schema: t.schema }))
 }
 
 export interface ToolSet {
@@ -156,22 +230,20 @@ export interface ToolSet {
 /** The tools offered to this agent on this turn (group gating, plan mode, read-only agents, deferral). */
 export function collectTools(inst: AgentInstance): ToolSet {
   const ctx = inst.ctx
-  const groups = ctx.req.tools
   const mcp = mcpToolObjects(inst)
-  ctx.deferActive = inst.isRoot ? STATIC_TOOLS.length + mcp.length > DEFER_THRESHOLD && mcp.length >= 4 : ctx.deferActive
-  const hasSkills = ctx.deps.skills.list().length > 0
-  const pool: Tool[] = [...STATIC_TOOLS, ...modToolObjects(), ...(ctx.deferActive ? mcp.filter((t) => inst.activatedTools.has(t.name)) : mcp)]
+  const mods = modToolObjects()
+  const info: EligibleInfo = { mcpCount: mcp.length, hasSkills: ctx.deps.skills.list().length > 0 }
+  const pool: Tool[] = [...STATIC_TOOLS, ...mods, ...mcp]
+  if (inst.isRoot) {
+    // Activate deferral only when the tools actually offered this turn exceed the threshold.
+    const live = pool.filter((t) => t.name !== 'ToolSearch' && eligible(inst, t, info))
+    // Chat defers its non-chat tools regardless of count; code mode only past the threshold.
+    ctx.deferActive = live.some((t) => isDeferred(t, inst, mcp.length)) && (Boolean(ctx.req.chatMode) || live.length > DEFER_THRESHOLD)
+  }
   const out: Tool[] = []
   for (const t of pool) {
-    if (t.group !== 'core' && !groups[t.group]) continue
-    if (t.available && !t.available(inst)) continue
-    if ((t.name === 'Skill' || t.name === 'ListSkills') && !hasSkills) continue
-    if ((t.name.startsWith('browser_') || t.name === 'screen_capture') && !ctx.deps.browser && !ctx.deps.captureScreen) continue
-    if (t.name.startsWith('computer_') && !(ctx.deps.config().computerUse && ctx.deps.computer)) continue
-    if ((t.name === 'ListMcpResources' || t.name === 'ReadMcpResource') && mcp.length === 0) continue
-    if (inst.planMode && !t.readOnly) continue
-    if (inst.def && inst.def.readOnly && !t.readOnly) continue
-    if (!allowedByDef(inst, t)) continue
+    if (!eligible(inst, t, info)) continue
+    if (ctx.deferActive && isDeferred(t, inst, mcp.length) && !inst.activatedTools.has(t.name) && !defListsToolExplicitly(inst, t)) continue
     out.push(t)
   }
   return {

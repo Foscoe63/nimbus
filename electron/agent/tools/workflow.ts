@@ -164,14 +164,10 @@ export const Workflow: Tool = {
   parallel: false,
   available: (inst) => inst.isRoot,
   description: () =>
-    'Run a workflow script: a small JavaScript program orchestrating subagents in an isolated child Node process (10 min timeout). ' +
-    'The script is an async function body: use top-level await and a final return for the result value. Available globals: ' +
-    'agent(prompt, opts?) -> Promise<string> launches a subagent (opts: agentType, model, effort, isolation, description, name, team_name, mode) and resolves with its final message; ' +
-    'parallel(thunks, opts?) runs thunks concurrently (cap 4; failures become null unless {throwOnError:true}); ' +
-    'phase(title) starts a named phase (shown on the workflow card and attached to the agents that start in it); log(msg) writes a notice; args is the args you passed. ' +
-    'Set run_in_background:true to get a task id back immediately and receive the result when it finishes (check with TaskGet, stop with TaskStop). ' +
-    'Source: inline script text, scriptPath to a .mjs file, or name (looked up in .nimbus/workflows/<name>.mjs, project then user). ' +
-    'Each agent() call streams into the UI as a subagent card inside this tool call. The returned value becomes the tool result. Example: phase(\'review\'); const rs = await parallel([async () => agent(\'review security\', {agentType:\'general-purpose\'}), async () => agent(\'review tests\')]); return rs.join(\'\\n---\\n\')',
+    'Run a workflow script: a small JavaScript async function body orchestrating subagents in a child Node process (10 min timeout). Use top-level await and return the result. Globals: ' +
+    'agent(prompt, opts?) -> Promise<string> (opts: agentType, model, effort, isolation, description, name, team_name, mode); ' +
+    'parallel(thunks, opts?) (cap 4, failures become null unless {throwOnError:true}); phase(title); log(msg); args. ' +
+    'Set run_in_background:true for a task id (TaskGet/TaskStop). Source: script, scriptPath (.mjs), or name in .nimbus/workflows/<name>.mjs. Each agent() streams as a subagent card. Example: phase(\'review\'); const rs = await parallel([async () => agent(\'review security\', {agentType:\'general-purpose\'}), async () => agent(\'review tests\')]); return rs.join(\'\\n---\\n\')',
   schema: {
     type: 'object',
     properties: {

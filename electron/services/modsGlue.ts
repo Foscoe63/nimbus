@@ -27,6 +27,8 @@ import seedHooks from '../mods-seed/mods/hooks/hooks.json?raw'
 import seedPlugin from '../mods-seed/mods/.claude-plugin/plugin.json?raw'
 // @ts-ignore - raw text asset bundled into the main process
 import seedSkill from '../mods-seed/mod-authoring/SKILL.md?raw'
+// @ts-ignore - raw text asset bundled into the main process
+import seedArtifactSkill from '../mods-seed/artifact-api/SKILL.md?raw'
 
 const ZERO = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }
 const textOf = (v: any): string => (typeof v === 'string' ? v : Array.isArray(v) ? v.map((b: any) => b.text || '').join('\n') : String(v || ''))
@@ -75,6 +77,18 @@ function seedModAuthoringSkill(): void {
     fs.mkdirSync(path.dirname(dest), { recursive: true })
     fs.writeFileSync(dest, String(seedSkill))
   } catch (e) { log.warn('mod-authoring skill seed failed', e) }
+}
+
+// Seed the bundled artifact-api skill (in-page API reference moved out of the CreateArtifact tool description).
+function seedArtifactApiSkill(): void {
+  try {
+    const home = app.getPath('home')
+    if (fs.existsSync(path.join(home, '.claude', 'skills', 'artifact-api', 'SKILL.md'))) return
+    const dest = path.join(home, '.nimbus', 'skills', 'artifact-api', 'SKILL.md')
+    if (fs.existsSync(dest)) return
+    fs.mkdirSync(path.dirname(dest), { recursive: true })
+    fs.writeFileSync(dest, String(seedArtifactSkill))
+  } catch (e) { log.warn('artifact-api skill seed failed', e) }
 }
 
 function modelRoute(req: any): { providerId: string; model: string; baseURL?: string; apiKey?: string } {
@@ -279,6 +293,7 @@ export function initMods(): void {
 
   seedSwitchboard()
   seedModAuthoringSkill()
+  seedArtifactApiSkill()
   void modHost.startEnabled().catch((e) => log.warn('mods start failed', e))
 }
 function modModIsModTool(n: string): boolean { return modHost.isModTool(n) }

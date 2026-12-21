@@ -163,10 +163,10 @@ export const Bash: Tool = {
   readOnly: true, // allowed in plan mode but restricted to read-only commands there
   parallel: false,
   description: (inst) =>
-    'Run a shell command (zsh, login environment) in the working directory and return its combined stdout/stderr plus the exit code. The working directory persists between calls. ' +
-    'Prefer the dedicated tools (Read, Glob, Grep, Edit, Write) over cat/find/grep/sed. Quote paths containing spaces. Default timeout 120000 ms (max 600000). ' +
-    'Set run_in_background for long-running processes (dev servers, watchers, long builds): it returns a task id immediately and you are told when it finishes; use TaskGet to read output and TaskStop to stop it.' +
-    ' Oversized output is spilled to a file (path in the result) — page through it with Read instead of re-running. ' + (inst.ctx.deps.config().sandbox !== 'off' ? 'Commands run sandboxed (writes confined to the project unless dangerouslyDisableSandbox is set, which asks first). ' : '') + (isReadOnlyShell(inst) ? ' In this mode only read-only commands are permitted (no redirects, no writes, no mutating git).' : ''),
+    'Run a shell command (zsh, login environment) in the working directory; returns combined stdout/stderr and exit code. Working directory persists between calls. ' +
+    'Prefer dedicated tools (Read, Glob, Grep, Edit, Write) over cat/find/grep/sed. Quote paths with spaces. Default timeout 120000 ms (max 600000). ' +
+    'Set run_in_background for long-running processes (dev servers, watchers, builds): returns a task id, you are notified when it finishes (TaskGet reads output, TaskStop stops it). ' +
+    'Oversized output is spilled to a file (path in the result) — Read it with offset/limit instead of re-running. ' + (inst.ctx.deps.config().sandbox !== 'off' ? 'Commands run sandboxed (writes confined to the project unless dangerouslyDisableSandbox is set, which asks first). ' : '') + (isReadOnlyShell(inst) ? ' In this mode only read-only commands are permitted (no redirects, no writes, no mutating git).' : ''),
   schema: {
     type: 'object',
     properties: {

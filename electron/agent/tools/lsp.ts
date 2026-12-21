@@ -19,7 +19,7 @@ export const LSP: Tool = {
   readOnly: true,
   parallel: true,
   description: () =>
-    'Language-server intelligence for a source file (1-based line/character). Prefer LSP over Grep when you need exact definitions, references, implementations or call hierarchy (avoids false positives from text search); use Grep for broad pattern hunting across many files. Operations: goToDefinition, findReferences, hover, documentSymbol, workspaceSymbol (uses the query field), goToImplementation, prepareCallHierarchy, incomingCalls, outgoingCalls (the last three need a position on a callable; incoming/outgoing reuse your last prepareCallHierarchy at that position). Servers used when installed: typescript-language-server, sourcekit-lsp, gopls, rust-analyzer, pylsp/pyright, clangd.',
+    'Language-server intelligence for a source file (1-based line/character): goToDefinition, findReferences, hover, documentSymbol, workspaceSymbol (uses query), goToImplementation, prepareCallHierarchy, incomingCalls, outgoingCalls (call hierarchy needs a position on a callable; incoming/outgoing reuse your last prepareCallHierarchy there). Prefer LSP over Grep for exact definitions/references; use Grep for broad pattern hunting. Servers when installed: typescript-language-server, sourcekit-lsp, gopls, rust-analyzer, pylsp/pyright, clangd.',
   schema: {
     type: 'object',
     properties: {
