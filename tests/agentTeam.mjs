@@ -63,6 +63,11 @@ function decide(body) {
   const isMain = sys.includes('You are Nimbus, an agentic coding assistant')
   const isFork = isMain && lastUser.includes('You are now a forked copy')
 
+  if (isFork && lastUser.includes('JOIN_THIS')) return { delay: 120, text: 'ACTUAL_REPORT' }
+  if (isFork && lastUser.includes('EARLY_PARENT')) {
+    if (last.role === 'tool') return { text: 'EARLY_PARENT_DONE' }
+    return { tool: [{ name: 'Agent', args: { description: 'delayed nested child', prompt: 'LATE_CHILD', run_in_background: true } }] }
+  }
   if (isFork) {
     if (lastUser.includes('FORK_TASK')) {
       if (lastTool.includes('FORK_CHILD_OK')) return { text: 'FORK_DONE' }
@@ -71,6 +76,7 @@ function decide(body) {
   }
   if (isChild) {
     serverState.childCalls++
+    if (lastUser.includes('LATE_CHILD')) return { delay: 180, text: 'LATE_UNIQUE_REPORT' }
     if (lastUser.includes('HOOK_AGENT_TASK')) return { delay: 80, text: 'HOOK_AGENT_DONE' }
     if (lastUser.includes('SLOW_WF')) return { delay: 3000, text: 'SLOW_WF_OK' }
     if (lastUser.includes('SLOW_AGENT')) return { delay: 3000, text: 'SLOW_AGENT_OK' }
@@ -92,6 +98,15 @@ function decide(body) {
     return { text: 'CHILD_FALLBACK' }
   }
   if (isMain) {
+    if (allUser.includes('NESTED_START')) {
+      if (allUser.includes('LATE_UNIQUE_REPORT')) return { text: 'NESTED_COMPLETE' }
+      if (last.role === 'tool' || allUser.includes('EARLY_PARENT_DONE')) return { text: 'NESTED_WAIT' }
+      return { tool: [{ name: 'Agent', args: { description: 'short fork', prompt: 'EARLY_PARENT', subagent_type: 'fork' } }] }
+    }
+    if (allUser.includes('WF_JOIN')) {
+      if (last.role === 'tool') return { text: 'JOIN_COMPLETE' }
+      return { tool: [{ name: 'Workflow', args: { script: "return await agent('JOIN_THIS', {agentType:'fork'})" } }] }
+    }
     if (allUser.includes('MULTI_START')) {
       if (toolText.includes('RESULT_A') && toolText.includes('RESULT_B')) return { text: 'MULTI_COMPLETE' }
       return { tool: [
@@ -328,6 +343,18 @@ t('default parallelAgents pool cap is 4', req(tmp + '/out/electron/agent/instanc
   t('background workflow: tracked as a background task and completed', task?.status === 'done' && String(task?.output || '').includes('BGF:WRA'))
 }
 
+{
+  const joined = startRun('WF_JOIN')
+  await waitDone(joined)
+  const call = joined.events.find(e => e.type === 'tool_call' && e.call.status === 'done')
+  t('workflow: joins delayed fork answer, never its launch receipt', call?.call.output === 'ACTUAL_REPORT' && joined.events.filter(e => e.type === 'subagent_done').length === 1)
+  fs.writeFileSync(path.join(runDir, 'edit.txt'), 'changed')
+  const before = serverState.childCalls
+  const edited = startRun('WF_RESUME_START')
+  await waitDone(edited)
+  t('workflow: changed workspace invalidates explicit resume', serverState.childCalls === before + 2 && !edited.events.some(e => /resumed \(cached\)/.test(e.message)))
+}
+
 // ---------------- 3c. TaskStop cancels a running background workflow ----------------
 {
   const began = Date.now()
@@ -353,6 +380,27 @@ t('default parallelAgents pool cap is 4', req(tmp + '/out/electron/agent/instanc
   t('background agent: registered as a background task', ctx.bg.list().some((x) => x.kind === 'agent' && x.status === 'done'))
 }
 
+{
+  const git = req(tmp + '/out/electron/services/git.js')
+  const oldDirty = git.dirtyFiles
+  let unblock
+  git.dirtyFiles = async () => {
+    await new Promise(resolve => { unblock = resolve })
+    throw new Error('cleanup sentinel')
+  }
+  const c = startRun('BG_START')
+  for (let i = 0; i < 200 && !c.run.ctx.handles.size; i++) await sleep(5)
+  const worker = [...c.run.ctx.handles.values()][0]
+  worker.worktree = { path: path.join(tmp, 'dummy'), branch: 'test', base: '' }
+  for (let i = 0; i < 200 && !unblock; i++) await sleep(5)
+  t('cleanup keeps worker live while root waits', worker.stage === 'finalizing' && worker.status === 'running' && !c.events.some(e => e.type === 'done'))
+  unblock?.()
+  await waitDone(c)
+  git.dirtyFiles = oldDirty
+  const reports = c.events.filter(e => e.type === 'subagent_done')
+  t('failed cleanup still delivers exactly one report before root done', reports.length === 1 && reports[0].reason === 'error' && reports[0].result.includes('cleanup sentinel') && c.events.indexOf(reports[0]) < c.events.findIndex(e => e.type === 'done') && finalText(c.events).includes('BG_COMPLETE'))
+}
+
 // ---------------- 5. fork can spawn a nested agent (no deadlock) and reports back ----------------
 {
   const ctx = startRun('FORK_START')
@@ -366,6 +414,18 @@ t('default parallelAgents pool cap is 4', req(tmp + '/out/electron/agent/instanc
   t('fork: final result delivered back to main', txt.includes('FORK_COMPLETE'))
 }
 
+{
+  const c = startRun('NESTED_START')
+  await waitDone(c)
+  const events = flatten(c.events)
+  const worker = events.find(e => e.type === 'subagent_start' && e.description === 'delayed nested child')
+  const parentDone = events.findIndex(e => e.type === 'subagent_done' && e.id === worker?.parentId)
+  const finalizing = events.findIndex(e => e.type === 'subagent_progress' && e.stage === 'finalizing' && e.id === worker?.id)
+  const reports = events.filter(e => e.type === 'subagent_done' && e.id === worker?.id)
+  t('nested background: late progress and one report survive parent completion', parentDone >= 0 && finalizing > parentDone && reports.length === 1 && reports[0].executionId === worker.executionId && reports[0].result === 'LATE_UNIQUE_REPORT')
+  t('nested background: root receives the late report before finishing', finalText(c.events).includes('NESTED_COMPLETE') && events.indexOf(reports[0]) < events.findIndex(e => e.type === 'done'))
+}
+
 // ---------------- 5b. SendMessage: teammate message reaches main, and a finished agent resumes with a follow-up ----------------
 {
   const ctx = startRun('MSG_START')
@@ -373,6 +433,9 @@ t('default parallelAgents pool cap is 4', req(tmp + '/out/electron/agent/instanc
   const txt = finalText(ctx.events)
   const flat = flatten(ctx.events)
   const sends = flat.filter((e) => e.type === 'tool_call' && e.call.name === 'SendMessage' && e.call.status === 'done')
+  const executions = flat.filter(e => e.type === 'subagent_start' && e.name === 'talker')
+  t('resume: new execution id, stable worker id', executions.length === 2 && executions[1].resumed && executions[0].id === executions[1].id && new Set(executions.map(e => e.executionId)).size === 2)
+  t('resume: correlated finalization and per-execution usage', executions.every(s => flat.some(e => e.type === 'subagent_progress' && e.stage === 'finalizing' && e.executionId === s.executionId) && flat.some(e => e.type === 'subagent_done' && e.reason === 'stop' && e.executionId === s.executionId && (!s.resumed || (e.toolCount === 0 && e.inputTokens === 12)))))
   const talker = flat.filter((e) => e.type === 'subagent_done' && e.id === flat.find((s) => s.type === 'subagent_start' && s.name === 'talker')?.id)
   const out = sends.map((e) => String(e.call.output || '')).join('\n')
   t('SendMessage: teammate message delivered to main (main saw it on its next turn)', sends.length === 2 && /Message delivered to the main agent/.test(out) && serverState.sawTalkPing === true)
@@ -418,6 +481,64 @@ t('default parallelAgents pool cap is 4', req(tmp + '/out/electron/agent/instanc
   await waitDone(ctx)
   const done = ctx.events.find((e) => e.type === 'subagent_done' && e.id === start?.id)
   t('stop: aborting a running foreground Agent stops it quickly (host stopTask path)', Boolean(h) && done?.status === 'aborted' && Date.now() - t0 < 1500 && finalText(ctx.events).includes('STOP_AGENT_COMPLETE'))
+}
+
+{
+  const { spawnAgent, deliverMessage } = req(tmp + '/out/electron/agent/subagents.js')
+  const { modsBridge } = req(tmp + '/out/electron/mods/bridge.js')
+  const c = startRun('STOP_AGENT_START')
+  for (let i = 0; i < 200 && !c.events.some(e => e.type === 'subagent_start'); i++) await sleep(10)
+  const ctx = c.run.ctx
+  const launch = (input) => spawnAgent(ctx.root, { prompt: 'SLOW_AGENT', run_in_background: true, ...input }, { id: 'probe', progress() {} })
+  const results = await Promise.all([launch({name:'racer'}), launch({name:'racer'})])
+  t('names reserved before asynchronous setup', results.filter(r => r.isError).length === 1)
+  const worker = ctx.handles.get(ctx.names.get('racer'))
+  const task = () => c.bg.list().find(x => x.id === worker.id)
+  task().stop()
+  await worker.promise
+  await launch({name:'sender', prompt:''})
+  const retried = await launch({name:'sender'})
+  t('setup failure releases name', !retried.isError)
+  const sender = ctx.handles.get(ctx.names.get('sender')).inst
+  for (const from of [sender, ctx.root]) {
+    const prev = worker.executionId
+    await deliverMessage(ctx, from, 'racer', 'SLOW_AGENT')
+    task().stop()
+    await worker.promise
+    t('stop after ' + (from.isRoot ? 'direct' : 'relay') + ' resume', worker.status === 'aborted' && worker.executionId !== prev)
+  }
+  worker.worktree = { path: path.join(tmp,'removed'), branch:'gone', base:'' }
+  t('removed worktree cannot resume', (await deliverMessage(ctx, null, 'racer', 'hello')).isError)
+  ctx.root.def = { ...ctx.agentDefs[0], tools: ['Agent','Read'], readOnly:true }
+  await launch({name:'limited'})
+  const limited = ctx.handles.get(ctx.names.get('limited'))
+  t('read-only and allowlist inherited', limited.inst.def.readOnly && limited.inst.def.tools.join(',') === 'Agent,Read')
+  ctx.root.def = null
+  ctx.agentDefs.push({ ...ctx.agentDefs.find(d => d.name === 'general-purpose'), name:'one-step', maxTurns:1 })
+  await launch({name:'short', prompt:'TALK_TASK', subagent_type:'one-step'})
+  const short = ctx.handles.get(ctx.names.get('short'))
+  await short.promise
+  t('step limit is never a completed answer', short.reason === 'max_steps' && short.status === 'error')
+  const { Workflow } = req(tmp + '/out/electron/agent/tools/workflow.js')
+  const runWorkflow = args => Workflow.run(ctx.root, args, { id: 'wf-probe', progress() {} })
+  const script = "phase('verify'); return await agent('FRESH_PROBE')"
+  const count = () => c.events.filter(e => e.type === 'subagent_done' && e.status === 'done' && e.inputTokens > 0).length
+  const start = count()
+  await runWorkflow({ script })
+  await runWorkflow({ script })
+  await runWorkflow({ script, resumeFromRunId: c.runId, fresh: true })
+  t('workflow: no implicit same-run reuse and fresh always executes', count() === start + 3)
+  const limitedResult = await runWorkflow({ script: "try { return await agent('TALK_TASK', {agentType:'one-step'}) } catch (e) { return 'REJECTED:' + e.message }" })
+  t('workflow: rejects step-limited answers', limitedResult.output.includes('REJECTED:Agent max_steps'))
+  const old = modsBridge.agentSpawn
+  ctx.root.planMode = true
+  modsBridge.agentSpawn = async () => ({subagentType:'general-purpose'})
+  t('plan restrictions checked after type rewrite', (await launch({subagent_type:'Explore'})).isError)
+  modsBridge.agentSpawn = old
+  ctx.agentDefs = ctx.agentDefs.map(d => d.name === 'Explore' ? {...d, readOnly:false, tools:'all'} : d)
+  t('overridden writable Explore rejected', (await launch({subagent_type:'Explore'})).isError)
+  c.run.abort()
+  await waitDone(c)
 }
 
 // ---------------- 6c. agent-action hook: PostToolUse hook spawns a background subagent ----------------

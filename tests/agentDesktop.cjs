@@ -1,0 +1,329 @@
+// Standalone macOS UI smoke test: node tests/agentDesktop.cjs (Node 22.4+).
+// Set NIMBUS_EXECUTABLE to the packaged Nimbus executable to test a release.
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const http = require('node:http')
+const os = require('node:os')
+const path = require('node:path')
+const { spawn } = require('node:child_process')
+const { once } = require('node:events')
+const { setTimeout: delay } = require('node:timers/promises')
+const root = path.resolve(__dirname, '..')
+const home = fs.mkdtempSync(path.join(os.tmpdir(), 'nimbus-desktop-'))
+const profile = path.join(home, 'profile')
+const workspace = path.join(home, 'workspace')
+const temp = path.join(home, 'tmp')
+const skill = path.join(profile, 'skills', 'desktopcheck')
+for (const dir of [workspace, temp, skill]) fs.mkdirSync(dir, { recursive: true })
+fs.writeFileSync(path.join(skill, 'SKILL.md'), `---
+name: desktopcheck
+description: Synthetic desktop smoke test
+disable-model-invocation: true
+---
+ManualFixtureBody
+`)
+const model = 'desktop-fixture'
+const errors = []
+const children = new Set()
+let toolSeq = 0
+let mcpCalls = 0
+let interruptions = 0
+let heldWorkers = 0
+let continuations = 0
+let continueClicked = false
+let app, socket, evaluate, debugPort, failure
+
+function rpc({ id, method, params }) {
+  let result
+  if (method === 'initialize') {
+    result = { protocolVersion: params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'fixture', version: '1' } }
+  } else if (method === 'tools/list') {
+    result = { tools: [{ name: 'probe', description: 'Desktop test probe', inputSchema: { type: 'object', properties: { value: { type: 'string' } }, required: ['value'] } }] }
+  } else if (method === 'tools/call') {
+    assert.equal(params.name, 'probe')
+    assert.equal(params.arguments.value, 'ping')
+    mcpCalls++
+    result = { content: [{ type: 'text', text: 'DesktopPong' }] }
+  } else if (id == null) return
+  else return { jsonrpc: '2.0', id, error: { code: -32601, message: 'Method not found' } }
+  return { jsonrpc: '2.0', id, result }
+}
+
+function reply({ messages, tools = [] }) {
+  const names = tools.map(t => t.function.name)
+  const last = messages.at(-1)
+  const content = JSON.stringify(last.content)
+  if (!names.length) return 'Desktop smoke test'
+  if (content.includes('Continue the interrupted request.')) {
+    assert(continueClicked, 'Recovery must wait for explicit Continue')
+    assert.equal(++continuations, 1)
+    assert.match(content, /Do not repeat completed actions/)
+    assert.match(content, /Unfinished workers.*Checkpoint worker/)
+    for (const marker of ['DelegationVerified', 'WorkflowVerified', 'ConnectorVerified', 'ManualSkillVerified', 'InterruptFixture']) {
+      assert(messages.some(m => JSON.stringify(m.content).includes(marker)), 'Missing recovery history: ' + marker)
+    }
+    return 'RecoveryVerified'
+  }
+  if (content.includes('HoldCheckpointTask')) {
+    assert.equal(++heldWorkers, 1, 'Interrupted worker replayed')
+    return null // Leave the child stream open until the first Electron process exits.
+  }
+  if (content.includes('InterruptFixture')) {
+    assert.equal(++interruptions, 1, 'Interrupted request replayed')
+    return ['Agent', { description: 'Checkpoint worker', prompt: 'HoldCheckpointTask', subagent_type: 'general-purpose' }]
+  }
+  if (last.role === 'tool') {
+    if (content.includes('WorkerReport')) return 'DelegationVerified'
+    if (content.includes('FlowResult:FlowReport')) return 'WorkflowVerified'
+    if (content.includes('DesktopPong')) return 'ConnectorVerified'
+    throw Error('Unexpected tool output: ' + content.slice(-500))
+  }
+  if (content.includes('ManualFixtureBody')) {
+    assert.match(content, /User arguments: testarg/)
+    return 'ManualSkillVerified'
+  }
+  if (content.includes('WorkerTask') || content.includes('FlowTask')) {
+    assert(!names.includes('Workflow'), 'expected a child agent')
+    const task = content.includes('WorkerTask') ? 'Worker' : 'Flow'
+    children.add(task)
+    return task + 'Report'
+  }
+  if (content.includes('DelegateFixture')) return ['Agent', { description: 'Desktop worker', prompt: 'WorkerTask', subagent_type: 'general-purpose' }]
+  if (content.includes('WorkflowFixture')) return ['Workflow', { description: 'Desktop workflow', script: "phase('Check'); return 'FlowResult:' + await agent('FlowTask')" }]
+  if (content.includes('ConnectorFixture')) return [names.find(n => n.startsWith('mcp__') && n.includes('probe')), { value: 'ping' }]
+  throw Error('Unexpected prompt: ' + content.slice(-200))
+}
+
+const server = http.createServer(async (req, res) => {
+  try {
+    const json = data => {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify(data))
+    }
+    if (req.url === '/v1/models') return json({ data: [{ id: model, object: 'model' }] })
+    if (req.method !== 'POST') return res.writeHead(405).end()
+    let raw = ''
+    for await (const chunk of req) raw += chunk
+    const body = JSON.parse(raw)
+    if (req.url === '/mcp') {
+      const response = rpc(body)
+      return response ? json(response) : res.writeHead(202).end()
+    }
+    assert.equal(req.url, '/v1/chat/completions')
+    const answer = reply(body)
+    if (answer === null) {
+      res.writeHead(200, { 'content-type': 'text/event-stream' })
+      res.write(': waiting for interruption\n\n')
+      return
+    }
+    if (!body.stream) return json({ choices: [{ message: { role: 'assistant', content: answer } }] })
+    const tool = Array.isArray(answer)
+    if (tool) assert(body.tools.some(t => t.function.name === answer[0]), `Tool not advertised: ${answer[0]}`)
+    console.log('Provider:', tool ? answer[0] : answer)
+    res.writeHead(200, { 'content-type': 'text/event-stream' })
+    const send = (delta, finish_reason) => res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason }] })}\n\n`)
+    if (tool) {
+      const [name, args] = answer
+      send({ role: 'assistant', tool_calls: [{ index: 0, id: 'fixture_' + ++toolSeq, type: 'function', function: { name, arguments: '' } }] })
+      send({ tool_calls: [{ index: 0, function: { arguments: JSON.stringify(args) } }] })
+    } else send({ role: 'assistant', content: answer })
+    send({}, tool ? 'tool_calls' : 'stop')
+    res.end('data: [DONE]\n\n')
+  } catch (e) {
+    failure = e
+    res.writeHead(500).end()
+  }
+})
+
+async function wait(label, check) {
+  const end = Date.now() + 20000
+  while (Date.now() < end) {
+    if (failure) throw failure
+    const value = await check()
+    if (value) return value
+    await delay(100)
+  }
+  throw Error('Timed out waiting for ' + label)
+}
+
+async function connect() {
+  await wait('debug port', () => debugPort)
+  const page = await wait('main page', async () => {
+    const pages = await (await fetch(`http://127.0.0.1:${debugPort}/json/list`, { signal: AbortSignal.timeout(3000) })).json()
+    return pages.find(p => p.type === 'page' && /^(nimbus-ui:\/\/app\/|file:.*\/renderer\/index\.html)/.test(p.url))
+  })
+  socket = new WebSocket(page.webSocketDebuggerUrl)
+  await once(socket, 'open', { signal: AbortSignal.timeout(5000) })
+  const pending = new Map()
+  let seq = 0
+  socket.onmessage = ({ data }) => {
+    const { id, method, params, error, result } = JSON.parse(data)
+    if (id) {
+      pending.get(id)?.(error, result)
+      pending.delete(id)
+    } else if (method === 'Runtime.exceptionThrown') {
+      errors.push(params.exceptionDetails.exception?.description || params.exceptionDetails.text)
+    } else if (method === 'Runtime.consoleAPICalled' && ['error', 'warning', 'assert'].includes(params.type)) {
+      const message = params.args.map(a => a.value ?? a.description).join(' ')
+      console.log('Renderer', params.type, message)
+      if (params.type !== 'warning') errors.push(message)
+    }
+  }
+  function call(method, params = {}) {
+    return new Promise((resolve, reject) => {
+      const id = ++seq
+      const timeout = setTimeout(() => reject(Error('CDP timeout: ' + method)), 5000)
+      pending.set(id, (error, result) => {
+        clearTimeout(timeout)
+        if (error) reject(Error(error.message))
+        else resolve(result)
+      })
+      socket.send(JSON.stringify({ id, method, params }))
+    })
+  }
+  await call('Runtime.enable')
+  evaluate = async expression => {
+    const { result, exceptionDetails } = await call('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })
+    if (exceptionDetails) throw Error(exceptionDetails.exception?.description || exceptionDetails.text)
+    return result.value
+  }
+  return call
+}
+
+async function run() {
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const base = `http://127.0.0.1:${server.address().port}`
+  const providers = Object.fromEntries(['lmstudio','ollama','openrouter','omlx','opencode','anthropic','localmlx'].map(id => [id, { enabled: false }]))
+  providers.custom = { enabled: true, baseURL: base + '/v1', model }
+  const config = {
+    providers, defaultProviderId: 'custom', defaults: { providerId: 'custom', model, permissionMode: 'auto' },
+    ui: { mode: 'code' },
+    desktop: { autoCheckUpdates: false, menuBar: false, spotlightIndexing: false, quickShortcut: 'none' },
+    notifications: { sound: false, desktop: false },
+    code: { pinnedFolders: [workspace], trustedFolders: [workspace], autoMemory: false, promptSuggestions: false, summaryAndNextSteps: false, labelSessions: false, unrelatedTask: 'ignore' },
+    capabilities: {
+      mcpServers: [{ id: 'fixture', name: 'fixture', enabled: true, command: '', args: [], env: {}, transport: 'http', url: base + '/mcp' }],
+      mcpToolPolicies: { fixture: { probe: 'allow' } }
+    }
+  }
+  fs.writeFileSync(path.join(profile, 'nimbus-config.json'), JSON.stringify(config))
+  const call = await launch()
+  const visible = expr => wait(expr, () => evaluate(expr))
+  await visible(`!!document.querySelector('.cd-textarea')`)
+  assert.equal(await evaluate('(async () => (await window.nimbus.getConfig()).code.pinnedFolders[0])()'), workspace)
+  await visible(`window.nimbus.mcpList().then(rows => rows.some(r => r.id === 'fixture' && r.status === 'ready'))`)
+  async function submit(prompt) {
+    await evaluate(`document.querySelector('.cd-textarea').focus()`)
+    await call('Input.insertText', { text: prompt })
+    await visible(`!!document.querySelector('.cd-send:not(.is-stop):enabled')`)
+    await evaluate(`document.querySelector('.cd-send:not(.is-stop):enabled').click()`)
+  }
+  const cases = [
+    ['DelegateFixture', 'DelegationVerified'],
+    ['WorkflowFixture', 'WorkflowVerified'],
+    ['ConnectorFixture', 'ConnectorVerified'],
+    ['/desktopcheck testarg', 'ManualSkillVerified']
+  ]
+  for (const [prompt, expected] of cases) {
+    await submit(prompt)
+    if (prompt === 'WorkflowFixture') {
+      const card = `document.querySelector('.cd-perm[role=alertdialog]')`
+      await visible(`${card}?.innerText.includes('Run a dynamic workflow: Desktop workflow') || document.querySelector('.cd-session')?.innerText.includes('WorkflowVerified')`)
+      await evaluate(`[...(${card}?.querySelectorAll('button') || [])].find(b => b.innerText === 'Allow once')?.click()`)
+    }
+    await visible(`document.querySelector('.cd-session')?.innerText.includes('${expected}') && !document.querySelector('.cd-send.is-stop')`)
+    console.log('PASS composer →', expected)
+  }
+
+  await submit('InterruptFixture')
+  await wait('in-flight worker', () => heldWorkers === 1)
+  const checkpoint = await wait('saved worker checkpoint', () => {
+    const dir = path.join(profile, 'conversations')
+    for (const name of fs.readdirSync(dir).filter(n => n.endsWith('.json'))) {
+      const c = JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8'))
+      if (c.recovery?.workers.some(w => w.description === 'Checkpoint worker')) return c
+    }
+  })
+  const history = checkpoint.messages.map(({ id, role, content }) => ({ id, role, content }))
+  await stopApp()
+  await launch()
+  const banner = `document.querySelector('.cd-session .cd-cowork-banner[role=status]')`
+  await visible(`${banner}?.innerText.includes('No action will repeat automatically.')`)
+  assert.match(await evaluate(`${banner}.innerText`), /Interrupted actions: 1/)
+  const saved = () => evaluate(`window.nimbus.getConversations().then(cs => cs.find(c => c.id === ${JSON.stringify(checkpoint.id)}))`)
+  const assertHistory = c => assert.deepEqual(c.messages.slice(0, history.length).map(({ id, role, content }) => ({ id, role, content })), history)
+  const recovered = await wait('interrupted tool marked as error', async () => {
+    const c = await saved()
+    return c?.messages.some(m => m.toolCalls?.some(t => t.status === 'error' && t.output?.includes('Interrupted'))) && c
+  })
+  assertHistory(recovered)
+  assert.equal(recovered.messages.length, history.length)
+  for (const [, expected] of cases) await visible(`document.querySelector('.cd-session').innerText.includes('${expected}')`)
+  assert.equal(continuations, 0)
+  assert.equal(mcpCalls, 1)
+  console.log('PASS restart → interruption banner, preserved transcript, no automatic replay')
+  continueClicked = true
+  await evaluate(`[...${banner}.querySelectorAll('button')].find(b => b.innerText.trim() === 'Continue').click()`)
+  await visible(`document.querySelector('.cd-session')?.innerText.includes('RecoveryVerified') && !document.querySelector('.cd-send.is-stop') && !${banner}`)
+  const finished = await wait('cleared persisted checkpoint', async () => {
+    const c = await saved()
+    return !c?.recovery && c?.messages.at(-1)?.content.includes('RecoveryVerified') && c
+  })
+  assertHistory(finished)
+  assert.deepEqual([interruptions, heldWorkers, continuations], [1, 1, 1])
+  console.log('PASS Continue → RecoveryVerified, checkpoint cleared, no retried actions')
+  assert.deepEqual([...children], ['Worker', 'Flow'])
+  assert.equal(mcpCalls, 1)
+  assert.deepEqual(errors, [])
+  console.log('PASS renderer console and child/MCP calls')
+}
+
+async function launch() {
+  debugPort = undefined
+  const packaged = process.env.NIMBUS_EXECUTABLE
+  const executable = packaged ? path.resolve(packaged) : path.join(root, 'node_modules/electron/dist/Electron.app/Contents/MacOS/Electron')
+  console.log('Launching', executable, 'isolated in', home)
+  const args = ['--user-data-dir=' + profile, '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=0', '--disable-background-networking']
+  if (!packaged) args.push(root)
+  app = spawn(executable, args, {
+    cwd: workspace, stdio: ['ignore', 'ignore', 'pipe'],
+    env: { HOME: home, CFFIXED_USER_HOME: home, TMPDIR: temp + '/', PATH: '/usr/bin:/bin:/usr/sbin:/sbin', LANG: 'en_US.UTF-8' }
+  })
+  app.on('error', e => { failure = e })
+  app.on('exit', (code, signal) => { if (!app.killed) failure = Error(`Electron exited ${code ?? signal}`) })
+  app.stderr.on('data', chunk => {
+    process.stderr.write(chunk)
+    debugPort ||= /DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)/.exec(chunk)?.[1]
+  })
+  return connect()
+}
+
+async function stopApp() {
+  socket?.close()
+  if (app?.pid && app.exitCode === null && !app.signalCode) {
+    const exited = once(app, 'exit')
+    app.kill('SIGTERM')
+    const kill = setTimeout(() => app.kill('SIGKILL'), 4000)
+    await exited
+    clearTimeout(kill)
+  }
+}
+
+async function close() {
+  await stopApp()
+  server.close()
+  server.closeAllConnections()
+  fs.rmSync(home, { recursive: true, force: true, maxRetries: 3 })
+}
+for (const signal of ['SIGINT', 'SIGTERM']) {
+  process.once(signal, () => {
+    failure = Error('Interrupted by ' + signal)
+    app?.kill('SIGTERM')
+  })
+}
+run().catch(async e => {
+  process.exitCode = 1
+  console.error(e, errors)
+  if (evaluate && socket.readyState === WebSocket.OPEN) console.error(await evaluate('document.body.innerText.slice(-1500)').catch(String))
+}).finally(close)
