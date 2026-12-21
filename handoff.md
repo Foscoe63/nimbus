@@ -793,4 +793,15 @@ All seven Suggested next pass items implemented across eight parallel lanes, int
 - Live dev Electron CDP in isolated HOME/userData with all 17 mods enabled: Settings → Mods shows 17 cards, all "running" with expected hook counts and no errors; clean shutdown. (Real profile was left read-only except restoring the 11 missing manifest files and updating the Nimbus-owned switchboard mod's manifest lookup; config modsEnabled unchanged.)
 - Built/installed via `npm run dist:app`: Developer-ID signed (not notarized; no notary credentials in env), copied to /Applications/Nimbus.app; app.asar sha256 4449c099ed1b88529f306468b95616f8e6dd6162c204a8ee70be7235c618cadf matches dist; codesign --verify --deep --strict passes. Installed-app CDP smoke in isolated HOME with all 17 mods enabled: Settings → Mods shows 17 cards, 17 running, 0 errors, no mod hook errors in main log.
 
+## 54. Agent lifecycle, controls and restart recovery (2026-12-21)
 
+- Worker IDs survive messages; execution IDs distinguish attempts. Keep the finish event after workspace cleanup and report delivery. Workflow journal reuse requires explicit resume, matching inputs and a reliable workspace revision. No detached children in isolated parents; workflow cancellation follows descendants.
+- Agent and workflow agent() accept optional `model: "auto"`, `complexity` (simple/standard/complex), and `model_options` mapping tiers to provider model IDs. Omit model to inherit. TaskList recommends ready, unowned work; it does not schedule it.
+- Example: `budget: {max_tokens: 24000}`. For `max_usd`, supply exact `model`, `input_usd_per_million` and `output_usd_per_million` inside budget. These caller-supplied rates are not a billing feed. Preflight estimates input; a response can overshoot. Limits are per agent across SendMessage, not aggregate limits on descendants or future runs.
+- Code checkpoints include Plan mode and up to 24 unfinished worker summaries (descriptions and recent tool names). Continue starts a new run with transcript and a recheck instruction. No automatic replay, process restoration or exactly-once guarantee. The newest 24 report snapshots (6,000 characters each) can be fetched via TaskGet with report: IDs.
+
+## 55. Tool calls, MCP and skill discovery (2026-12-21)
+
+- Preserve valid calls when repairing malformed batches. Account for provider attempts and reject stale MCP catalog bindings. Server IDs, not display labels, identify connections. Unsolicited custom notifications require a live, explicit server and method subscription; payloads stay private to correlated requests.
+- Skill metadata is revision-cached, source-qualified and filtered independently for slash commands and model use. Discovery ranks literal and related terms offline; no embedding service. Check all 16 catalogs (2,541 English keys).
+- Run `npm test` (includes agentTeam, repair, recovery, controls, stress, MCP and registry tests). On macOS, `npm run build && npm run test:desktop` exercises an isolated Electron profile. Set NIMBUS_EXECUTABLE to a packaged Contents/MacOS/Nimbus binary to check that bundle.

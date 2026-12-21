@@ -147,4 +147,21 @@ Remaining reference-only: Desktop side sessions (start_session/hand_off_to_sessi
 - UI fixes: ToolUse mod render props enriched in Chat ToolChip and Code ToolLine; CommandOutput props (command/args/isErrored) passed from Transcript/ErrorCard via MaskedText modProps (fixes skins hook errors).
 - Verification: typecheck pass; tests pass incl 6 new ModHost regression tests; isolated harness all 17 mods start and functional checks pass (Input Router routed Read/Bash/connector; screen-share masks all row types; skins panes/markdown/tool rows render; next-steps band; model-router judge; helper-desk/savvy-progress tools; no ~/.claude writes; switchboard lists all); live dev Electron isolated UI showed 17 running mod cards with no errors. Rebuilt/installed app asar sha256 4449c099ed1b88529f306468b95616f8e6dd6162c204a8ee70be7235c618cadf; installed-app CDP smoke (all 17 mods enabled, isolated HOME): 17 cards / 17 running / 0 errors.
 
+## Addendum 9 — agent orchestration and first-turn token measurements (2026-12-21)
 
+A static comparison with Claude Desktop 19.39161.4 informed the audit. Packaged code is evidence of implementation, not evidence of remote-service behavior. Nimbus keeps its own execution, permission and workflow model.
+
+| First “Hello” | Before optimization (9d1bd84) | After prompt work (54720aa) | With agent controls | Reduction vs 9d1bd84 |
+| --- | ---: | ---: | ---: | ---: |
+| Code | 21,029 | 9,404 | 9,781 | 53.5% |
+| Chat | 17,453 | 6,146 | 6,121 | 64.9% |
+
+These are provider-reported input tokens, not the earlier character estimates. Code gained 377 tokens relative to the optimized merge; Chat dropped 25. The new controls are not a further across-the-board token reduction.
+
+Method: run each source tree through AgentHost and the streaming OpenAI-compatible adapter, with a fresh local MLX-LM 0.32.2 server per mode and Qwen2.5-0.5B-Instruct-4bit. Enable optional device, file, artifact, browser and workflow capabilities in an isolated profile, with no external servers, skills, memory or project instructions. Cap generation at eight tokens, suppress tool execution, then repeat the identical body. The final Code / Chat requests exposed 44 / 31 tools. Cold cache reads were zero; exact repeats read 9,780 / 6,120 cached tokens. Nimbus counters matched raw stream usage. This is not a continuing chat, cloud billing estimate or guarantee about other templates.
+
+Review and regression coverage:
+
+- Check Plan mode at dispatch and after permission waits; prevent background workers escaping an isolated workspace or a cancelled workflow.
+- Detach cancelled MCP waiters without cancelling a shared poll. Route notifications by ownership, exposing only metadata on explicit subscriptions to unsolicited custom events. An isolated stdio check against @modelcontextprotocol/server-filesystem 2.5.0 enumerated 18 tools and read a fixture before and after reconnect.
+- Exercise concurrent runs, queue limits, stale responses, a 64-worker workflow, repair without replaying valid calls, source-qualified skills, and interrupted-session recovery. The real Electron composer harness uses a scripted model, synthetic manual skill and HTTP MCP fixture. It does not use a live user profile.
