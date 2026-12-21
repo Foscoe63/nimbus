@@ -487,6 +487,7 @@ export type AgentEvent =
   | { type: 'plan'; request: PlanRequest } // ExitPlanMode — approve/reject with respondPlan
   | { type: 'mode'; planMode: boolean } // plan mode entered/exited (EnterPlanMode/ExitPlanMode/user)
   | { type: 'notice'; level: 'info' | 'warn'; message: string } // e.g. "Background agent X finished"
+  | { type: 'compacted'; summary: string; messageCount: number } // engine summarised earlier turns; UI mirrors it so the context pill drops
   | { type: 'goal'; goal: Goal } // SetGoal/PauseGoal/goal met
   | { type: 'error'; error: string }
   | { type: 'done'; reason: 'stop' | 'aborted' | 'error' | 'max_steps' }

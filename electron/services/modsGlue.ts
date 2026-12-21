@@ -14,7 +14,7 @@ import { notify } from './notify'
 import { log } from './log'
 import { mcpManager, agentHost } from './agentHost'
 import { spawnAgent } from '../agent/subagents'
-import { maybeCompact } from '../agent/compact'
+import { maybeCompact, modelContextWindow } from '../agent/compact'
 import { oneShot } from '../agent/oneshot'
 import { PermissionPolicy } from '../agent/permissions'
 import { STATIC_TOOLS, collectTools } from '../agent/tools'
@@ -132,7 +132,7 @@ const env: ModEnv = {
   sessionUsage: (convId) => {
     const c = convId ? conversationById(convId) : null
     const used = c?.usage?.inputTokens || 0
-    const window = 200000
+    const window = modelContextWindow(c?.model || getConfigSync().defaults.model || '')
     // No pricing ledger: cost is unknown (null), never a fake $0. The host overlays the live context size.
     return { startedAt: c?.createdAt || Date.now(), context: { tokens: used, window, percent: window ? Math.round((used / window) * 100) : 0 }, rateLimits: [], cost: { usd: null } }
   },

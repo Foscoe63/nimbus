@@ -74,6 +74,7 @@ export function contextWindowFor(providerId: string, model: string): number {
   if (/\b1m\b|-1m|1000k/.test(m)) return 1_000_000
   if (k && Number(k[1]) >= 8) return Number(k[1]) * 1000
   if (providerId === 'anthropic' || m.includes('claude')) return 200_000
+  if (/deepseek.*v4/.test(m)) return 1_048_576
   return 128_000
 }
 
