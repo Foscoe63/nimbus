@@ -50,7 +50,19 @@ function findAsars(root) {
   return out;
 }
 
+// electron-builder only writes app-update.yml for zip/dmg targets, so `--dir` builds
+// (npm run dist:app) could check for updates but not download them. Add it here.
+function writeUpdateConfig(context) {
+  const { packager, appOutDir } = context;
+  const feed = [].concat(packager.config.publish || [])[0];
+  if (context.electronPlatformName !== "darwin" || !feed) return;
+  const file = path.join(appOutDir, packager.appInfo.productFilename + ".app", "Contents", "Resources", "app-update.yml");
+  if (fs.existsSync(file)) return;
+  fs.writeFileSync(file, "provider: " + feed.provider + "\nurl: " + feed.url + "\nupdaterCacheDirName: " + packager.appInfo.updaterCacheDirName + "\n");
+}
+
 module.exports = async function afterPack(context) {
+  writeUpdateConfig(context);
   const appOutDir = context.appOutDir;
   const removed = stripMaps(appOutDir);
   if (removed) console.log("[after-pack] stripped " + removed + " source map file(s) from " + appOutDir);
