@@ -392,6 +392,8 @@ export interface HookConfig {
   timeoutMs?: number
   /** plugin id this hook came from (plugin hooks only run while the plugin is enabled) */
   source?: string
+  /** folder of that plugin, given to the command as CLAUDE_PLUGIN_ROOT */
+  pluginRoot?: string
   /** http action */
   url?: string
   method?: string
@@ -458,7 +460,7 @@ export interface PermissionRequest {
   id: string
   runId: string
   tool: string
-  kind: 'bash' | 'write' | 'edit' | 'read-outside' | 'network' | 'mcp' | 'plan' | 'simulator' | 'computer' | 'android'
+  kind: 'bash' | 'write' | 'edit' | 'read-outside' | 'network' | 'mcp' | 'plan' | 'simulator' | 'computer' | 'android' | 'app'
   summary: string // human readable, e.g. the command line or file path
   input: Record<string, unknown>
 }

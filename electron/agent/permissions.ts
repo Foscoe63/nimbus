@@ -4,6 +4,8 @@ import os from 'os'
 import path from 'path'
 import type { PermissionMode, PermissionRequest } from '../../shared/types'
 import { expandHome } from './env'
+import { describeChanges, isEveryday, parseChanges } from './selfConfig'
+import { readsOnly } from './pluginInstall'
 import { commandConcern, isInterpreter, LOADER_VAR, mentionsCredentials, READERS } from './commandRules'
 
 type Kind = PermissionRequest['kind'] | 'android'
@@ -23,6 +25,8 @@ export interface PolicyOptions {
   toolAllow?: Set<string>
   /** app dirs (userData + ~/.nimbus): readable always; writes need the user, except in work folders (see APP_WORK_DIRS) */
   appDirs?: string[]
+  /** the installed app that is running (…/Nimbus.app): never changed from here, in any mode. A source checkout is an ordinary project. */
+  appBundle?: string
   mode: PermissionMode
   bypass: boolean
   /** allow edits/writes inside the project without asking even in manual mode (subagent mode acceptEdits) */
@@ -118,6 +122,28 @@ export function isProtectedAppPath(abs: string, appDirs: string[]): boolean {
       })
     })
   })
+}
+
+const CONFIG_FILE = 'nimbus-config.json'
+/** Is this path the folder `root` or something in it, ignoring case and following symlinks? */
+function within(abs: string, root: string): boolean {
+  const roots = [root, realPath(root)].map((r) => r.toLowerCase())
+  return [abs, realPath(abs)].map((p) => p.toLowerCase()).some((p) => roots.some((r) => p === r || p.startsWith(r + path.sep)))
+}
+
+/** Does this command write into the installed app? */
+function changesBundle(cmd: string, args: string[], cwd: string, bundle: string): boolean {
+  const abs = (a: string): string => resolveToken(a, cwd).abs
+  const files = args.filter((a) => !a.startsWith('-'))
+  const hit = (a: string | undefined): boolean => !!a && within(abs(a), bundle)
+  if (['rm', 'rmdir', 'mv', 'chmod', 'chown', 'touch', 'tee', 'truncate', 'unlink', 'trash', 'mkdir'].includes(cmd) && files.some(hit)) return true
+  if (['cp', 'mv', 'ditto', 'rsync', 'install', 'ln'].includes(cmd)) {
+    const to = files[files.length - 1]
+    if (hit(to)) return true
+    return !!to && abs(to).toLowerCase() === path.dirname(bundle).toLowerCase() && files.slice(0, -1).some((f) => path.basename(f).toLowerCase() === path.basename(bundle).toLowerCase())
+  }
+  if (cmd === 'sed' && args.some((a) => a.startsWith('-i'))) return files.some(hit)
+  return cmd === 'dd' && args.some((a) => a.startsWith('of=') && hit(a.slice(3)))
 }
 
 function hostOf(url: string): string {
@@ -439,7 +465,7 @@ function pathArg(arg: string): string | undefined {
   return /^(\/|~|\$\{?HOME\b)/.test(v) || /(^|\/)\.\.(\/|$)/.test(v) ? v : undefined
 }
 
-export function analyzeBash(command: string, startCwd: string, roots: string[], depth = 0, appDirs: string[] = []): CommandAnalysis {
+export function analyzeBash(command: string, startCwd: string, roots: string[], depth = 0, appDirs: string[] = [], appBundle?: string): CommandAnalysis {
   const parsed = parseShellFull(command)
   const res: CommandAnalysis = { risks: [], prefixes: [], opaque: parsed.incomplete || /\$\(|`|[<>]\(/.test(command), unknown: [], userOnly: false }
   const userRisk = (why: string): void => { res.risks.push(why); res.userOnly = true }
@@ -474,6 +500,7 @@ export function analyzeBash(command: string, startCwd: string, roots: string[], 
     for (const r of sc.redirects) {
       if (r === '/dev/null' || r === '/dev/stderr' || r === '/dev/stdout') continue
       const { abs } = resolveToken(r, cwd)
+      if (appBundle && within(abs, appBundle)) res.hardDeny = 'changes the installed Nimbus app'
       if (isProtected(r)) userRisk('changes Nimbus itself: ' + r)
       else if (outside(r)) res.risks.push('writes to ' + abs)
       else if (isSensitivePath(abs, cwd)) res.risks.push('writes to a sensitive path ' + abs)
@@ -492,6 +519,8 @@ export function analyzeBash(command: string, startCwd: string, roots: string[], 
     if (downloads && isInterpreter(cmd)) res.risks.push('downloads and runs code')
     const changes = !READERS.has(cmd) || concern.risks.length > 0
     if (changes && (isProtected('.') || [words[0], ...args].some((a) => isProtected(pathArg(a) ?? a)))) userRisk('may change Nimbus itself')
+    if (appBundle && changesBundle(cmd, args, cwd, appBundle)) res.hardDeny = 'changes the installed Nimbus app'
+    else if (appBundle && changes && (within(cwd, appBundle) || args.some((a) => within(resolveToken(pathArg(a) ?? a, cwd).abs, appBundle)))) userRisk('uses the installed Nimbus app')
     if (cmd === 'cd' || cmd === 'pushd') {
       const dir = args.find((a) => !a.startsWith('-')) || '~'
       if (outside(dir)) res.risks.push('works outside the project: ' + dir)
@@ -521,7 +550,7 @@ export function analyzeBash(command: string, startCwd: string, roots: string[], 
       const ciCombined = args.findIndex((a) => /^-[a-z]*c$/.test(a))
       const idx = ci >= 0 ? ci : ciCombined
       if (idx >= 0 && args[idx + 1]) {
-        const inner = analyzeBash(args[idx + 1], cwd, roots, depth + 1, appDirs)
+        const inner = analyzeBash(args[idx + 1], cwd, roots, depth + 1, appDirs, appBundle)
         if (inner.hardDeny) res.hardDeny = inner.hardDeny
         res.risks.push(...inner.risks)
         res.unknown.push(...inner.unknown)
@@ -679,7 +708,7 @@ export class PermissionPolicy {
     if (tool === 'Bash' || tool === 'Monitor') {
       const command = String(input.command || '')
       if (!command) return { decision: 'allow' }
-      const a = analyzeBash(command, cwd, this.roots, 0, this.opts.appDirs)
+      const a = analyzeBash(command, cwd, this.roots, 0, this.opts.appDirs, this.opts.appBundle)
       if (a.hardDeny) return { decision: 'deny', reason: 'Blocked: this command ' + a.hardDeny + ' and is never allowed.' }
       if (this.opts.sandbox && this.opts.sandbox !== 'off' && input.dangerouslyDisableSandbox === true && !bypass) {
         return { decision: 'ask', kind: 'bash', summary: 'Run unsandboxed (sandbox escape): ' + trunc(command, 500), memo: { kind: 'bash', keys: [], risky: true } }
@@ -694,7 +723,27 @@ export class PermissionPolicy {
       return { decision: 'ask', kind: 'bash', summary: trunc(command, 600) + note, memo, ...(a.userOnly ? { userOnly: true } : {}) }
     }
 
+    if ((tool === 'Write' || tool === 'Edit' || tool === 'NotebookEdit') && !cwd.startsWith('ssh://')) {
+      const target = this.resolvePath(input.file_path || input.notebook_path)
+      if (this.opts.appBundle && within(target, this.opts.appBundle)) return { decision: 'deny', reason: 'The installed Nimbus app cannot be edited. Change its source in a local repository and build it instead.' }
+      if ((this.opts.appDirs || []).some((d) => within(target, path.join(path.resolve(expandHome(d)), CONFIG_FILE)))) return { decision: 'deny', reason: 'Nimbus keeps its settings in memory, so edits to this file are lost. Use the NimbusSettings tool (action "set") instead.' }
+    }
+
     if (bypass) return { decision: 'allow' }
+
+    if (tool === 'NimbusSettings') {
+      const r = input.action === 'set' ? parseChanges(input.changes) : undefined
+      if (!r || 'error' in r) return { decision: 'allow' } // reading, or a request the tool will refuse
+      const everyday = isEveryday(r.changes)
+      if (everyday && (auto || this.opts.acceptEdits || this.isRemembered('app', 'settings'))) return { decision: 'allow' }
+      return { decision: 'ask', kind: 'app', summary: describeChanges(r.changes), memo: { kind: 'app', keys: everyday ? ['settings'] : [], risky: !everyday }, ...(everyday ? {} : { userOnly: true }) }
+    }
+    if (tool === 'NimbusPlugins') {
+      if (readsOnly(input.action)) return { decision: 'allow' }
+      const what = String(input.action || '').replace('_', ' ') + ' ' + trunc(String(input.name || ''), 200) + (input.marketplace ? ' from ' + trunc(String(input.marketplace), 200) : '')
+      const note = input.action === 'install' || input.action === 'update' ? ' (plugins can add skills, MCP servers and hooks that run on this Mac)' : ''
+      return { decision: 'ask', kind: 'app', summary: 'Plugins: ' + what + note, memo: { kind: 'app', keys: [], risky: true }, userOnly: true }
+    }
 
     if (cwd.startsWith('ssh://')) {
       const remoteDir = cwd.replace(/^ssh:\/\/[^/]+/, '') || '/'

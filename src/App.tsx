@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { api, uid } from './lib/api'
+import { runPluginCommand } from './lib/pluginCommand'
 import { handleSideSessionEvent } from './components/code/useAgentRun'
 import { accelFor, type MenuAction } from '../shared/shortcuts'
 import type { AppConfig, AppMode, ArtifactInfo, ArtifactKind, ArtifactTemplateInfo, Attachment, Conversation, Effort, PermissionMode, Project, RoutineInfo } from './lib/types'
@@ -497,7 +498,8 @@ function MainWindow() {
     [engine, setConvs, persist]
   )
   const chatSlashHandlers: Record<ChatSlashName, ChatSlashHandler> = {
-    clear: (_args, ctx) => clearChat(ctx.conversationId)
+    clear: (_args, ctx) => clearChat(ctx.conversationId),
+    plugin: (args) => runPluginCommand(args, openSettings)
   }
   const runChatBuiltin = (text: string, attachments: Attachment[], convId: string | null): boolean | null => {
     return runChatSlashCommand(text, { conversationId: convId, attachments }, chatSlashHandlers)

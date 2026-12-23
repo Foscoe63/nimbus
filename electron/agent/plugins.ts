@@ -70,6 +70,8 @@ function walkForPlugins(root: string, rootKind: 'claude' | 'nimbus', dir: string
         rootKind
       })
     }
+    // installed plugins are whole repositories: folders inside them are not further plugins
+    if (path.basename(path.dirname(dir)) === 'installed') return
     // keep walking: synced bundle roots can themselves look like plugins while containing real ones
   }
   if (depth >= MAX_DEPTH) return
@@ -215,7 +217,8 @@ export function parsePluginHooks(plugin: PluginDir): HookConfig[] {
           matcher: typeof g.matcher === 'string' && g.matcher ? g.matcher : undefined,
           command: h.command,
           timeoutMs: typeof h.timeout === 'number' ? h.timeout * 1000 : undefined,
-          source: plugin.id
+          source: plugin.id,
+          pluginRoot: plugin.path
         })
       }
     }

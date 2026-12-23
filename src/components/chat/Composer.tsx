@@ -158,7 +158,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     const builtins = CHAT_SLASH_COMMANDS.map((c) => ({
       key: 'chat:' + c.name,
       name: c.name,
-      description: c.name === 'clear' ? t('chat.slash.clearDescription') : c.description,
+      description: c.name === 'clear' ? t('chat.slash.clearDescription') : t('code.slash.plugin.desc'),
       argumentHint: c.arg || '',
       plugin: '',
       builtin: true,

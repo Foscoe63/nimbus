@@ -3,6 +3,7 @@ import { Archive, Copy, Eye, FolderOpen, GitFork, Laptop, Pencil, PanelRight, Pi
 import { Button, ConfirmDialog, IconButton, Menu, Modal, Spinner, toast, type MenuItem } from '../common'
 import { Markdown } from '../../lib/markdown'
 import { api, uid } from '../../lib/api'
+import { runPluginCommand } from '../../lib/pluginCommand'
 import type { AppConfig, Attachment, ChatMessage, Conversation, Effort, PermissionMode, SkillInfo } from '../../lib/types'
 import { accelFor } from '../../../shared/shortcuts'
 import { Composer, type ComposerHandle } from './Composer'
@@ -156,7 +157,7 @@ export function SessionView(p: SessionViewProps) {
     fork,
     subtask: (a) => { if (!a) toast({ title: tr('code.session.describeSubtask'), body: tr('code.session.describeSubtaskBody'), kind: 'info' }); else send('/subtask ' + a, [], 'cmd:subtask:' + uid()) },
     mcp: () => p.onOpenSettings('plugins'),
-    plugin: () => p.onOpenSettings('plugins'),
+    plugin: (a) => { runPluginCommand(a, p.onOpenSettings) },
     feedback: () => void api.openExternal(FEEDBACK_URL),
     model: () => comp.current?.openMenu('model'),
     effort: (a) => { const e = a.trim().toLowerCase(); if (e === 'low' || e === 'medium' || e === 'high') setEffortCmd(e); else comp.current?.openMenu('model') },

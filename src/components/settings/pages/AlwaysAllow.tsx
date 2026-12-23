@@ -7,7 +7,7 @@ import { useT } from '../../../lib/i18n/useT'
 import type { TFunction } from '../../../lib/i18n'
 
 function kindLabel(kind: string, t: TFunction): string {
-  return t({ bash: 'settings.alwaysAllow.kindBash', write: 'settings.alwaysAllow.kindWrite', edit: 'settings.alwaysAllow.kindEdit', 'read-outside': 'settings.alwaysAllow.kindReadOutside', network: 'settings.alwaysAllow.kindNetwork', mcp: 'settings.alwaysAllow.kindMcp', plan: 'settings.alwaysAllow.kindPlan', simulator: 'settings.alwaysAllow.kindSimulator', android: 'settings.alwaysAllow.kindAndroid', computer: 'settings.alwaysAllow.kindComputer' }[kind] ?? '') || kind
+  return t({ bash: 'settings.alwaysAllow.kindBash', write: 'settings.alwaysAllow.kindWrite', edit: 'settings.alwaysAllow.kindEdit', 'read-outside': 'settings.alwaysAllow.kindReadOutside', network: 'settings.alwaysAllow.kindNetwork', mcp: 'settings.alwaysAllow.kindMcp', app: 'code.perm.kind.app', plan: 'settings.alwaysAllow.kindPlan', simulator: 'settings.alwaysAllow.kindSimulator', android: 'settings.alwaysAllow.kindAndroid', computer: 'settings.alwaysAllow.kindComputer' }[kind] ?? '') || kind
 }
 function describeRule(r: RememberedPermission, t: TFunction): { name: string; sub: string } {
   const keys = (r.keys || []).filter(Boolean)

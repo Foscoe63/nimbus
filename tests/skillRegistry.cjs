@@ -157,7 +157,7 @@ test('agent host merges MCP sources by ID and rechecks plugin + run settings on 
   const file = require.resolve('../electron/services/agentHost')
   const mod = new Module(file)
   const local = Module.createRequire(file)
-  mod.require = id => ['path', 'fs', '../agent/plugins', '../agent/skillRegistry', '../agent/skills'].includes(id)
+  mod.require = id => ['path', 'fs', '../agent/plugins', '../agent/pluginInstall', '../agent/skillRegistry', '../agent/skills'].includes(id)
     ? local(id) : mocks[id] || {}
   for (const key of ['__nimbusMakeBrowser', '__nimbusShowBrowser']) {
     const original = globalThis[key]

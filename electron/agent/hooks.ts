@@ -23,6 +23,8 @@ export interface HookOutcome {
   deny?: string
   updatedInput?: Record<string, unknown>
   messages: string[]
+  /** text for the model (additionalContext in Claude Code hooks) */
+  context: string[]
   warnings: string[]
 }
 
@@ -56,11 +58,11 @@ export function renderHookTemplate(tpl: string, payload: HookPayload): string {
 function matches(h: HookConfig, event: HookConfig['event'], payload: HookPayload): boolean {
   if (h.event !== event) return false
   if (!h.matcher) return true
-  const subject = payload.tool_name || payload.agent_type || payload.agent_name || ''
+  const subject = payload.tool_name || payload.agent_type || payload.agent_name || (event === 'SessionStart' ? 'startup' : '')
   try { return new RegExp(h.matcher).test(subject) } catch { return h.matcher === subject }
 }
 
-function parseReply(stdout: string): { decision?: string; reason?: string; updatedInput?: Record<string, unknown>; systemMessage?: string } | null {
+function parseReply(stdout: string): { decision?: string; reason?: string; updatedInput?: Record<string, unknown>; systemMessage?: string; additionalContext?: unknown; hookSpecificOutput?: { additionalContext?: unknown } } | null {
   const s = stdout.trim()
   if (!s) return null
   const candidates = [s, ...s.split('\n').reverse()]
@@ -86,7 +88,7 @@ function runOne(h: HookConfig, payload: HookPayload): Promise<{ code: number | n
     }
     let child
     try {
-      child = spawn('/bin/zsh', ['-lc', h.command || ''], { cwd: payload.cwd, env: childEnv(), stdio: ['pipe', 'pipe', 'pipe'] })
+      child = spawn('/bin/zsh', ['-lc', h.command || ''], { cwd: payload.cwd, env: childEnv(h.pluginRoot ? { CLAUDE_PLUGIN_ROOT: h.pluginRoot } : undefined), stdio: ['pipe', 'pipe', 'pipe'] })
     } catch (e) {
       return done({ code: null, stdout: '', timedOut: false, error: String(e) })
     }
@@ -131,6 +133,8 @@ async function runHttp(h: HookConfig, payload: HookPayload, timeout: number): Pr
 function applyReply(reply: ReturnType<typeof parseReply>, event: HookConfig['event'], out: HookOutcome): boolean {
   if (!reply) return false
   if (reply.systemMessage) out.messages.push(String(reply.systemMessage).slice(0, 4000))
+  const context = reply.hookSpecificOutput?.additionalContext ?? reply.additionalContext
+  if (typeof context === 'string' && context.trim()) out.context.push(context.slice(0, 20000))
   if (reply.updatedInput && typeof reply.updatedInput === 'object') out.updatedInput = reply.updatedInput
   if (event === 'PreToolUse' && reply.decision === 'deny') {
     out.deny = (reply.reason || 'denied by hook').toString()
@@ -142,7 +146,7 @@ function applyReply(reply: ReturnType<typeof parseReply>, event: HookConfig['eve
 
 /** Run all hooks matching `event` in order. PreToolUse deny short-circuits the rest. */
 export async function runHooks(hooks: HookConfig[] | undefined, event: HookConfig['event'], payload: HookPayload, runtimeArg?: HookRuntime): Promise<HookOutcome> {
-  const out: HookOutcome = { messages: [], warnings: [] }
+  const out: HookOutcome = { messages: [], context: [], warnings: [] }
   if (!hooks || !hooks.length) return out
   const runtime = runtimeArg ?? ((payload as any)[HOOK_RUNTIME] as HookRuntime | undefined)
   for (const h of hooks) {

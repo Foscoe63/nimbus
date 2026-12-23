@@ -38,7 +38,7 @@ export function eligible(s: Pick<SkillInfo, 'enabled' | 'userInvocable' | 'disab
 export function skillRegistry(dirs: string[], plugins: PluginDir[], disabled: string[], mcp?: PromptHost) {
   const entries: Entry[] = []
   const seen = new Set<string>()
-  const addFile = (file: string, origin: string, fallback: string, bundled = true): void => {
+  const addFile = (file: string, origin: string, fallback: string, bundled = true, plugin = ''): void => {
     try {
       const real = fs.realpathSync(file)
       if (seen.has(real)) return
@@ -50,7 +50,7 @@ export function skillRegistry(dirs: string[], plugins: PluginDir[], disabled: st
         disableModelInvocation: /^(true|yes|on|1)(?:\s+#.*)?$/i.test(meta['disable-model-invocation'] || ''),
         userInvocable: !/^(false|no|off|0)(?:\s+#.*)?$/i.test(meta['user-invocable'] || '')
       }
-      entries.push({ info, bundled, aliases: [raw, fallback, name] })
+      entries.push({ info, bundled, aliases: [raw, fallback, name, ...(plugin ? [plugin + ':' + fallback, plugin + ':' + raw] : [])] })
       seen.add(real)
     } catch { /* absent, unreadable or not a skill */ }
   }
@@ -65,7 +65,7 @@ export function skillRegistry(dirs: string[], plugins: PluginDir[], disabled: st
     for (const file of pluginSkillFiles(plugin.path)) {
       const fallback = path.basename(file) === 'SKILL.md' ? path.basename(path.dirname(file)) : path.parse(file).name
       const bundled = path.basename(file) === 'SKILL.md' && path.dirname(file) !== plugin.path
-      addFile(file, 'plugin:' + plugin.id, fallback, bundled)
+      addFile(file, 'plugin:' + plugin.id, fallback, bundled, plugin.id)
     }
   }
   for (const prompt of mcp?.listPrompts() || []) {

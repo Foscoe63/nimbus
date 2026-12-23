@@ -334,6 +334,14 @@ export interface AgentDeps {
   appDataDir?: string
   /** absolute nimbus-config.json path (for prompts) */
   configPath?: string
+  /** Nimbus's own settings and plugins (services layer) */
+  self?: {
+    settings(): import('../../shared/types').AppConfig
+    update(mutate: (cfg: import('../../shared/types').AppConfig) => void): Promise<unknown>
+    plugins(cmd: import('./pluginInstall').PluginCommand): Promise<string>
+  }
+  /** the installed .app that is running; unset in development */
+  appBundle?: string
   /** home dir (for ~/.nimbus + Claude config paths in prompts) */
   homeDir?: string
   /** default workspace for chat-mode runs with no cwd */

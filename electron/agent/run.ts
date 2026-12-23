@@ -124,6 +124,7 @@ export function startAgentRun(reqIn: AgentRunRequest, depsIn: AgentDeps, emitIn:
     toolOutputsRoot: deps.toolOutputsDir,
     artifactsRoot: artifactsDir,
     appDirs: [deps.appDataDir, deps.homeDir ? deps.homeDir + '/.nimbus' : ''].filter(Boolean) as string[],
+    appBundle: deps.appBundle,
     bypass: req.bypassPermissions,
     cwd: req.cwd,
     trusted: ctx.trusted,
@@ -206,6 +207,7 @@ export function startAgentRun(reqIn: AgentRunRequest, depsIn: AgentDeps, emitIn:
           await runHooks(hooks, 'Setup', hookPayloadBase(root, req.runId))
           const ss = await runHooks(hooks, 'SessionStart', hookPayloadBase(root, req.runId))
           for (const w of ss.warnings) emit({ type: 'notice', level: 'warn', message: w })
+          ctx.hookContext = ss.context
           for (const mm of ss.messages) emit({ type: 'notice', level: 'info', message: mm })
           if (cfg.projectMemory) await runHooks(hooks, 'InstructionsLoaded', { ...hookPayloadBase(root, req.runId), files: ctx.projectInstructionPaths || [] })
           const lastUser = [...root.messages].reverse().find((mm) => mm.role === 'user')

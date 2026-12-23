@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronDown, Cloud, Laptop, PanelRight, Check, Server } from 'lucide-react'
 import { Checkbox, IconButton, Menu, toast, Tooltip, type MenuItem } from '../common'
 import { api, uid } from '../../lib/api'
+import { runPluginCommand } from '../../lib/pluginCommand'
 import type { AppConfig, Attachment, Conversation, Effort, PermissionMode, SkillInfo, SshHostConfig } from '../../lib/types'
 import { accelFor } from '../../../shared/shortcuts'
 import { Composer, type ComposerHandle } from './Composer'
@@ -171,7 +172,7 @@ export function NewSession(p: NewSessionProps) {
     compact: () => needsSession('compact'),
     clear: () => needsSession('clear'),
     mcp: () => p.onOpenSettings('plugins'),
-    plugin: () => p.onOpenSettings('plugins'),
+    plugin: (a) => { runPluginCommand(a, p.onOpenSettings) },
     feedback: () => void api.openExternal(FEEDBACK_URL),
     model: () => comp.current?.openMenu('model'),
     effort: (a) => { const e = a.trim().toLowerCase(); if (e === 'low' || e === 'medium' || e === 'high') setEffort(e); else comp.current?.openMenu('model') },

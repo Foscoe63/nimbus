@@ -4,7 +4,8 @@ export { filterCommands, resolveSlashCommand, slashQuery } from '../../lib/slash
 
 /** Built-in Chat-mode slash commands. Commands that need an open chat check availability at run time. */
 export const CHAT_SLASH_META = [
-  { name: 'clear', description: 'Clear this conversation and start a fresh context' }
+  { name: 'clear', description: 'Clear this conversation and start a fresh context' },
+  { name: 'plugin', description: 'Manage plugins, skills and agents' }
 ] as const satisfies ReadonlyArray<Omit<SlashCommand, 'run'>>
 
 export const CHAT_SLASH_COMMANDS: ReadonlyArray<Omit<SlashCommand, 'run'>> = CHAT_SLASH_META

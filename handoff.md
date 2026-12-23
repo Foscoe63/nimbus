@@ -839,3 +839,12 @@ All seven Suggested next pass items implemented across eight parallel lanes, int
 - `parseShellFull` analyses `$( )`, backticks, subshells, keywords, heredocs, comments and attached redirects. It is a guard, not a sandbox: project scripts still run arbitrary code.
 - Writes to userData and `~/.nimbus` always ask, except the work folders in `APP_WORK_DIRS`. Subagent `cwd` must be inside the project or a trusted folder.
 - Tests: `tests/permissions.cjs`.
+
+
+## 60. Settings and plugins from chat (2026-12-23)
+
+- `NimbusSettings` (`electron/agent/selfConfig.ts`) reads and changes settings live through `updateConfig`. Paths and values are checked against `DEFAULT_CONFIG`; secrets are hidden. Everyday settings follow the session's mode; anything that widens access needs the user. Direct edits of `nimbus-config.json` are refused: the app holds settings in memory and would overwrite them.
+- `NimbusPlugins` and `/plugin …` (`electron/agent/pluginInstall.ts`) install from Claude-format marketplaces into `<userData>/plugins/installed`, using git over https. The official marketplace is built in; others are stored in `plugin-marketplaces.json`. Plugin slash commands (`commands/*.md`) are not supported.
+- Plugin hooks get `CLAUDE_PLUGIN_ROOT`; `additionalContext` from SessionStart hooks reaches the system prompt; a SessionStart matcher is tested against `startup`. Plugin skills also answer to `plugin:skill`.
+- The running `Nimbus.app` cannot be edited in any mode (`appBundle`). A source checkout is an ordinary project.
+- Tests: `tests/selfConfig.cjs`; `NIMBUS_LIVE_PLUGIN=superpowers npm run test:desktop` installs a real plugin in a temporary profile.

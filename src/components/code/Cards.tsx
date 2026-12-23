@@ -11,7 +11,7 @@ import { useT } from '../../lib/i18n/useT'
 
 const KIND_LABEL_KEY: Record<string, string> = {
   bash: 'code.perm.kind.bash', write: 'code.perm.kind.write', edit: 'code.perm.kind.edit', 'read-outside': 'code.perm.kind.readOutside',
-  network: 'code.perm.kind.network', mcp: 'code.perm.kind.mcp', plan: 'code.perm.kind.plan', computer: 'code.perm.kind.computer',
+  network: 'code.perm.kind.network', mcp: 'code.perm.kind.mcp', app: 'code.perm.kind.app', plan: 'code.perm.kind.plan', computer: 'code.perm.kind.computer',
   simulator: 'code.perm.kind.simulator', android: 'code.perm.kind.android'
 }
 const kindLabel = (k: string): string => KIND_LABEL_KEY[k] ? getT()(KIND_LABEL_KEY[k]) : getT()('code.perm.kind.default')

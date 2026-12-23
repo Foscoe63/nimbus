@@ -195,6 +195,8 @@ export interface NimbusApi {
   createSkill(input: { name: string; description: string; body: string }): Promise<SkillInfo[]>
   importSkill(): Promise<SkillInfo[]>
   pluginsList(): Promise<PluginInfo[]>
+  /** run "/plugin <text>" */
+  pluginCommand(text: string): Promise<{ ok: boolean; text: string }>
   // ---- mods ----
   modsList(): Promise<ModInfo[]>
   modsInfo(): Promise<ModsUiInfo>

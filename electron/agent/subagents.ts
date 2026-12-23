@@ -398,6 +398,7 @@ async function prepareAgent(parent: AgentInstance, input: Record<string, any>, t
     toolOutputsRoot: ctx.deps.toolOutputsDir,
     artifactsRoot: typeof ctx.deps.artifactsDir === 'function' ? ctx.deps.artifactsDir() : ctx.deps.artifactsDir,
     appDirs: [ctx.deps.appDataDir, ctx.deps.homeDir ? ctx.deps.homeDir + '/.nimbus' : ''].filter(Boolean) as string[],
+    appBundle: ctx.deps.appBundle,
     cwd: spawnCwd || parent.cwd,
     trusted: ctx.trusted,
     allowedSites: () => ctx.deps.config().allowedSites,

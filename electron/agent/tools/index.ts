@@ -24,6 +24,7 @@ import { RunCode } from './codeMode'
 import { ChromeActiveTab, ChromeEval, ChromeNavigate, ChromeScreenshot, ChromeTabs } from './chromeExt'
 import { ListAgents, PushNotification, ReadNotifications } from './agentsNotify'
 import { McpEvents, McpTaskCheck, McpTaskResumePolling, McpTaskShowQuestion, ReadMcpResourceDir, RefreshMcpTools, WaitForMcpServers } from './mcpTasks'
+import { NimbusPlugins, NimbusSettings } from './self'
 import { CreateArtifact, ListArtifacts, ReadArtifact, ReadArtifactMessages, UpdateArtifact } from './artifacts'
 
 export const DEFER_THRESHOLD = 40
@@ -43,6 +44,7 @@ const DEFERRED_STATIC = new Set([
 
 /** Tools sent eagerly in chat mode (conversational assistant). Every other tool stays reachable but deferred behind ToolSearch, so chat loses no capability. */
 const CHAT_TOOLS = new Set([
+  'NimbusSettings', 'NimbusPlugins',
   'Read', 'Write', 'Edit', 'NotebookEdit', 'Glob', 'Grep',
   'WebFetch', 'WebSearch', 'AskUserQuestion',
   'Skill', 'ListSkills',
@@ -95,7 +97,7 @@ export const STATIC_TOOLS: Tool[] = [
   WebFetch, WebSearch,
   TodoWrite, TaskCreate, TaskUpdate, TaskGet, TaskList, TaskRun, TaskStop,
   AskUserQuestion, EnterPlanMode, ExitPlanMode,
-  Skill, ListSkills,
+  Skill, ListSkills, NimbusSettings, NimbusPlugins,
   EnterWorktree, ExitWorktree,
   ScheduleWakeup, CronCreate, CronDelete, CronList, ListRoutines, RunRoutine,
   MemoryList, MemoryRead, MemoryWrite,

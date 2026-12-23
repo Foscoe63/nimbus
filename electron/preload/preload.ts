@@ -196,6 +196,7 @@ const api: NimbusApi = {
   importSkill: () => invoke('skills:import'),
   pluginsList: () => invoke('plugins:list'),
   pluginsSetEnabled: (ids) => invoke('plugins:set-enabled', ids),
+  pluginCommand: (text) => invoke('plugins:command', text),
   openPluginsFolder: () => invoke('plugins:open-folder'),
   modsList: () => invoke('mods:list'),
   modsInfo: () => invoke('mods:info'),

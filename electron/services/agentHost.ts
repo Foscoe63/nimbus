@@ -30,6 +30,7 @@ import { routinesHost } from './routines'
 import { googleCreds, loadGoogleTokens, saveGoogleTokens } from './google'
 import { postBuddy } from './buddy'
 import { discoverPluginDirs, discoverPlugins, enabledPluginDirs, pluginAgentDirs, pluginHooks, pluginMcpServers, pluginSearchDirs } from '../agent/plugins'
+import { createPluginManager, parsePluginCommand } from '../agent/pluginInstall'
 import { loadAgents } from '../agent/agents'
 import type { AgentDef, McpServerConfig, PluginInfo } from '../../shared/types'
 import { disposeLsp } from '../agent/tools/lsp'
@@ -75,6 +76,31 @@ export async function pluginsSetEnabled(ids: string[]): Promise<PluginInfo[]> {
   })
   startMcpFromConfig()
   return pluginsList()
+}
+
+const plugins = createPluginManager({
+  pluginsDir: path.join(app.getPath('userData'), 'plugins'),
+  stagingDir: path.join(app.getPath('userData'), 'plugin-staging'),
+  marketplacesFile: path.join(app.getPath('userData'), 'plugin-marketplaces.json'),
+  list: () => pluginsList(),
+  setEnabled: async (id, on) => {
+    const ids = pluginsList().filter((p) => p.enabled && p.id !== id).map((p) => p.id)
+    await pluginsSetEnabled(on ? [...ids, id] : ids)
+  },
+  trash: (dir) => shell.trashItem(dir)
+})
+
+/** "/plugin …" typed by the user. */
+export async function pluginCommand(text: string): Promise<{ ok: boolean; text: string }> {
+  const cmd = parsePluginCommand(String(text || ''))
+  if ('error' in cmd) return { ok: false, text: cmd.error }
+  try { return { ok: true, text: await plugins.run(cmd) } } catch (e) { return { ok: false, text: e instanceof Error ? e.message : String(e) } }
+}
+
+/** The installed .app this process runs from. */
+function appBundle(): string | undefined {
+  const i = process.execPath.indexOf('.app/Contents/')
+  return app.isPackaged && i > 0 ? process.execPath.slice(0, i + 4) : undefined
 }
 
 function enabledPlugins(): ReturnType<typeof enabledPluginDirs> {
@@ -262,6 +288,16 @@ export const agentHost: AgentHost = new AgentHost({
   appDataDir: app.getPath('userData'),
   configPath: path.join(app.getPath('userData'), 'nimbus-config.json'),
   homeDir: os.homedir(),
+  appBundle: appBundle(),
+  self: {
+    settings: () => getConfigSync(),
+    update: async (mutate) => {
+      const before = JSON.stringify(getConfigSync().capabilities)
+      const saved = await updateConfig(mutate)
+      if (JSON.stringify(saved.capabilities) !== before) startMcpFromConfig()
+    },
+    plugins: (cmd) => plugins.run(cmd)
+  },
   chatWorkspaceDir: path.join(app.getPath('userData'), 'chat-workspace'),
   routinesHost,
   pluginHooksProvider: () => enabledPluginHooksList(),

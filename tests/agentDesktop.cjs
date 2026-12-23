@@ -1,4 +1,5 @@
 // Standalone macOS UI smoke test: node tests/agentDesktop.cjs (Node 22.4+).
+// Set NIMBUS_LIVE_PLUGIN=superpowers to also install that plugin from the official marketplace (network).
 // Set NIMBUS_EXECUTABLE to the packaged Nimbus executable to test a release.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
@@ -115,7 +116,7 @@ function reply({ messages, tools = [] }) {
     assert.equal(++continuations, 1)
     assert.match(content, /Do not repeat completed actions/)
     assert.match(content, /Unfinished workers.*Checkpoint worker/)
-    for (const marker of ['DelegationVerified', 'WorkflowVerified', 'ConnectorVerified', 'ManualSkillVerified', 'InterruptFixture']) {
+    for (const marker of ['DelegationVerified', 'WorkflowVerified', 'ConnectorVerified', 'SettingsVerified', 'ManualSkillVerified', 'InterruptFixture']) {
       assert(messages.some(m => JSON.stringify(m.content).includes(marker)), 'Missing recovery history: ' + marker)
     }
     return 'RecoveryVerified'
@@ -131,6 +132,7 @@ function reply({ messages, tools = [] }) {
   if (last.role === 'tool') {
     if (content.includes('WorkerReport')) return 'DelegationVerified'
     if (content.includes('FlowResult:FlowReport')) return 'WorkflowVerified'
+    if (content.includes('Saved and applied')) return 'SettingsVerified'
     if (content.includes('DesktopPong')) return 'ConnectorVerified'
     throw Error('Unexpected tool output: ' + content.slice(-500))
   }
@@ -146,6 +148,7 @@ function reply({ messages, tools = [] }) {
   }
   if (content.includes('DelegateFixture')) return ['Agent', { description: 'Desktop worker', prompt: 'WorkerTask', subagent_type: 'general-purpose' }]
   if (content.includes('WorkflowFixture')) return ['Workflow', { description: 'Desktop workflow', script: "phase('Check'); return 'FlowResult:' + await agent('FlowTask')" }]
+  if (content.includes('SettingsFixture')) return ['NimbusSettings', { action: 'set', changes: { 'appearance.zoom': 110 } }]
   if (content.includes('ConnectorFixture')) return [names.find(n => n.startsWith('mcp__') && n.includes('probe')), { value: 'ping' }]
   throw Error('Unexpected prompt: ' + content.slice(-200))
 }
@@ -280,6 +283,7 @@ async function run() {
     ['DelegateFixture', 'DelegationVerified'],
     ['WorkflowFixture', 'WorkflowVerified'],
     ['ConnectorFixture', 'ConnectorVerified'],
+    ['SettingsFixture', 'SettingsVerified'],
     ['/desktopcheck testarg', 'ManualSkillVerified']
   ]
   for (const [prompt, expected] of cases) {
@@ -292,6 +296,14 @@ async function run() {
     await visible(`document.querySelector('.cd-session')?.innerText.includes('${expected}') && !document.querySelector('.cd-send.is-stop')`)
     console.log('PASS composer →', expected)
   }
+
+  assert.equal(await evaluate('(async () => (await window.nimbus.getConfig()).appearance.zoom)()'), 110)
+  assert.equal(JSON.parse(fs.readFileSync(path.join(profile, 'nimbus-config.json'), 'utf8')).appearance.zoom, 110)
+  const plugin = process.env.NIMBUS_LIVE_PLUGIN
+  await submit('/plugin ' + (plugin ? 'install ' + plugin : 'marketplace list'))
+  await visible(`document.body.innerText.includes('${plugin ? 'Installed ' + plugin : 'anthropics/claude-plugins-official'}')`)
+  if (plugin) console.log('Plugin:', await evaluate(`window.nimbus.pluginsList().then(l => JSON.stringify(l.filter(p => p.path.includes('/installed/')).map(p => [p.id, p.skills, p.enabled])))`))
+  console.log('PASS live settings change and /plugin command')
 
   await submit('InterruptFixture')
   await wait('in-flight worker', () => heldWorkers === 1)

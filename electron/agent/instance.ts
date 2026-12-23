@@ -122,6 +122,8 @@ export class RunContext {
   effectiveHooks?: import('../../shared/types').HookConfig[]
   /** prompt.compose sections contributed by enabled mods this run */
   modPromptSections: string[] = []
+  /** additionalContext returned by SessionStart hooks */
+  hookContext: string[] = []
   /** hook warning dedupe (per run) */
   hookWarned = new Set<string>()
   private taskSeqShared = { n: 0 }
