@@ -34,12 +34,12 @@ Desktop integration: tray/menu-bar item, global shortcut, Dock bounce, keep-awak
   Bottom: `Your library`, `Explore`, `Search`, and the **account row** (`Name · Local`) → account menu
   (Settings ⌘, · Usage % · Language · Help ›  | Get API keys ↗ (opens Settings > Providers)).
 - **Chat home**: centered greeting by time of day ("Good morning/afternoon/evening, {name}") with a logo glyph; large composer
-  (`How can I help you today?`) with `+` (menu: Upload or add files ⌘U, Add folder, Memory ✓ toggle), dictation mic placeholder omitted;
+  (`Ask Nimbus anything`) with `+` (menu: Upload or add files ⌘U, Add folder, Memory ✓ toggle), dictation mic placeholder omitted;
   under it: `Project or folder ▾` picker (search projects, New project, Add folder), model picker (`{model} {effort}` with Effort submenu Low/Medium/High),
   permission-mode picker (`Manual` — asks before tools; `Auto` — runs on its own). Bottom center: `Recents ↓`.
   Chat view: transcript (user bubbles right, assistant plain text), per-message hover actions (copy, retry), code blocks with copy + (Artifacts) Preview.
 - **Code home (New session)**: centered **environment picker** (search environments; list of folders; `Choose environment ▾` → folder dialog),
-  composer `Describe a task or ask a question`, bottom row: environment chip, `Worktree` checkbox, model+effort, permission mode.
+  composer `What should Nimbus work on?`, bottom row: environment chip, `Worktree` checkbox, model+effort, permission mode.
   Right side panel when empty: launcher list — Changes ⇧⌘D, Browser ⇧⌘B, Files ⇧⌘F, Terminal ⌘J.
 - **Code session**: header (env icon, title, `…` menu: rename, pin, archive, delete, reveal in Finder, copy session id) and right-side buttons (details panel, share/export, side-panel toggle).
   Transcript: user bubbles; assistant prose; **tool lines** (`Bash  git push …  ▸` collapsed, expandable to output; Edit/Write show file path + diff; Read/Glob/Grep one-liners);
