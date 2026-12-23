@@ -669,6 +669,16 @@ export class PermissionPolicy {
     this.opts.onRemember?.(memo)
   }
 
+  /** A hook wants the user to confirm this call: turn anything but a denial into a question only the user can answer. */
+  confirm(v: Verdict, tool: string, input: Record<string, unknown>, reason: string, mcp = false): Verdict {
+    if (v.decision === 'deny') return v
+    const what = v.decision === 'ask' ? v.summary : tool + ' ' + trunc(String(input.command || input.file_path || input.url || JSON.stringify(input)), 500)
+    const summary = what + ' (hook: ' + trunc(reason, 300) + ')'
+    if (this.opts.dontAsk) return { decision: 'deny', reason: 'A hook wants this confirmed, and this agent may not ask: ' + summary }
+    const kind = v.decision === 'ask' ? v.kind : mcp ? 'mcp' : tool === 'Bash' || tool === 'Monitor' ? 'bash' : tool === 'Write' ? 'write' : tool === 'Edit' ? 'edit' : tool.startsWith('Web') ? 'network' : 'app'
+    return { decision: 'ask', kind, summary, memo: { kind: 'bash', keys: [], risky: true }, userOnly: true }
+  }
+
   /** Decide what to do with a tool call. `dontAsk` turns every "ask" into a denial. */
   evaluate(tool: string, input: Record<string, unknown>, mcp?: { serverId: string; tool: string; policy?: 'allow' | 'ask' | 'deny' }): Verdict {
     // A live binding supersedes startup aliases and memoizes only the raw identity.

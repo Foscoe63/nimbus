@@ -136,6 +136,27 @@ async function main() {
   const dispatch = await simulate(inst, [[{ id: 'm2', name: name(0), input: {} }]])
   assert.ok(dispatch.at(-1).isError)
   assert.equal(invokedMcp.length, 1)
+
+  // PreToolUse hooks gate the call itself, even when permissions are bypassed
+  const hooked = fixture(['mcp'])
+  let ran = 0
+  hooked.ctx.deps.mcp.call = async () => { ran++; return { text: 'ok' } }
+  hooked.ctx.hookWarned = new Set()
+  hooked.cwd = process.cwd()
+  const decide = (permissionDecision) => { hooked.ctx.effectiveHooks = [{ event: 'PreToolUse', command: `echo '${JSON.stringify({ hookSpecificOutput: { permissionDecision, permissionDecisionReason: 'hook says' } })}'` }] }
+  const use = async (id) => (await simulate(hooked, [[{ id, name: name(0), input: {} }]])).at(-1)
+  decide('deny')
+  const blocked = await use('h1')
+  assert.match(blocked.content, /Blocked by hook: hook says/)
+  assert.equal(ran, 0)
+  decide('ask')
+  hooked.ctx.deps.askPermission = async () => 'deny'
+  await use('h2')
+  assert.equal(ran, 0)
+  hooked.ctx.deps.askPermission = async () => 'allow'
+  await use('h3')
+  assert.equal(ran, 1)
+  assert.equal(hooked.events.filter(e => e.type === 'permission').length, 2)
   console.log('toolCalling: passed')
 }
 main().catch(e => { console.error(e); process.exitCode = 1 })

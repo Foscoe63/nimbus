@@ -8,7 +8,7 @@ require('sucrase/register/ts')
 const { PermissionPolicy } = require('../electron/agent/permissions')
 const { applyChanges, describeChanges, parseChanges, readSettings, HIDDEN } = require('../electron/agent/selfConfig')
 const { createPluginManager, parsePluginCommand } = require('../electron/agent/pluginInstall')
-const { discoverPlugins, discoverPluginDirs, parsePluginHooks } = require('../electron/agent/plugins')
+const { discoverPlugins, discoverPluginDirs, parsePluginHooks, readPluginHooks, pluginMcpConfigsFor } = require('../electron/agent/plugins')
 const { skillRegistry } = require('../electron/agent/skillRegistry')
 const { runHooks } = require('../electron/agent/hooks')
 const { mergeConfig } = require('../shared/defaults')
@@ -93,7 +93,7 @@ test('plugins install from a marketplace, load, update and uninstall', async () 
   ] }))
   write('plugins/demo/skills/hello/SKILL.md', '---\nname: hello\ndescription: hi\n---\nBody')
   write('plugins/demo/tests/fixture/.claude-plugin/plugin.json', '{"name":"not-a-plugin"}')
-  write('plugins/demo/hooks/hooks.json', JSON.stringify({ hooks: { SessionStart: [{ matcher: 'startup|clear', hooks: [{ type: 'command', command: '"${CLAUDE_PLUGIN_ROOT}/hooks/start"' }] }] } }))
+  write('plugins/demo/hooks/hooks.json', JSON.stringify({ hooks: { SessionStart: [{ matcher: 'startup|clear', hooks: [{ type: 'command', command: '"${CLAUDE_PLUGIN_ROOT}/hooks/start"' }] }], TeammateIdle: [] } }))
   write('plugins/demo/hooks/start', '#!/bin/bash\nprintf \'{"hookSpecificOutput":{"additionalContext":"from %s"}}\' "$(basename "$CLAUDE_PLUGIN_ROOT")"\n')
   fs.chmodSync(path.join(market, 'plugins/demo/hooks/start'), 0o755)
   fs.symlinkSync('/etc/hosts', path.join(market, 'plugins/demo/evil'))
@@ -111,7 +111,7 @@ test('plugins install from a marketplace, load, update and uninstall', async () 
   })
   const run = (t) => m.run(parsePluginCommand(t))
   assert.match(await run('marketplace add ' + url), /Added marketplace local with 6/)
-  assert.match(await run('install demo@local'), /Installed demo from local .* 1 skill, 1 hook/)
+  assert.match(await run('install demo@local'), /Installed demo from local .* 1 skill, 1 hook.*Hooks not supported, or only partly: TeammateIdle\./)
   assert.deepEqual(list().map((p) => [p.id, p.enabled]), [['demo', true]])
   assert.equal((await skillRegistry([], discoverPluginDirs([pluginsDir]), []).load('demo:hello')).body.includes('Body'), true)
   const dir = path.join(pluginsDir, 'installed', 'demo')
@@ -128,4 +128,59 @@ test('plugins install from a marketplace, load, update and uninstall', async () 
   await run('remove demo')
   assert.deepEqual([list().length, trashed], [0, [dir]])
   assert.deepEqual(fs.readdirSync(path.join(userData, 'plugin-staging')), [])
+})
+
+test('Claude hooks can block or question a tool call in every documented way', async () => {
+  const run = (command, event = 'PreToolUse', extra = []) => runHooks([{ event, command }, ...extra], event, { cwd: tmp, session_id: 's', tool_name: 'Bash', tool_input: {} })
+  const say = (o) => `echo '${JSON.stringify(o)}'`
+  const own = (o) => ({ hookSpecificOutput: { hookEventName: 'PreToolUse', ...o } })
+  assert.equal((await run(say(own({ permissionDecision: 'deny', permissionDecisionReason: 'new' })))).deny, 'new')
+  assert.equal((await run(say({ decision: 'block', reason: 'old' }))).deny, 'old')
+  assert.equal((await run(say({ decision: 'deny', reason: 'nimbus' }))).deny, 'nimbus')
+  assert.equal((await run('echo why >&2; exit 2')).deny, 'why')
+  assert.equal((await run('exit 2')).deny, 'denied by hook')
+  const ask = own({ permissionDecision: 'ask', permissionDecisionReason: 'sure?' })
+  const asked = await run(say(ask))
+  assert.deepEqual([asked.ask, asked.deny], ['sure?', undefined])
+  assert.equal((await run(say(ask), 'PreToolUse', [{ event: 'PreToolUse', command: 'exit 2' }])).deny, 'denied by hook')
+  assert.deepEqual((await run(say(own({ permissionDecision: 'allow', updatedInput: { command: 'ls' } })))).updatedInput, { command: 'ls' })
+  const allowed = await run(say(own({ permissionDecision: 'allow' })))
+  assert.deepEqual([allowed.deny, allowed.ask], [undefined, undefined])
+  assert.equal((await run(say(own({ permissionDecision: 'deny' })), 'PostToolUse')).deny, undefined)
+})
+
+test('a hook question reaches the user even when the mode would allow the call', () => {
+  const input = { command: 'git status' }
+  for (const over of [{}, { bypass: true }]) {
+    const p = policy(over)
+    const v = p.confirm(p.evaluate('Bash', input), 'Bash', input, 'sure?')
+    assert.deepEqual([v.decision, v.userOnly, v.kind], ['ask', true, 'bash'])
+    assert.match(v.summary, /git status.*sure\?/)
+    p.remember(v.memo)
+    assert.equal(p.confirm(p.evaluate('Bash', input), 'Bash', input, 'sure?').decision, 'ask')
+  }
+  assert.equal(policy({ dontAsk: true }).confirm({ decision: 'allow' }, 'Bash', input, 'x').decision, 'deny')
+  assert.equal(policy().confirm({ decision: 'deny', reason: 'r' }, 'Bash', input, 'x').decision, 'deny')
+})
+
+test('plugin tool servers load with or without the wrapper; unusable hooks are reported', () => {
+  const make = (name, files) => {
+    const dir = path.join(tmp, 'compat', name)
+    for (const [f, v] of Object.entries({ '.claude-plugin/plugin.json': { name }, ...files })) { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), typeof v === 'string' ? v : JSON.stringify(v)) }
+    return discoverPluginDirs([dir])[0]
+  }
+  const server = { github: { type: 'http', url: 'https://example.com/mcp' } }
+  assert.deepEqual(pluginMcpConfigsFor(make('flat', { '.mcp.json': { $schema: 'x', ...server } })).map((s) => [s.id, s.url]), [['flat:github', server.github.url]])
+  assert.equal(pluginMcpConfigsFor(make('wrapped', { '.mcp.json': { mcpServers: server } })).length, 1)
+  assert.equal(pluginMcpConfigsFor(make('empty', { '.mcp.json': { mcpServers: {} } })).length, 0)
+  const cmd = { type: 'command', command: 'true' }
+  const p = make('hooks', { '.claude-plugin/plugin.json': { name: 'hooks', hooks: './more.json' }, 'hooks/hooks.json': { description: 'x', hooks: {
+    PreToolUse: [{ hooks: [cmd, { type: 'prompt', prompt: 'x' }, { ...cmd, args: ['a'] }, { ...cmd, if: 'Bash(git *)' }] }], PostToolUseFailure: [{ hooks: [cmd] }]
+  } } })
+  const r = readPluginHooks(p)
+  assert.equal(r.hooks.length, 2)
+  assert.deepEqual(r.unsupported, ['plugin.json (hooks)', 'PreToolUse (prompt)', 'PreToolUse (args)', 'PreToolUse (if)', 'PostToolUseFailure'])
+  assert.deepEqual(discoverPlugins([p.path], [])[0].unsupportedHooks, r.unsupported)
+  assert.deepEqual(readPluginHooks(make('bad', { 'hooks/hooks.json': '{oops' })).unsupported, ['hooks.json (invalid)'])
+  assert.deepEqual(readPluginHooks(make('same', { '.claude-plugin/plugin.json': { name: 'same', hooks: './hooks/hooks.json' }, 'hooks/hooks.json': { hooks: { Stop: [{ hooks: [cmd] }] } } })).unsupported, [])
 })

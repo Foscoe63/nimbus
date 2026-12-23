@@ -21,6 +21,8 @@ export interface HookPayload {
 
 export interface HookOutcome {
   deny?: string
+  /** a PreToolUse hook wants the user to confirm this call, whatever the session's mode */
+  ask?: string
   updatedInput?: Record<string, unknown>
   messages: string[]
   /** text for the model (additionalContext in Claude Code hooks) */
@@ -62,7 +64,16 @@ function matches(h: HookConfig, event: HookConfig['event'], payload: HookPayload
   try { return new RegExp(h.matcher).test(subject) } catch { return h.matcher === subject }
 }
 
-function parseReply(stdout: string): { decision?: string; reason?: string; updatedInput?: Record<string, unknown>; systemMessage?: string; additionalContext?: unknown; hookSpecificOutput?: { additionalContext?: unknown } } | null {
+interface HookReply {
+  decision?: string
+  reason?: string
+  updatedInput?: Record<string, unknown>
+  systemMessage?: string
+  additionalContext?: unknown
+  hookSpecificOutput?: { additionalContext?: unknown; permissionDecision?: string; permissionDecisionReason?: string; updatedInput?: Record<string, unknown> }
+}
+
+function parseReply(stdout: string): HookReply | null {
   const s = stdout.trim()
   if (!s) return null
   const candidates = [s, ...s.split('\n').reverse()]
@@ -78,10 +89,10 @@ function parseReply(stdout: string): { decision?: string; reason?: string; updat
   return null
 }
 
-function runOne(h: HookConfig, payload: HookPayload): Promise<{ code: number | null; stdout: string; timedOut: boolean; error?: string }> {
+function runOne(h: HookConfig, payload: HookPayload): Promise<{ code: number | null; stdout: string; stderr?: string; timedOut: boolean; error?: string }> {
   return new Promise((resolve) => {
     let settled = false
-    const done = (r: { code: number | null; stdout: string; timedOut: boolean; error?: string }): void => {
+    const done = (r: { code: number | null; stdout: string; stderr?: string; timedOut: boolean; error?: string }): void => {
       if (settled) return
       settled = true
       resolve(r)
@@ -93,6 +104,7 @@ function runOne(h: HookConfig, payload: HookPayload): Promise<{ code: number | n
       return done({ code: null, stdout: '', timedOut: false, error: String(e) })
     }
     let out = ''
+    let err = ''
     const timeout = Math.max(100, h.timeoutMs ?? DEFAULT_TIMEOUT)
     const timer = setTimeout(() => {
       try { if (child.pid) process.kill(-child.pid, 'SIGKILL') } catch { try { child.kill('SIGKILL') } catch { /* gone */ } }
@@ -100,10 +112,10 @@ function runOne(h: HookConfig, payload: HookPayload): Promise<{ code: number | n
     }, timeout)
     timer.unref?.()
     child.stdout?.on('data', (d: Buffer) => { if (out.length < 200000) out += d.toString('utf8') })
-    child.stderr?.on('data', () => undefined)
+    child.stderr?.on('data', (d: Buffer) => { if (err.length < 20000) err += d.toString('utf8') })
     child.stdin?.on('error', () => undefined)
     child.on('error', (e) => { clearTimeout(timer); done({ code: null, stdout: out, timedOut: false, error: e.message }) })
-    child.on('close', (code) => { clearTimeout(timer); done({ code, stdout: out, timedOut: false }) })
+    child.on('close', (code) => { clearTimeout(timer); done({ code, stdout: out, stderr: err, timedOut: false }) })
     try { child.stdin?.end(JSON.stringify(payload)) } catch { /* ignore */ }
   })
 }
@@ -130,17 +142,28 @@ async function runHttp(h: HookConfig, payload: HookPayload, timeout: number): Pr
   }
 }
 
-function applyReply(reply: ReturnType<typeof parseReply>, event: HookConfig['event'], out: HookOutcome): boolean {
+/** Why a PreToolUse reply blocks the call: Claude's current permissionDecision, or the older decision "deny"/"block". */
+function denyReason(reply: HookReply): string | undefined {
+  const own = reply.hookSpecificOutput
+  if (own?.permissionDecision !== 'deny' && reply.decision !== 'deny' && reply.decision !== 'block') return
+  return String(own?.permissionDecisionReason || reply.reason || 'denied by hook')
+}
+
+function applyReply(reply: HookReply | null, event: HookConfig['event'], out: HookOutcome): boolean {
   if (!reply) return false
   if (reply.systemMessage) out.messages.push(String(reply.systemMessage).slice(0, 4000))
   const context = reply.hookSpecificOutput?.additionalContext ?? reply.additionalContext
   if (typeof context === 'string' && context.trim()) out.context.push(context.slice(0, 20000))
-  if (reply.updatedInput && typeof reply.updatedInput === 'object') out.updatedInput = reply.updatedInput
-  if (event === 'PreToolUse' && reply.decision === 'deny') {
-    out.deny = (reply.reason || 'denied by hook').toString()
+  const updated = reply.hookSpecificOutput?.updatedInput ?? reply.updatedInput
+  if (updated && typeof updated === 'object') out.updatedInput = updated
+  if (event !== 'PreToolUse') return false
+  const deny = denyReason(reply)
+  if (deny) {
+    out.deny = deny
     out.messages = out.messages.filter((m) => m !== reply.systemMessage)
     return true
   }
+  if (reply.hookSpecificOutput?.permissionDecision === 'ask') out.ask ||= String(reply.hookSpecificOutput.permissionDecisionReason || 'a hook asks you to confirm')
   return false
 }
 
@@ -162,7 +185,7 @@ export async function runHooks(hooks: HookConfig[] | undefined, event: HookConfi
       const reply = parseReply(r.stdout)
       if (applyReply(reply, event, out)) return out
       if (event === 'PreToolUse' && r.code === 2) {
-        out.deny = (reply?.reason || 'denied by hook').toString()
+        out.deny = String(reply?.reason || r.stderr?.trim().slice(0, 4000) || 'denied by hook')
         out.messages = out.messages.filter((m) => m !== reply?.systemMessage)
         return out
       }

@@ -259,6 +259,8 @@ export interface PluginInfo {
   skills: number
   agents: number
   mcpServers: number
+  /** hooks Nimbus skips or only partly supports, e.g. "PreToolUse (prompt)" */
+  unsupportedHooks?: string[]
   enabled: boolean
 }
 

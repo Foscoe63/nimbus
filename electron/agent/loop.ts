@@ -16,7 +16,7 @@ import { isReadOnlyShell } from './tools/shell'
 import { readOnlyBashViolation } from './readonly'
 import { truncateMiddle, MAX_RESULT_CHARS } from './tools/util'
 import { fireHooks, hookPayloadBase, runHooks } from './hooks'
-import { classifierBlocked } from './permissions'
+import { classifierBlocked, type Verdict } from './permissions'
 import { oneShot } from './oneshot'
 import { AgentBudget, complexity } from './agentControls'
 import { guardedTool } from './workspaceGuard'
@@ -353,7 +353,8 @@ async function execTool(inst: AgentInstance, set: ToolSet, c: { id: string; name
   const selection = mcpPolicy(inst, tool)
   const isModToolCall = !selection && modsBridge.isModTool(tool.name)
 
-  // PreToolUse hooks (can deny or rewrite input)
+  // PreToolUse hooks (can deny, ask for confirmation or rewrite input)
+  let hookAsk: string | undefined
   if (!isModToolCall) {
     const hooks = ctx.effectiveHooks || ctx.deps.config().hooks
     if (hooks && hooks.length) {
@@ -361,6 +362,7 @@ async function execTool(inst: AgentInstance, set: ToolSet, c: { id: string; name
       for (const w of outcome.warnings) { if (ctx.hookWarned.has(w)) continue; ctx.hookWarned.add(w); inst.emit({ type: 'notice', level: 'warn', message: w }) }
       for (const m of outcome.messages) inst.emit({ type: 'notice', level: 'info', message: m })
       if (outcome.deny) return finish('denied', 'Blocked by hook: ' + outcome.deny)
+      hookAsk = outcome.ask
       if (outcome.updatedInput) {
         c.input = outcome.updatedInput
         call.input = outcome.updatedInput
@@ -372,11 +374,14 @@ async function execTool(inst: AgentInstance, set: ToolSet, c: { id: string; name
   // permission (mod tools belong to mods the user switched on; their tool.call hooks gate them instead)
   if (isModToolCall) {
     // no permission prompt for mod tools
-  } else if (tool.name === 'Bash' && isReadOnlyShell(inst)) {
-    const v = readOnlyBashViolation(String(c.input.command || ''))
-    if (v) return finish('error', 'Rejected: ' + v + '. This agent is read-only.')
   } else {
-    const verdict = inst.policy.evaluate(tool.name, c.input, selection)
+    const readOnlyShell = tool.name === 'Bash' && isReadOnlyShell(inst)
+    if (readOnlyShell) {
+      const v = readOnlyBashViolation(String(c.input.command || ''))
+      if (v) return finish('error', 'Rejected: ' + v + '. This agent is read-only.')
+    }
+    const base: Verdict = readOnlyShell ? { decision: 'allow' } : inst.policy.evaluate(tool.name, c.input, selection)
+    const verdict = hookAsk ? inst.policy.confirm(base, tool.name, c.input, hookAsk, !!selection) : base
     if (verdict.decision === 'deny') return finish('denied', verdict.reason)
     if (verdict.decision === 'ask') {
       call.status = 'awaiting'

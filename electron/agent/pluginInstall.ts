@@ -4,7 +4,7 @@ import fs from 'fs'
 import path from 'path'
 import { randomUUID } from 'crypto'
 import { childEnv } from './env'
-import { collectPluginMcpEntries, countPluginAgents, countPluginSkills, discoverPluginDirs, isRegistrableMcpEntry, parsePluginHooks, slugifyPluginName, type PluginDir } from './plugins'
+import { collectPluginMcpEntries, countPluginAgents, countPluginSkills, discoverPluginDirs, isRegistrableMcpEntry, readPluginHooks, slugifyPluginName, type PluginDir } from './plugins'
 
 export const DEFAULT_MARKETPLACE = { name: 'claude-plugins-official', url: 'https://github.com/anthropics/claude-plugins-official.git' }
 export const PLUGIN_ACTIONS = ['list', 'search', 'install', 'update', 'remove', 'enable', 'disable', 'marketplaces', 'add_marketplace', 'remove_marketplace'] as const
@@ -49,7 +49,7 @@ export interface PluginManagerOptions {
   /** JSON list of added marketplaces */
   marketplacesFile: string
   /** all discovered plugins with their state */
-  list(): Array<{ id: string; name: string; path: string; enabled: boolean; skills: number; agents: number; mcpServers: number }>
+  list(): Array<{ id: string; name: string; path: string; enabled: boolean; skills: number; agents: number; mcpServers: number; unsupportedHooks?: string[] }>
   setEnabled(id: string, on: boolean): Promise<void>
   /** move a folder to the Trash */
   trash(dir: string): Promise<void>
@@ -64,6 +64,8 @@ function git(cwd: string, args: string[]): Promise<string> {
     }, (err, stdout, stderr) => err ? reject(new Error(String(stderr || err.message).trim().split('\n').slice(-2).join(' ').slice(0, 300))) : resolve(stdout))
   })
 }
+
+const hookNote = (l?: string[]): string => l?.length ? ' Hooks not supported, or only partly: ' + l.join(', ') + '.' : ''
 
 const SAFE_PATH = /^[\w@+. -]+(\/[\w@+. -]+)*$/
 function relPath(p: string): string {
@@ -204,13 +206,13 @@ export function createPluginManager(o: PluginManagerOptions) {
       const id = o.list().find((x) => x.path === target)?.id
       if (id) await o.setEnabled(id, true)
       const servers = collectPluginMcpEntries(p).filter((e) => isRegistrableMcpEntry(e.entry)).length
-      const hooks = parsePluginHooks(p).length
-      const has = [[countPluginSkills(target), 'skill'], [countPluginAgents(target), 'agent'], [servers, 'MCP server'], [hooks, 'hook']] as Array<[number, string]>
+      const { hooks, unsupported } = readPluginHooks(p)
+      const has = [[countPluginSkills(target), 'skill'], [countPluginAgents(target), 'agent'], [servers, 'MCP server'], [hooks.length, 'hook']] as Array<[number, string]>
       const parts = has.filter(([n]) => n).map(([n, w]) => n + ' ' + w + (n === 1 ? '' : 's'))
       let commands = 0
       try { commands = fs.readdirSync(path.join(target, 'commands')).filter((f) => f.endsWith('.md')).length } catch { /* none */ }
       return (replaced ? 'Updated ' : 'Installed ') + entry.name + ' from ' + market.name + ' (commit ' + commit.slice(0, 7) + '): ' + (parts.join(', ') || 'nothing Nimbus can use') + '. Active from the next message.' +
-        (commands ? ' Its ' + commands + ' slash command(s) are not supported by Nimbus.' : '')
+        (commands ? ' Its ' + commands + ' slash command(s) are not supported by Nimbus.' : '') + hookNote(unsupported)
     })
   }
 
@@ -219,7 +221,7 @@ export function createPluginManager(o: PluginManagerOptions) {
     if (!PLUGIN_ACTIONS.includes(action)) throw new Error('Unknown action. Use one of: ' + PLUGIN_ACTIONS.join(', '))
     if (action === 'list') {
       const all = o.list()
-      return all.length ? all.map((p) => p.id + ' (' + (p.enabled ? 'on' : 'off') + '): ' + p.skills + ' skills, ' + p.agents + ' agents, ' + p.mcpServers + ' MCP servers').join('\n') : 'No plugins installed.'
+      return all.length ? all.map((p) => p.id + ' (' + (p.enabled ? 'on' : 'off') + '): ' + p.skills + ' skills, ' + p.agents + ' agents, ' + p.mcpServers + ' MCP servers.' + hookNote(p.unsupportedHooks)).join('\n') : 'No plugins installed.'
     }
     if (action === 'marketplaces') return readMarkets().map((m) => m.name + ' — ' + m.url).join('\n')
     if (action === 'search') {

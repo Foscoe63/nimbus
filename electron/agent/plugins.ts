@@ -146,7 +146,8 @@ export function collectPluginMcpEntries(plugin: PluginDir): RawMcpEntry[] {
     for (const [name, entry] of Object.entries(map)) byName.set(name, entry)
   }
   const fromFile = readJson(path.join(plugin.path, '.mcp.json'))
-  if (fromFile) addMap(fromFile.mcpServers)
+  // Claude accepts the servers with or without the mcpServers wrapper
+  if (fromFile) addMap(fromFile.mcpServers ?? Object.fromEntries(Object.entries(fromFile).filter(([, e]) => isRegistrableMcpEntry(e))))
   const manifestMcp = (plugin.manifest as any).mcpServers
   if (manifestMcp && typeof manifestMcp === 'object' && !Array.isArray(manifestMcp)) addMap(manifestMcp)
   else if (Array.isArray(manifestMcp)) for (const e of manifestMcp) if (e && typeof e.name === 'string') byName.set(e.name, e)
@@ -202,16 +203,37 @@ export function pluginMcpConfigsFor(plugin: PluginDir): McpServerConfig[] {
 const HOOK_EVENTS = new Set(['PreToolUse', 'PostToolUse', 'SessionStart', 'SessionEnd', 'StopFailure', 'Setup', 'UserPromptSubmit', 'Stop', 'SubagentStart', 'SubagentStop', 'PermissionRequest', 'Notification', 'PreCompact', 'PostCompact', 'TaskCreated', 'TaskCompleted', 'FileChanged', 'InstructionsLoaded', 'CwdChanged', 'Elicitation'])
 
 export function parsePluginHooks(plugin: PluginDir): HookConfig[] {
-  const raw = readJson(path.join(plugin.path, 'hooks', 'hooks.json'))
-  if (!raw || typeof raw !== 'object') return []
-  const groups = (raw.hooks && typeof raw.hooks === 'object' ? raw.hooks : raw) as Record<string, any>
+  return readPluginHooks(plugin).hooks
+}
+
+/** The hooks Nimbus runs, and short labels for those it skips or only partly supports. */
+export function readPluginHooks(plugin: PluginDir): { hooks: HookConfig[]; unsupported: string[] } {
+  const skipped = new Set<string>()
   const out: HookConfig[] = []
+  const done = (): { hooks: HookConfig[]; unsupported: string[] } => ({ hooks: out, unsupported: [...skipped] })
+  const file = path.join(plugin.path, 'hooks', 'hooks.json')
+  const declared = plugin.manifest.hooks
+  if (declared && !(typeof declared === 'string' && path.resolve(plugin.path, declared) === file)) skipped.add('plugin.json (hooks)')
+  const raw = readJson(file)
+  if (!raw) {
+    if (fs.existsSync(file)) skipped.add('hooks.json (invalid)')
+    return done()
+  }
+  const wrapped = !!raw.hooks && typeof raw.hooks === 'object'
+  const groups = (wrapped ? raw.hooks : raw) as Record<string, any>
   for (const [event, list] of Object.entries(groups)) {
-    if (!HOOK_EVENTS.has(event) || !Array.isArray(list)) continue
+    if (!Array.isArray(list)) continue
+    if (!HOOK_EVENTS.has(event)) { skipped.add(event); continue }
     for (const g of list) {
       const inner = g && Array.isArray(g.hooks) ? g.hooks : []
       for (const h of inner) {
-        if (!h || h.type !== 'command' || typeof h.command !== 'string' || !h.command.trim()) continue
+        if (!h || typeof h !== 'object') continue
+        if (h.type !== 'command') { skipped.add(event + ' (' + String(h.type || '?').slice(0, 40) + ')'); continue }
+        // without its arguments the command would do something else
+        if (Array.isArray(h.args)) { skipped.add(event + ' (args)'); continue }
+        if (typeof h.command !== 'string' || !h.command.trim()) { skipped.add(event + ' (command)'); continue }
+        // still runs, but for every call that fits the matcher
+        if (h.if) skipped.add(event + ' (if)')
         out.push({
           event: event as HookConfig['event'],
           matcher: typeof g.matcher === 'string' && g.matcher ? g.matcher : undefined,
@@ -223,7 +245,7 @@ export function parsePluginHooks(plugin: PluginDir): HookConfig[] {
       }
     }
   }
-  return out
+  return done()
 }
 
 export function pluginSearchDirs(userDataDir: string, homeNimbusPluginsDir: string, claudePluginsDir?: string, cwd?: string): string[] {
@@ -246,6 +268,7 @@ export function discoverPlugins(searchDirs: string[], disabled: string[], enable
     skills: countPluginSkills(p.path),
     agents: countPluginAgents(p.path),
     mcpServers: collectPluginMcpEntries(p).filter((e) => isRegistrableMcpEntry(e.entry)).length,
+    unsupportedHooks: readPluginHooks(p).unsupported,
     enabled: isPluginEnabled(p, disabled, enabledClaude)
   }))
 }

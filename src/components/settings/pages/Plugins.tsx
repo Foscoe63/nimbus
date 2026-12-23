@@ -900,7 +900,8 @@ export function PluginsPage({ ctx }: { ctx: PageCtx }) {
                 <div className="st-faint st-plug-detail-hint">{tr('plugins.plugin.permissionsHint')}</div>
               </>
             )}
-            {pSkills.length === 0 && pAgents.length === 0 && pServers.length === 0 && (
+            {!!p.unsupportedHooks?.length && <div className="st-faint st-plug-detail-hint">{tr('plugins.plugin.unsupportedHooks', { list: p.unsupportedHooks.join(', ') })}</div>}
+            {pSkills.length === 0 && pAgents.length === 0 && pServers.length === 0 && !p.unsupportedHooks?.length && (
               <div className="st-faint">{tr('plugins.plugin.emptyDetail')}</div>
             )}
           </div>
