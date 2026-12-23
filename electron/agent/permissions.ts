@@ -1,8 +1,10 @@
 // Permission policy for agent tool calls. Pure Node (no electron imports) so it can be tested directly.
+import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import type { PermissionMode, PermissionRequest } from '../../shared/types'
 import { expandHome } from './env'
+import { commandConcern, isInterpreter, LOADER_VAR, mentionsCredentials, READERS } from './commandRules'
 
 type Kind = PermissionRequest['kind'] | 'android'
 
@@ -19,7 +21,7 @@ export interface PolicyOptions {
   artifactsRoot?: string
   /** full MCP tool names auto-allowed by per-tool policy ('allow') */
   toolAllow?: Set<string>
-  /** app dirs (userData + ~/.nimbus): readable always; writes auto-allowed */
+  /** app dirs (userData + ~/.nimbus): readable always; writes need the user, except in work folders (see APP_WORK_DIRS) */
   appDirs?: string[]
   mode: PermissionMode
   bypass: boolean
@@ -37,7 +39,7 @@ export interface PolicyOptions {
 export type Verdict =
   | { decision: 'allow' }
   | { decision: 'deny'; reason: string }
-  | { decision: 'ask'; kind: PermissionRequest['kind']; summary: string; memo: Memo }
+  | { decision: 'ask'; kind: PermissionRequest['kind']; summary: string; memo: Memo; /** only the user may approve: never the auto-mode classifier */ userOnly?: boolean }
 
 /** What "Always allow" remembers for the rest of the run. */
 export interface Memo {
@@ -85,6 +87,39 @@ export function isSensitivePath(abs: string, cwd: string): boolean {
   return false
 }
 
+/** Folders inside the app dirs that hold work output rather than settings, code or instructions Nimbus loads. */
+const APP_WORK_DIRS = ['artifacts', 'chat-workspace', 'routines-workspace', 'tool-outputs', 'cowork', 'worktrees', 'mods-data', 'mods-state', 'handoffs']
+
+/** Follow symlinks for the part of the path that exists. */
+function realPath(abs: string): string {
+  let dir = abs
+  const rest: string[] = []
+  for (;;) {
+    try { return path.join(fs.realpathSync.native(dir), ...rest) } catch { /* try the parent */ }
+    const up = path.dirname(dir)
+    if (up === dir) return abs
+    rest.unshift(path.basename(dir))
+    dir = up
+  }
+}
+
+/** Nimbus's own config, mods, skills, plugins and routines. Changing them changes what the agent may do. */
+export function isProtectedAppPath(abs: string, appDirs: string[]): boolean {
+  // macOS volumes are usually case-insensitive, so compare in lower case
+  const targets = [abs, realPath(abs)].map((p) => p.toLowerCase())
+  return appDirs.some((d) => {
+    const lexical = path.resolve(expandHome(d))
+    return [lexical, realPath(lexical)].some((root) => {
+      const base = root.toLowerCase()
+      return targets.some((t) => {
+        if (t === base) return true
+        if (!t.startsWith(base + path.sep)) return false
+        return !APP_WORK_DIRS.includes(t.slice(base.length + 1).split(path.sep)[0])
+      })
+    })
+  })
+}
+
 function hostOf(url: string): string {
   try { return new URL(url).hostname.toLowerCase() } catch { return '' }
 }
@@ -106,78 +141,253 @@ export function siteAllowed(url: string, sites: string[]): boolean {
 export interface SimpleCommand {
   words: string[]
   redirects: string[]
+  /** files read with < */
+  inputs?: string[]
 }
 
-/** Very small shell tokenizer: splits on ; && || | & newline, strips quotes, collects redirect targets. */
-export function parseShell(cmd: string): SimpleCommand[] {
+/** Index of the ) that closes the ( at `open`, honouring quotes; -1 when unclosed. */
+function closingParen(s: string, open: number): number {
+  let depth = 0
+  let quote = ''
+  for (let i = open; i < s.length; i++) {
+    const c = s[i]
+    if (c === '\\' && quote !== "'") { i++; continue }
+    if (quote) { if (c === quote) quote = ''; continue }
+    if (c === "'" || c === '"') quote = c
+    else if (c === '(') depth++
+    else if (c === ')' && --depth === 0) return i
+  }
+  return -1
+}
+
+/** Pure arithmetic such as $((i+1)). Anything that could be a command is not. */
+function isArithmetic(inner: string): boolean {
+  return /^\([\w\s+\-*/%<>=!?:,$]*\)$/.test(inner) && !/[A-Za-z_]\w*\s+\S/.test(inner)
+}
+
+const KEYWORDS = new Set(['if', 'then', 'elif', 'else', 'fi', 'while', 'until', 'do', 'done', 'esac', '!', '{', '}', 'time'])
+
+export interface ParsedShell {
+  commands: SimpleCommand[]
+  /** unclosed quote, substitution or heredoc: the parse cannot be trusted */
+  incomplete: boolean
+}
+
+/**
+ * Small shell tokenizer. Splits on ; && || | & newline and ( ), strips quotes, comments, keywords and heredoc bodies,
+ * collects redirect targets, and returns the commands inside $( ), backticks and <( ) as commands of their own.
+ */
+export function parseShellFull(cmd: string, nesting = 0): ParsedShell {
   const out: SimpleCommand[] = []
+  let incomplete = nesting > 8
+  if (incomplete) return { commands: out, incomplete }
   let words: string[] = []
   let redirects: string[] = []
+  let inputs: string[] = []
   let cur = ''
   let has = false
-  let quote: '' | "'" | '"' = ''
-  let pendingRedirect = false
+  let quoted = false
+  let next: 'word' | 'out' | 'in' | 'skip' = 'word'
+  const heredocs: { end: string; raw: boolean; tabs: boolean }[] = []
+  const nested = (inner: string): void => {
+    const p = parseShellFull(inner, nesting + 1)
+    out.push(...p.commands)
+    if (p.incomplete) incomplete = true
+  }
   const endWord = (): void => {
     if (!has) return
-    if (pendingRedirect) { redirects.push(cur); pendingRedirect = false }
-    else if (/^\d*>>?&?\d*$/.test(cur) || cur === '&>' ) pendingRedirect = !/&\d+$/.test(cur)
-    else if (/^\d*>>?[^&]/.test(cur)) redirects.push(cur.replace(/^\d*>>?/, ''))
-    else words.push(cur)
+    if (next === 'out') redirects.push(cur)
+    else if (next === 'in') inputs.push(cur)
+    else if (next === 'word' && !(words.length === 0 && !quoted && KEYWORDS.has(cur))) words.push(cur)
+    next = 'word'
     cur = ''
     has = false
+    quoted = false
   }
   const endCmd = (): void => {
     endWord()
-    if (words.length || redirects.length) out.push({ words, redirects })
+    // "for x in a b" and "case x in" only name data
+    if (words[0] === 'for' || words[0] === 'case' || words[0] === 'select') words = []
+    if (words.length || redirects.length || inputs.length) out.push({ words, redirects, ...(inputs.length ? { inputs } : {}) })
     words = []
     redirects = []
-    pendingRedirect = false
+    inputs = []
+    next = 'word'
+  }
+  /** Handle $( and backticks at i; returns the index of the last consumed character, or -1 when there is none here. */
+  const substitution = (i: number): number => {
+    if (cmd[i] === '`') {
+      let j = i + 1
+      while (j < cmd.length && cmd[j] !== '`') j += cmd[j] === '\\' ? 2 : 1
+      if (j >= cmd.length) incomplete = true
+      nested(cmd.slice(i + 1, j).replace(/\\([`$\\])/g, '$1'))
+      cur += '$()'
+      has = true
+      return Math.min(j, cmd.length - 1)
+    }
+    if (cmd[i] === '$' && cmd[i + 1] === '(') {
+      const end = closingParen(cmd, i + 1)
+      if (end < 0) { incomplete = true; nested(cmd.slice(i + 2)); return cmd.length - 1 }
+      const inner = cmd.slice(i + 2, end)
+      if (!isArithmetic(inner)) nested(inner)
+      cur += '$()'
+      has = true
+      return end
+    }
+    return -1
   }
   for (let i = 0; i < cmd.length; i++) {
     const c = cmd[i]
-    if (quote) {
-      if (c === quote) quote = ''
-      else if (c === '\\' && quote === '"' && i + 1 < cmd.length) cur += cmd[++i]
-      else cur += c
+    if (c === "'") {
+      const end = cmd.indexOf("'", i + 1)
+      if (end < 0) incomplete = true
+      cur += cmd.slice(i + 1, end < 0 ? undefined : end)
+      has = quoted = true
+      i = end < 0 ? cmd.length : end
       continue
     }
-    if (c === "'" || c === '"') { quote = c; has = true; continue }
-    if (c === '\\' && i + 1 < cmd.length) { cur += cmd[++i]; has = true; continue }
-    if (c === ';' || c === '\n' || c === '|' || (c === '&' && cmd[i + 1] !== '>' && cmd[i - 1] !== '>')) {
+    if (c === '$' && cmd[i + 1] === "'") {
+      // $'…' can spell anything with escapes, so keep the $ to mark the word as not literal
+      let j = i + 2
+      while (j < cmd.length && cmd[j] !== "'") j += cmd[j] === '\\' ? 2 : 1
+      if (j >= cmd.length) incomplete = true
+      cur += '$' + cmd.slice(i + 2, j)
+      has = quoted = true
+      i = j
+      continue
+    }
+    if (c === '"') {
+      has = quoted = true
+      let closed = false
+      for (i++; i < cmd.length; i++) {
+        if (cmd[i] === '"') { closed = true; break }
+        const at = substitution(i)
+        if (at >= 0) { i = at; continue }
+        if (cmd[i] === '\\' && i + 1 < cmd.length) { i++; if (cmd[i] !== '\n') cur += cmd[i] } else cur += cmd[i]
+      }
+      if (!closed) incomplete = true
+      continue
+    }
+    if (c === '\\' && i + 1 < cmd.length) {
+      i++
+      if (cmd[i] !== '\n') { cur += cmd[i]; has = quoted = true }
+      continue
+    }
+    const at = substitution(i)
+    if (at >= 0) { i = at; continue }
+    if (c === '#' && !has) {
+      while (i + 1 < cmd.length && cmd[i + 1] !== '\n') i++
+      continue
+    }
+    if (c === '<' || c === '>') {
+      if (cmd[i + 1] === '(') {
+        const end = closingParen(cmd, i + 1)
+        if (end < 0) incomplete = true
+        nested(cmd.slice(i + 2, end < 0 ? undefined : end))
+        cur += '$()'
+        has = true
+        i = end < 0 ? cmd.length : end
+        continue
+      }
+      if (has && !quoted && /^(\d+|&)$/.test(cur)) { cur = ''; has = false } else endWord()
+      if (c === '<') {
+        if (cmd.startsWith('<<<', i)) { i += 2; next = 'skip'; continue }
+        if (cmd[i + 1] === '<') {
+          const m = /^<<(-?)[ \t]*((?:'[^']*'|"[^"]*"|\\.|[^\s;|&<>()'"\\])+)/.exec(cmd.slice(i))
+          if (!m) { incomplete = true; i++; continue }
+          heredocs.push({ end: m[2].replace(/['"\\]/g, ''), raw: /['"\\]/.test(m[2]), tabs: m[1] === '-' })
+          i += m[0].length - 1
+          continue
+        }
+        if (cmd[i + 1] === '&') { i++; next = 'skip'; continue }
+        if (cmd[i + 1] === '>') { i++; next = 'out'; continue }
+        next = 'in'
+        continue
+      }
+      if (cmd[i + 1] === '>') i++
+      if (cmd[i + 1] === '|' || cmd[i + 1] === '!') i++
+      else if (cmd[i + 1] === '&') {
+        i++
+        if (/^[\d-]/.test(cmd[i + 1] || '')) { next = 'skip'; continue }
+      }
+      next = 'out'
+      continue
+    }
+    if (c === '&' && cmd[i + 1] === '>') { endWord(); cur = '&'; has = true; continue }
+    if (c === '\n' && heredocs.length) {
       endCmd()
-      if ((c === '|' || c === '&') && cmd[i + 1] === c) i++
+      for (const h of heredocs.splice(0)) {
+        let found = false
+        const body: string[] = []
+        while (i < cmd.length) {
+          const stop = cmd.indexOf('\n', i + 1)
+          const line = cmd.slice(i + 1, stop < 0 ? undefined : stop)
+          i = stop < 0 ? cmd.length : stop
+          if ((h.tabs ? line.replace(/^\t+/, '') : line) === h.end) { found = true; break }
+          body.push(line)
+        }
+        if (!found) incomplete = true
+        // an unquoted delimiter still expands substitutions in the body
+        if (!h.raw) {
+          const text = body.join('\n')
+          for (let k = 0; k < text.length; k++) {
+            if (text[k] === '\\') { k++; continue }
+            if (text[k] === '`') {
+              const e = text.indexOf('`', k + 1)
+              if (e < 0) { incomplete = true; break }
+              nested(text.slice(k + 1, e))
+              k = e
+            } else if (text[k] === '$' && text[k + 1] === '(') {
+              const e = closingParen(text, k + 1)
+              if (e < 0) { incomplete = true; break }
+              if (!isArithmetic(text.slice(k + 2, e))) nested(text.slice(k + 2, e))
+              k = e
+            }
+          }
+        }
+      }
+      i-- // let the newline that ended the last body separate commands
+      if (i + 1 >= cmd.length) break
       continue
     }
-    if (c === ' ' || c === '\t') { endWord(); continue }
-    if (c === '(' || c === ')' || c === '{' || c === '}') {
-      // subshell/group delimiters when standalone; keep inside words like ${VAR}
-      if (!has && (c === '(' || c === '{') && (cmd[i + 1] === ' ' || cmd[i + 1] === undefined)) continue
-      if (!has && (c === ')' || c === '}')) continue
+    if (c === ';' || c === '\n' || c === '|' || c === '&' || c === '(' || c === ')') {
+      endCmd()
+      if ((c === '|' || c === '&') && (cmd[i + 1] === c || (c === '|' && cmd[i + 1] === '&'))) i++
+      continue
     }
+    if (c === ' ' || c === '\t' || c === '\r') { endWord(); continue }
     cur += c
     has = true
   }
   endCmd()
-  return out
+  if (heredocs.length) incomplete = true
+  return { commands: out, incomplete }
+}
+
+export function parseShell(cmd: string): SimpleCommand[] {
+  return parseShellFull(cmd).commands
 }
 
 const WRAPPERS = new Set(['sudo', 'doas', 'command', 'env', 'nohup', 'time', 'exec', 'nice', 'xargs', 'builtin'])
 
-function stripWrappers(words: string[]): { words: string[]; sudo: boolean } {
+function stripWrappers(words: string[]): { words: string[]; sudo: boolean; xargs: boolean; loader: boolean } {
   let i = 0
+  let xargs = false
+  let loader = false
   let sudo = false
   while (i < words.length) {
     const w = words[i]
-    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(w)) { i++; continue }
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(w)) { if (LOADER_VAR.test(w)) loader = true; i++; continue }
     if (WRAPPERS.has(w)) {
       if (w === 'sudo' || w === 'doas') sudo = true
+      if (w === 'xargs') xargs = true
       i++
-      while (i < words.length && words[i].startsWith('-') && w !== 'xargs') i++
+      while (i < words.length && words[i].startsWith('-')) i++
       continue
     }
     break
   }
-  return { words: words.slice(i), sudo }
+  return { words: words.slice(i), sudo, xargs, loader }
 }
 
 function resolveToken(tok: string, cwd: string): { abs: string; unknown: boolean } {
@@ -191,7 +401,7 @@ function resolveToken(tok: string, cwd: string): { abs: string; unknown: boolean
   return { abs: g >= 0 ? abs : abs, unknown }
 }
 
-const MUTATING = new Set(['rm', 'rmdir', 'mv', 'cp', 'mkdir', 'touch', 'ln', 'chmod', 'chown', 'chgrp', 'tee', 'truncate', 'install', 'unlink', 'trash', 'rsync', 'shred'])
+const MUTATING = new Set(['rm', 'rmdir', 'mv', 'cp', 'mkdir', 'touch', 'ln', 'chmod', 'chown', 'chgrp', 'tee', 'truncate', 'install', 'unlink', 'trash', 'rsync', 'shred', 'tar', 'zip', 'unzip', 'gzip', 'gunzip'])
 const SENSITIVE_CMDS = new Set(['launchctl', 'crontab', 'systemsetup', 'networksetup', 'defaults', 'scutil', 'pmset', 'csrutil', 'spctl', 'dscl', 'visudo', 'passwd', 'shutdown', 'reboot', 'halt', 'diskutil'])
 
 function isRecursiveRm(args: string[]): boolean {
@@ -204,7 +414,7 @@ function isForceRm(args: string[]): boolean {
 function isRootClassTarget(tok: string, cwd: string): boolean {
   const t = expandHome(tok.replace(/^\$\{?HOME\}?(?=\/|$)/, os.homedir())).replace(/\/+$/, '') || '/'
   const star = t.endsWith('/*') ? t.slice(0, -2) || '/' : t
-  const abs = path.resolve(cwd, star)
+  const abs = path.resolve(cwd, star === '*' ? '.' : star)
   return ROOT_CLASS.has(abs) || abs === os.homedir() || abs === path.dirname(os.homedir())
 }
 
@@ -214,10 +424,36 @@ export interface CommandAnalysis {
   prefixes: string[]
   /** true if the command contains substitution / unparsed constructs → remembered prefixes never apply */
   opaque: boolean
+  /** commands auto mode does not know to be routine */
+  unknown: string[]
+  /** touches credentials or Nimbus itself, or deletes elsewhere: only the user may approve */
+  userOnly: boolean
 }
 
-export function analyzeBash(command: string, cwd: string, roots: string[], depth = 0): CommandAnalysis {
-  const res: CommandAnalysis = { risks: [], prefixes: [], opaque: /\$\(|`|<\(/.test(command) }
+const TEMP_DIRS = ['/tmp', '/private/tmp', '/var/folders', '/private/var/folders']
+const BIN_DIRS = new Set(['/bin', '/usr/bin', '/sbin', '/usr/sbin', '/usr/local/bin', '/opt/homebrew/bin'])
+
+/** The path in an argument such as ../x, ~/x, /x, --out=/x or -o/x; undefined for plain words. */
+function pathArg(arg: string): string | undefined {
+  const v = /^--?[\w-]+=/.test(arg) ? arg.slice(arg.indexOf('=') + 1) : /^-[A-Za-z][/~]/.test(arg) ? arg.slice(2) : arg
+  return /^(\/|~|\$\{?HOME\b)/.test(v) || /(^|\/)\.\.(\/|$)/.test(v) ? v : undefined
+}
+
+export function analyzeBash(command: string, startCwd: string, roots: string[], depth = 0, appDirs: string[] = []): CommandAnalysis {
+  const parsed = parseShellFull(command)
+  const res: CommandAnalysis = { risks: [], prefixes: [], opaque: parsed.incomplete || /\$\(|`|[<>]\(/.test(command), unknown: [], userOnly: false }
+  const userRisk = (why: string): void => { res.risks.push(why); res.userOnly = true }
+  // cd changes what later relative paths mean. Only an && chain guarantees it took effect, so otherwise check both folders.
+  const sequential = !/[(|`;\n]|(^|[^&>])&([^&>]|$)/.test(command)
+  let cwd = startCwd
+  const outside = (tok: string): boolean => {
+    const dirs = sequential || cwd === startCwd ? [cwd] : [cwd, startCwd]
+    return dirs.some((d) => { const { abs, unknown } = resolveToken(tok, d); return unknown || !isInside(abs, roots) })
+  }
+  const isProtected = (tok: string): boolean => appDirs.length > 0 && isProtectedAppPath(resolveToken(tok, cwd).abs, appDirs)
+  if (parsed.incomplete) res.risks.push('could not be fully analysed')
+  if (mentionsCredentials(command)) userRisk('uses stored credentials')
+  const downloads = parsed.commands.some((c) => c.words.some((w) => w === 'curl' || w === 'wget'))
   if (/:\s*\(\s*\)\s*\{\s*:\s*\|\s*:/.test(command)) res.hardDeny = 'fork bomb'
   if (/\bcurl\b[^|;&]*\|\s*(sudo\s+)?(ba|z|da)?sh\b/.test(command) || /\bwget\b[^|;&]*\|\s*(sudo\s+)?(ba|z|da)?sh\b/.test(command)) {
     res.risks.push('pipes a download into a shell')
@@ -229,18 +465,53 @@ export function analyzeBash(command: string, cwd: string, roots: string[], depth
   if (/\bdiskutil\s+(erase|partition|zero|secure)/.test(command)) res.hardDeny = 'erases a disk'
   if (/>\s*\/dev\/(r?disk|sd)/.test(command)) res.hardDeny = 'writes to a raw disk'
 
-  for (const sc of parseShell(command)) {
-    const { words, sudo } = stripWrappers(sc.words)
+  for (const sc of parsed.commands) {
+    const { words, sudo, xargs, loader } = stripWrappers(sc.words)
     if (sudo) res.risks.push('uses sudo')
+    if (loader || (words[0] === 'export' && words.some((w) => LOADER_VAR.test(w)))) res.risks.push('changes how programs are loaded')
+    if ([...sc.words, ...sc.redirects, ...(sc.inputs || [])].some(mentionsCredentials)) userRisk('uses stored credentials')
+    for (const f of sc.inputs || []) if (outside(f) && f !== '/dev/null') res.risks.push('reads outside the project: ' + f)
     for (const r of sc.redirects) {
-      if (r === '/dev/null' || r.startsWith('&')) continue
-      const { abs, unknown } = resolveToken(r, cwd)
-      if (unknown || !isInside(abs, roots)) res.risks.push('writes to ' + abs)
+      if (r === '/dev/null' || r === '/dev/stderr' || r === '/dev/stdout') continue
+      const { abs } = resolveToken(r, cwd)
+      if (isProtected(r)) userRisk('changes Nimbus itself: ' + r)
+      else if (outside(r)) res.risks.push('writes to ' + abs)
       else if (isSensitivePath(abs, cwd)) res.risks.push('writes to a sensitive path ' + abs)
     }
     if (!words.length) continue
     const cmd = path.basename(words[0])
     const args = words.slice(1)
+    const concern = commandConcern(cmd, args)
+    // a program given by path is only known when it is a system tool or the project's own
+    const byPath = words[0].includes('/')
+    const own = byPath && !BIN_DIRS.has(path.dirname(words[0])) && !outside(words[0])
+    if (/[$*?`]/.test(words[0]) || (byPath && !own && !BIN_DIRS.has(path.dirname(words[0])))) res.unknown.push(words[0])
+    else if (concern.unknown && !own && !MUTATING.has(cmd)) res.unknown.push(cmd)
+    res.risks.push(...concern.risks)
+    if (xargs && !READERS.has(cmd)) res.risks.push('runs ' + cmd + ' on a generated list')
+    if (downloads && isInterpreter(cmd)) res.risks.push('downloads and runs code')
+    const changes = !READERS.has(cmd) || concern.risks.length > 0
+    if (changes && (isProtected('.') || [words[0], ...args].some((a) => isProtected(pathArg(a) ?? a)))) userRisk('may change Nimbus itself')
+    if (cmd === 'cd' || cmd === 'pushd') {
+      const dir = args.find((a) => !a.startsWith('-')) || '~'
+      if (outside(dir)) res.risks.push('works outside the project: ' + dir)
+      cwd = resolveToken(dir, cwd).abs
+      continue
+    }
+    if (cmd === 'popd') res.risks.push('works in an unknown folder')
+    if (!MUTATING.has(cmd)) {
+      const reads = READERS.has(cmd)
+      for (const a of args) {
+        const p = pathArg(a)
+        // patterns such as /foo/ are not paths; the first plain argument of these is the program or pattern
+        if (!p || (['sed', 'awk', 'grep', 'egrep', 'fgrep', 'rg', 'ag', 'jq', 'tr', 'echo', 'printf'].includes(cmd) && a === args.find((x) => !x.startsWith('-')))) continue
+        if (cmd === 'echo' || cmd === 'printf' || !outside(p)) continue
+        const { abs } = resolveToken(p, cwd)
+        if ((!isInterpreter(cmd) && isInside(abs, TEMP_DIRS)) || p === '/dev/null') continue
+        if (reads && isSystemPath(abs) && !concern.risks.length) continue
+        res.risks.push('uses a path outside the project: ' + p)
+      }
+    }
     // prefix for "always allow": command + first non-flag word
     const sub = args.find((a) => !a.startsWith('-'))
     res.prefixes.push(sub && !/[/.~$]/.test(sub[0]) ? cmd + ' ' + sub : cmd)
@@ -250,12 +521,14 @@ export function analyzeBash(command: string, cwd: string, roots: string[], depth
       const ciCombined = args.findIndex((a) => /^-[a-z]*c$/.test(a))
       const idx = ci >= 0 ? ci : ciCombined
       if (idx >= 0 && args[idx + 1]) {
-        const inner = analyzeBash(args[idx + 1], cwd, roots, depth + 1)
+        const inner = analyzeBash(args[idx + 1], cwd, roots, depth + 1, appDirs)
         if (inner.hardDeny) res.hardDeny = inner.hardDeny
         res.risks.push(...inner.risks)
+        res.unknown.push(...inner.unknown)
+        if (inner.userOnly) res.userOnly = true
         res.opaque = true
       }
-    }
+    } else if (['bash', 'sh', 'zsh', 'dash'].includes(cmd)) res.risks.push('nests too many shells')
     if (cmd === 'eval') res.opaque = true
 
     if (cmd === 'rm') {
@@ -268,8 +541,9 @@ export function analyzeBash(command: string, cwd: string, roots: string[], depth
         }
       }
       for (const t of targets) {
-        const { abs, unknown } = resolveToken(t, cwd)
-        if (unknown || !isInside(abs, roots)) res.risks.push('deletes outside the project: ' + t)
+        if (!outside(t)) continue
+        if (resolveToken(t, cwd).unknown) res.risks.push('deletes an unknown path: ' + t)
+        else userRisk('deletes outside the project: ' + t)
       }
       if (recursive && isForceRm(args) && targets.some((t) => t.includes('..'))) res.risks.push('rm -rf with a parent path')
     } else if (MUTATING.has(cmd)) {
@@ -278,19 +552,17 @@ export function analyzeBash(command: string, cwd: string, roots: string[], depth
         if (cmd === 'chmod' && /^[0-7ugoa+=-]+[rwxXst0-7,]*$/.test(a)) continue
         if (cmd === 'chown' && /^[\w.-]*:?[\w.-]*$/.test(a) && !a.includes('/')) continue
         const { abs, unknown } = resolveToken(a, cwd)
-        if (unknown || !isInside(abs, roots)) res.risks.push(cmd + ' touches ' + (unknown ? a : abs))
+        if (outside(a)) res.risks.push(cmd + ' touches ' + (unknown ? a : abs))
         else if (isSensitivePath(abs, cwd)) res.risks.push(cmd + ' touches a sensitive path ' + abs)
       }
     } else if (cmd === 'sed' && args.some((a) => a === '-i' || a.startsWith('-i'))) {
       for (const a of args.filter((x) => !x.startsWith('-')).slice(1)) {
-        const { abs, unknown } = resolveToken(a, cwd)
-        if (unknown || !isInside(abs, roots)) res.risks.push('sed -i edits ' + abs)
+        if (outside(a)) res.risks.push('sed -i edits ' + a)
       }
     } else if (cmd === 'dd') {
       const of = args.find((a) => a.startsWith('of='))
       if (of) {
-        const { abs } = resolveToken(of.slice(3), cwd)
-        if (!isInside(abs, roots)) res.risks.push('dd writes to ' + abs)
+        if (outside(of.slice(3))) res.risks.push('dd writes to ' + of.slice(3))
       }
     }
     if (SENSITIVE_CMDS.has(cmd)) res.risks.push(cmd + ' changes system state')
@@ -321,6 +593,12 @@ export class PermissionPolicy {
   setCwd(cwd: string): void {
     this.opts.cwd = cwd
     this.roots = [...normalizeRoots(cwd, this.opts.trusted), ...((this.opts.appDirs || []).map((p) => path.resolve(expandHome(p))))]
+  }
+  /** May a subagent be started in this folder? It would become a folder that agent can edit freely. */
+  allowsDir(dir: string): boolean {
+    if (this.opts.bypass || this.opts.cwd.startsWith('ssh://')) return true
+    const abs = this.resolvePath(dir)
+    return isInside(realPath(abs), this.roots.map(realPath)) && !isProtectedAppPath(abs, this.opts.appDirs || [])
   }
   private inAppDirs(target: string): boolean {
     return (this.opts.appDirs || []).some((d) => { const r = path.resolve(expandHome(d)); return target === r || target.startsWith(r.endsWith(path.sep) ? r : r + path.sep) })
@@ -376,7 +654,7 @@ export class PermissionPolicy {
       return { decision: 'ask', kind: 'mcp', summary, memo: { kind: 'mcp', keys: [key], risky: mcp.policy === 'ask' } }
     }
     const v = this.evaluateInner(tool, input)
-    if (v.decision === 'ask' && this.opts.toolAllow && this.opts.toolAllow.has(tool)) return { decision: 'allow' }
+    if (v.decision === 'ask' && !v.userOnly && this.opts.toolAllow && this.opts.toolAllow.has(tool)) return { decision: 'allow' }
     if (v.decision === 'ask' && this.opts.dontAsk) return { decision: 'deny', reason: 'Not permitted without asking, and this agent may not ask: ' + v.summary }
     return v
   }
@@ -401,7 +679,7 @@ export class PermissionPolicy {
     if (tool === 'Bash' || tool === 'Monitor') {
       const command = String(input.command || '')
       if (!command) return { decision: 'allow' }
-      const a = analyzeBash(command, cwd, this.roots)
+      const a = analyzeBash(command, cwd, this.roots, 0, this.opts.appDirs)
       if (a.hardDeny) return { decision: 'deny', reason: 'Blocked: this command ' + a.hardDeny + ' and is never allowed.' }
       if (this.opts.sandbox && this.opts.sandbox !== 'off' && input.dangerouslyDisableSandbox === true && !bypass) {
         return { decision: 'ask', kind: 'bash', summary: 'Run unsandboxed (sandbox escape): ' + trunc(command, 500), memo: { kind: 'bash', keys: [], risky: true } }
@@ -410,9 +688,10 @@ export class PermissionPolicy {
       const risky = a.risks.length > 0
       const memo: Memo = { kind: 'bash', keys: a.opaque ? [] : a.prefixes, risky: risky || a.opaque }
       if (!risky && !a.opaque && this.bashRemembered(a.prefixes)) return { decision: 'allow' }
-      if (auto && !risky) return { decision: 'allow' }
-      const note = risky ? ' (' + Array.from(new Set(a.risks)).join('; ') + ')' : ''
-      return { decision: 'ask', kind: 'bash', summary: trunc(command, 600) + note, memo }
+      if (auto && !risky && !a.unknown.length) return { decision: 'allow' }
+      const why = [...a.risks, ...(auto && a.unknown.length ? ['not a known routine command: ' + a.unknown.join(', ')] : [])]
+      const note = why.length ? ' (' + Array.from(new Set(why)).join('; ') + ')' : ''
+      return { decision: 'ask', kind: 'bash', summary: trunc(command, 600) + note, memo, ...(a.userOnly ? { userOnly: true } : {}) }
     }
 
     if (bypass) return { decision: 'allow' }
@@ -447,6 +726,9 @@ export class PermissionPolicy {
         const g = input.pattern.search(/[*?[{]/)
         target = path.resolve(g >= 0 ? path.dirname(input.pattern.slice(0, g) + 'x') : input.pattern)
       }
+      if (mentionsCredentials(target) || mentionsCredentials(realPath(target))) {
+        return { decision: 'ask', kind: 'read-outside', summary: target + ' (stored credentials)', memo: { kind: 'read-outside', keys: [], risky: true }, userOnly: true }
+      }
       if (isInside(target, this.roots)) return { decision: 'allow' }
       const dir = tool === 'Read' ? path.dirname(target) : target
       if (this.isRemembered('read-outside', target)) return { decision: 'allow' }
@@ -456,7 +738,11 @@ export class PermissionPolicy {
     if (tool === 'Write' || tool === 'Edit' || tool === 'NotebookEdit') {
       const kind: Kind = tool === 'Write' ? 'write' : 'edit'
       const target = this.resolvePath(input.file_path || input.notebook_path)
-      const outside = !isInside(target, this.roots)
+      if (isProtectedAppPath(target, this.opts.appDirs || [])) {
+        return { decision: 'ask', kind, summary: target + ' (changes Nimbus itself)', memo: { kind: 'write', keys: [], risky: true }, userOnly: true }
+      }
+      // a symlink inside the project may lead out of it
+      const outside = !isInside(target, this.roots) || !isInside(realPath(target), this.roots.map(realPath))
       const sensitive = this.inAppDirs(target) ? false : isSensitivePath(target, cwd)
       const risky = outside || sensitive
       if (!risky && (auto || this.opts.acceptEdits)) return { decision: 'allow' }

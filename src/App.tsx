@@ -1214,7 +1214,8 @@ function MainWindow() {
     }
   }
   const pickPermission = (permissionMode: PermissionMode): void => {
-    updateConfig((c) => ({ ...c, defaults: { ...c.defaults, permissionMode } }))
+    // bypass is a choice for one session, never the default for new ones
+    if (permissionMode !== 'bypassPermissions') updateConfig((c) => ({ ...c, defaults: { ...c.defaults, permissionMode } }))
     const id = locRef.current.chatId
     if (id && locRef.current.mode === 'chat') {
       setConvs((l) => l.map((c) => (c.id === id ? { ...c, permissionMode } : c)))

@@ -341,7 +341,7 @@ export const ChatView = forwardRef<ComposerHandle, ChatViewProps>(function ChatV
               onLoadModels={p.onLoadModels}
               onManageProviders={p.onManageProviders}
             />
-            <PermissionPicker value={conv.permissionMode || config.defaults.permissionMode} onChange={p.onPermission} placement="top-end" />
+            <PermissionPicker value={conv.permissionMode || config.defaults.permissionMode} allowBypass={config.code.bypassPermissions} onChange={p.onPermission} placement="top-end" />
           </div>
         </div>
       </div>

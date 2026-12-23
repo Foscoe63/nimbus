@@ -367,14 +367,12 @@ async function startSideSession(parent: SideSessionParentContext, args: SideSess
     try { branch = await currentBranch(runCwd) } catch { /* optional */ }
   }
 
-  let pm: PermissionMode = 'auto'
-  let bypass = Boolean(parent.bypassPermissions)
+  let pm: PermissionMode = parent.bypassPermissions ? 'bypassPermissions' : 'auto'
   const reqMode = String(args.permissionMode || '').trim()
   if (reqMode) {
     if (reqMode === 'plan') return { ok: false, error: 'Side sessions cannot start in plan mode.' }
     if (reqMode === 'bypassPermissions' || reqMode === 'bypass') {
-      if (!(parent.bypassPermissions || cfg.code.bypassPermissions)) return { ok: false, error: 'bypassPermissions requires the parent session or app to have bypass enabled.' }
-      bypass = true
+      if (!parent.bypassPermissions) return { ok: false, error: 'bypassPermissions requires the parent session to be in bypass mode.' }
     } else if (reqMode === 'acceptEdits') pm = 'acceptEdits'
     else if (reqMode === 'dontAsk') pm = 'dontAsk'
     else if (reqMode === 'auto' || reqMode === 'manual' || reqMode === 'default') pm = 'auto'
@@ -430,7 +428,7 @@ async function startSideSession(parent: SideSessionParentContext, args: SideSess
     conv, transcript, runId, parentSessionId: parent.sessionId, name, wakeParent: args.wakeWhenDone !== false,
     request: {
       providerId: parent.providerId, model, baseURL: parent.baseURL, apiKey: parent.apiKey, effort, cwd: runCwd,
-      permissionMode: pm, tools: parent.tools, trustedFolders: parent.trustedFolders || [], bypassPermissions: bypass,
+      permissionMode: pm, tools: parent.tools, trustedFolders: parent.trustedFolders || [], bypassPermissions: pm === 'bypassPermissions',
       systemPrompt, maxSteps: (cfg.code && cfg.code.maxAgentSteps) || 40, parallelAgents: Boolean(cfg.code && cfg.code.dynamicWorkflows)
     }
   })
@@ -456,7 +454,7 @@ function resumeRequestFor(conv: Conversation, parentConv?: Conversation): SideRu
     permissionMode: conv.permissionMode || 'auto',
     tools: { files: cfg.capabilities.fileTools, shell: cfg.capabilities.shellTool, browser: cfg.capabilities.browserTools, mcp: true },
     trustedFolders: cfg.code.trustedFolders || [],
-    bypassPermissions: Boolean(cfg.code.bypassPermissions),
+    bypassPermissions: conv.permissionMode === 'bypassPermissions' && Boolean(cfg.code.bypassPermissions),
     systemPrompt: sideInstructions,
     maxSteps: (cfg.code && cfg.code.maxAgentSteps) || 40,
     parallelAgents: Boolean(cfg.code && cfg.code.dynamicWorkflows)

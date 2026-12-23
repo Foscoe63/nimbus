@@ -149,7 +149,8 @@ export function registerIpc(): void {
         mcp: Boolean(req.tools?.mcp)
       },
       trustedFolders: Array.from(new Set([...(req.trustedFolders || []), ...cfg.code.trustedFolders])),
-      bypassPermissions: Boolean(req.bypassPermissions) && cfg.code.bypassPermissions,
+      // The setting only makes bypass available; the session itself must have chosen it.
+      bypassPermissions: req.permissionMode === 'bypassPermissions' && Boolean(req.bypassPermissions) && cfg.code.bypassPermissions,
       parallelAgents: req.parallelAgents ?? cfg.code.dynamicWorkflows
     }
     if (full.sandboxed && !full.coworkDir) {

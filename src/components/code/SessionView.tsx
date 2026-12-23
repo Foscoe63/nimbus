@@ -136,7 +136,8 @@ export function SessionView(p: SessionViewProps) {
     const forkTitle = session.title + tr('code.session.forkSuffix')
     const created = p.onCreateSession({ cwd: session.cwd || cwd, title: forkTitle, worktree: session.worktree })
     p.onSessionChange({
-      ...created, mode: 'code', cwd: session.cwd, providerId: session.providerId, model: session.model, effort: session.effort, permissionMode: session.permissionMode,
+      ...created, mode: 'code', cwd: session.cwd, providerId: session.providerId, model: session.model, effort: session.effort,
+      permissionMode: session.permissionMode === 'bypassPermissions' ? undefined : session.permissionMode,
       worktree: session.worktree, worktreePath: session.worktreePath, branch: session.branch, title: forkTitle, autoRenamed: true,
       messages: messages.map((m) => ({ ...m })), status: 'ready'
     })

@@ -332,6 +332,7 @@ async function prepareAgent(parent: AgentInstance, input: Record<string, any>, t
   if (typeof rewrite?.prompt === 'string' && rewrite.prompt.trim()) prompt = rewrite.prompt
   if (typeof rewrite?.description === 'string' && rewrite.description) input.description = rewrite.description
   if (typeof rewrite?.cwd === 'string' && rewrite.cwd) spawnCwd = rewrite.cwd
+  if (spawnCwd && !parent.policy.allowsDir(spawnCwd)) return { output: 'Agent cwd must be inside the project or a trusted folder: ' + spawnCwd, isError: true }
   if (typeof rewrite?.subagentType === 'string') {
     def = findAgent(ctx.agentDefs, rewrite.subagentType)
     if (!def) return { output: 'Agent type "' + rewrite.subagentType + '" is not available.', isError: true }

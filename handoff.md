@@ -830,3 +830,12 @@ All seven Suggested next pass items implemented across eight parallel lanes, int
 
 - `appearance.colorTheme` (`default` | `gold-noir`), written to `<html data-palette>`; dark/light/system still applies. Styles live in `src/styles/gold-noir.css`. The palette overrides the chrome tints of the selected code theme, not its syntax colours.
 - Ported from GrizzyBot's Noir Gold presets (palette and `gold-noir-background.webp` by the Reasonix Contributors). Picture is dark only; it dims while the viewed chat or Code session is running.
+
+
+## 59. Permission hardening (2026-12-23)
+
+- `code.bypassPermissions` only makes bypass *available*. A session bypasses only when its own `permissionMode` is `bypassPermissions` (pickers show it when the setting is on; it is never saved as the default or copied to a fork). Side sessions inherit it only from a bypassing parent.
+- Auto mode runs known routine commands only (`electron/agent/commandRules.ts`). Everything else asks, or goes to the classifier. `userOnly` verdicts (credentials, Nimbus's own files, deletes outside the project) skip the classifier.
+- `parseShellFull` analyses `$( )`, backticks, subshells, keywords, heredocs, comments and attached redirects. It is a guard, not a sandbox: project scripts still run arbitrary code.
+- Writes to userData and `~/.nimbus` always ask, except the work folders in `APP_WORK_DIRS`. Subagent `cwd` must be inside the project or a trusted folder.
+- Tests: `tests/permissions.cjs`.

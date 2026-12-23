@@ -65,7 +65,7 @@ export function ModelPicker(p: ModelPickerProps) {
   )
 }
 
-export function PermissionPicker({ value, onChange, placement = 'bottom-end' }: { value: PermissionMode; onChange(v: PermissionMode): void; placement?: Placement }) {
+export function PermissionPicker({ value, allowBypass, onChange, placement = 'bottom-end' }: { value: PermissionMode; allowBypass?: boolean; onChange(v: PermissionMode): void; placement?: Placement }) {
   const tr = useT()
   return (
     <Menu
@@ -86,11 +86,18 @@ export function PermissionPicker({ value, onChange, placement = 'bottom-end' }: 
           description: tr('chat.picker.autoDesc'),
           checked: value === 'auto',
           onSelect: () => onChange('auto')
-        }
+        },
+        ...(allowBypass ? [{
+          id: 'bypassPermissions',
+          label: tr('code.perm.bypassPermissions.label'),
+          description: tr('code.perm.bypassPermissions.desc'),
+          checked: value === 'bypassPermissions',
+          onSelect: () => onChange('bypassPermissions')
+        }] : [])
       ]}
       trigger={(tp) => (
         <button type="button" className="cm-pill cm-perm" {...tp} title={tr('chat.picker.permissionMode')}>
-          {value === 'auto' ? tr('chat.picker.auto') : tr('chat.picker.manual')}
+          {value === 'bypassPermissions' && allowBypass ? tr('code.perm.bypassPermissions.label') : value === 'auto' ? tr('chat.picker.auto') : tr('chat.picker.manual')}
         </button>
       )}
     />

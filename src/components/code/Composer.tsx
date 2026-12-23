@@ -384,7 +384,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             config={p.config} models={p.models} providerId={p.providerId} model={p.model} effort={p.effort}
             onChange={p.onModel} onEffort={p.onEffort} onRequestModels={p.onRequestModels} open={modelOpen} onOpenChange={setModelOpen}
           />
-          <PermissionPicker value={p.permissionMode} onChange={p.onPermission} open={permOpen} onOpenChange={setPermOpen} />
+          <PermissionPicker value={p.permissionMode} allowBypass={p.config.code.bypassPermissions} onChange={p.onPermission} open={permOpen} onOpenChange={setPermOpen} />
         </div>
       </div>
     </div>

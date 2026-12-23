@@ -1,6 +1,6 @@
 import { ProviderActionsContext } from '../../lib/providerActions'
 import { useContext, useMemo } from 'react'
-import { Ban, ChevronDown, Hand, PencilLine, Zap } from 'lucide-react'
+import { Ban, ChevronDown, Hand, PencilLine, TriangleAlert, Zap } from 'lucide-react'
 import { CollapsibleModelPicker, Menu, type MenuItem } from '../common'
 import type { AppConfig, Effort, PermissionMode } from '../../lib/types'
 import { providerInfo, providerEnabled, providerNoteKey, PROVIDERS_INFO } from '../../lib/providers'
@@ -13,7 +13,8 @@ export const PERMISSION_INFO: Record<PermissionMode, { label: string; descriptio
   manual: { label: 'Manual', description: 'Asks before editing files or running commands' },
   auto: { label: 'Auto', description: 'Works on its own inside trusted folders; asks for risky actions' },
   acceptEdits: { label: 'Accept edits', description: 'Edits files right away; still asks before running commands' },
-  dontAsk: { label: 'Don’t ask', description: 'Never asks — anything that would need approval is refused' }
+  dontAsk: { label: 'Don’t ask', description: 'Never asks — anything that would need approval is refused' },
+  bypassPermissions: { label: 'Bypass permissions', description: 'Runs everything without asking, only for this session' }
 }
 
 export function shortModel(id: string): string {
@@ -83,14 +84,16 @@ export function ModelPicker(p: ModelPickerProps) {
   )
 }
 
-export function PermissionPicker({ value, onChange, open, onOpenChange }: { value: PermissionMode; onChange(v: PermissionMode): void; open?: boolean; onOpenChange?(o: boolean): void }) {
+export function PermissionPicker({ value: chosen, allowBypass, onChange, open, onOpenChange }: { value: PermissionMode; allowBypass: boolean; onChange(v: PermissionMode): void; open?: boolean; onOpenChange?(o: boolean): void }) {
   const tr = useT()
+  // Without the setting, a session left in bypass mode runs as manual.
+  const value = chosen === 'bypassPermissions' && !allowBypass ? 'manual' : chosen
   const labelOf = (m: PermissionMode): string => tr('code.perm.' + m + '.label')
   const items: MenuItem[] = [
     { id: 'h', type: 'header', label: tr('code.picker.permissionMode') },
-    ...(['manual', 'auto', 'acceptEdits', 'dontAsk'] as PermissionMode[]).map((m) => ({
+    ...(['manual', 'auto', 'acceptEdits', 'dontAsk', ...(allowBypass ? ['bypassPermissions'] : [])] as PermissionMode[]).map((m) => ({
       id: m, label: labelOf(m), description: tr('code.perm.' + m + '.desc'), checked: value === m, onSelect: () => onChange(m),
-      icon: m === 'manual' ? <Hand size={15} /> : m === 'auto' ? <Zap size={15} /> : m === 'acceptEdits' ? <PencilLine size={15} /> : <Ban size={15} />
+      icon: m === 'manual' ? <Hand size={15} /> : m === 'auto' ? <Zap size={15} /> : m === 'acceptEdits' ? <PencilLine size={15} /> : m === 'dontAsk' ? <Ban size={15} /> : <TriangleAlert size={15} />
     }))
   ]
   return (

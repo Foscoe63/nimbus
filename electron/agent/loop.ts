@@ -392,7 +392,7 @@ async function execTool(inst: AgentInstance, set: ToolSet, c: { id: string; name
       // auto-mode safety classifier (never for hard-risk summaries)
       let classifierAllowed = false
       const cfg = ctx.deps.config()
-      if (!inst.budget && !ctx.req.team?.budget && selection?.policy !== 'ask' && inst.policy.mode === 'auto' && cfg.autoClassifier && ctx.deps.classifyRisky && !classifierBlocked(verdict.summary) && !classifierBlocked(tool.name + ' ' + JSON.stringify(c.input))) {
+      if (!verdict.userOnly && !inst.budget && !ctx.req.team?.budget && selection?.policy !== 'ask' && inst.policy.mode === 'auto' && cfg.autoClassifier && ctx.deps.classifyRisky && !classifierBlocked(verdict.summary) && !classifierBlocked(tool.name + ' ' + JSON.stringify(c.input))) {
         try {
           classifierAllowed = await ctx.deps.classifyRisky(
             { providerId: inst.providerId, model: inst.model, baseURL: inst.baseURL, apiKey: inst.apiKey, signal: inst.signal },

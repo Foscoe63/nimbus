@@ -295,7 +295,7 @@ export function useChatEngine(deps: EngineDeps) {
           apiKey: pc?.apiKey,
           tools: { files: true, shell: false, browser: cfg.capabilities.browserTools, mcp: true },
           trustedFolders: cfg.code.trustedFolders || [],
-          bypassPermissions: cfg.code.bypassPermissions,
+          bypassPermissions: (conv.permissionMode || cfg.defaults.permissionMode) === 'bypassPermissions',
           chatMode: true,
           parallelAgents: cfg.code.dynamicWorkflows,
           conversationId: conv.id

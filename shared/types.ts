@@ -2,7 +2,8 @@
 
 export type Role = 'system' | 'user' | 'assistant' | 'tool'
 export type AppMode = 'chat' | 'code'
-export type PermissionMode = 'manual' | 'auto' | 'acceptEdits' | 'dontAsk'
+/** 'bypassPermissions' is chosen per session and only honoured while code.bypassPermissions makes it available. */
+export type PermissionMode = 'manual' | 'auto' | 'acceptEdits' | 'dontAsk' | 'bypassPermissions'
 export type Effort = 'low' | 'medium' | 'high'
 
 export interface Attachment {

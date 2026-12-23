@@ -632,7 +632,7 @@ function buildRequest(rec: Rec, runId: string): AgentRunRequest {
     apiKey: pc?.apiKey || undefined,
     tools: { files: cfg.capabilities.fileTools, shell: cfg.capabilities.shellTool, browser: cfg.capabilities.browserTools, mcp: true },
     trustedFolders: cfg.code.trustedFolders,
-    bypassPermissions: cfg.code.bypassPermissions,
+    bypassPermissions: (s.permissionMode ?? cfg.defaults.permissionMode) === 'bypassPermissions',
     planMode: rec.state.planMode || undefined,
     ...(s.sandboxed ? { sandboxed: true, coworkDir: s.coworkDir } : {}),
     parallelAgents: cfg.code.dynamicWorkflows,
