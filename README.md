@@ -242,7 +242,7 @@ No. Nimbus is an independent, local-first client that works with many providers;
 
 ## 📄 License
 
-Released under the **MIT License** — see [`LICENSE`](LICENSE).
+Released under the **MIT License** — see [`LICENSE`](LICENSE). Third-party material is listed in [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md).
 
 <div align="center">
 

@@ -17,6 +17,8 @@ asarUnpack:
   - '**/node-pty/**'
 npmRebuild: false
 extraResources:
+  - from: THIRD-PARTY-NOTICES.md
+    to: THIRD-PARTY-NOTICES.md
   - from: build/helpers
     to: helpers
     filter:
