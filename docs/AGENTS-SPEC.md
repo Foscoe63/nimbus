@@ -1,6 +1,6 @@
 # Nimbus agents spec (parity with the reference engine's built-in agent + subagents)
 
-Source of truth: REA extraction of the reference engine (tool input schemas, SDK typings, built-in agent definitions) — see `docs/reference/agent-tool-schemas.d.ts`
+Source of truth: REA extraction of the reference engine (tool input schemas, SDK typings, built-in agent definitions)
 for the exact parameter shapes of the core tools. **Tool names and parameter names must match those schemas** so the model's habits transfer
 (`Read`, `Write`, `Edit`, `Bash`, `Glob`, `Grep`, … PascalCase, `file_path`, `old_string`, …). Write Nimbus's OWN prompt text — do not paste the reference's prompts.
 Everything runs in the main process (`electron/agent/**`), keeps the `electron`-free testable core, and streams through the `AgentEvent` union in `shared/types.ts`.
@@ -11,7 +11,7 @@ One loop per Code session: assistant turn → tool calls → tool results → ne
   user instructions (`yourNimbus.instructions`) + memory items; output style (`code.outputStyle`); behaviours from `code.*` (summary & next steps, unrelated-task policy, dynamic workflows, PR description);
   available skills (name + description) and available agents (name + whenToUse) listed in the `Skill` / `Agent` tool descriptions; enabled MCP tool names.
 - Permission modes: `manual` (ask for edits/shell/network/MCP), `auto` (act inside cwd + trusted folders, pause for risky), `bypass` (config.code.bypassPermissions), and **plan mode** (read-only tools only).
-- Tools (gated by `AgentRunRequest.tools` and by the agent's own allowlist). Parameter shapes: `docs/reference/agent-tool-schemas.d.ts`.
+- Tools (gated by `AgentRunRequest.tools` and by the agent's own allowlist). Parameter shapes: the tool definitions in `electron/agent/tools/`.
   - **Read** `{file_path, offset?, limit?}` → numbered lines (`cat -n` style), default 2000 lines, long lines truncated; images → returned as an attachment note; refuse binaries; `allow_large?`.
   - **Write** `{file_path, content}` — must have Read the file first if it exists (track read-set per run; error otherwise), creates parent dirs.
   - **Edit** `{file_path, old_string, new_string, replace_all?}` — exact match, fail if not found or not unique (unless replace_all); show a diff in the tool result; must have Read first.

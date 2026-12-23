@@ -145,7 +145,7 @@ Launch the packaged binary with `--remote-debugging-port=9333 --user-data-dir=<t
 
 ## 10. Parity build (supersedes sections 5-9 above)
 
-Rebuilt to match the reference desktop app structure from REA analysis of /Applications/Claude.app (ASAR inventory+extraction, i18n catalog, live menu dump, window captures, engine string analysis). Specs: docs/PARITY-SPEC.md, docs/AGENTS-SPEC.md, captures+schemas in docs/reference/ (delete before sharing - captures include personal names).
+Rebuilt to match the reference desktop app structure from REA analysis of /Applications/Claude.app (ASAR inventory+extraction, i18n catalog, live menu dump, window captures, engine string analysis). Specs: docs/PARITY-SPEC.md, docs/AGENTS-SPEC.md. The reference captures were removed from the project; do not add them back, because they showed personal details.
 
 Architecture: one main window (hidden-inset titlebar, Chat|Code switch); Chat mode (greeting composer, project/model/permission pickers, attachments, streaming transcript, artifact Preview); Code mode (folder sessions, env picker+worktree, agent transcript with tool lines/agent cards/permission+question+plan cards/todos, slash commands incl /btw /fork /ultrareview, right panel Details/Changes/Browser/Files/Terminal with xterm+node-pty); in-window Settings modal (12 pages + shortcuts recorder, Plugins with MCP/Skills/Agents); Search modal; Quick Entry + global shortcut; tray; nimbus:// deep links; keep-awake, quiet hours, break reminders, login item, main-owned zoom, Dock bounce; full menu bar from shared/shortcuts.ts (Split View omitted).
 

@@ -14,7 +14,6 @@ no dead buttons. If a reference feature cannot be real in a local app, leave it 
   If you believe the contract needs a change, make the smallest additive change and list it in your final report.
 - Use `import { api } from '../lib/api'` for every IPC call. Use `lucide-react` for icons.
 - Typecheck what you own: `npx tsc --noEmit -p tsconfig.json` (renderer) / `-p tsconfig.node.json` (main). Do not run `npm run dist`.
-- Reference screenshots (1514x864-ish captures of the real app) are in `docs/reference/` — look at them.
 
 ## Design tokens (sampled from the reference, dark theme)
 sidebar `#1E1D1B` · main `#202020` · right pane `#21232D` · modal/card `#272727` · composer/input `#383838`
@@ -127,7 +126,7 @@ Tool call history is stored on assistant messages (`toolCalls`) and `role:'tool'
 
 ## Verification (every lane)
 Typecheck passes for your files. Final integration is done by the orchestrator with a CDP-driven e2e test (launch packaged app with
-`--remote-debugging-port`, drive the UI, screenshot, compare against `docs/reference/`).
+`--remote-debugging-port`, drive the UI, screenshot).
 
 ## Agents (read `docs/AGENTS-SPEC.md`)
 The Code-mode agent and its subagents (`Agent` tool: general-purpose / Explore / Plan / fork / custom markdown agents), plan mode, AskUserQuestion, todo/task lists, background tasks and slash commands must match the reference engine. Lane D implements the engine; **Lane C renders agent cards, plan/question cards, todo lists, slash commands (§4–§5 of the agents spec)**; **Lane A adds an `Agents` filter to Settings > Plugins**; Lane B hosts them.
