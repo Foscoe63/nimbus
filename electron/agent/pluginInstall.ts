@@ -3,16 +3,19 @@ import { execFile } from 'child_process'
 import fs from 'fs'
 import path from 'path'
 import { randomUUID } from 'crypto'
-import { childEnv } from './env'
+import os from 'os'
+import { childEnv, expandHome } from './env'
+import { describeCheck, planMigration, writePlan } from './pluginMigrate'
+import type { PluginCheck, PluginMigration } from '../../shared/types'
 import { collectPluginMcpEntries, countPluginAgents, countPluginSkills, discoverPluginDirs, isRegistrableMcpEntry, readPluginHooks, slugifyPluginName, type PluginDir } from './plugins'
 
 export const DEFAULT_MARKETPLACE = { name: 'claude-plugins-official', url: 'https://github.com/anthropics/claude-plugins-official.git' }
-export const PLUGIN_ACTIONS = ['list', 'search', 'install', 'update', 'remove', 'enable', 'disable', 'marketplaces', 'add_marketplace', 'remove_marketplace'] as const
+export const PLUGIN_ACTIONS = ['list', 'search', 'install', 'update', 'remove', 'enable', 'disable', 'marketplaces', 'add_marketplace', 'remove_marketplace', 'check', 'migrate'] as const
 export type PluginAction = (typeof PLUGIN_ACTIONS)[number]
 export interface PluginCommand { action: PluginAction; name?: string; marketplace?: string }
-export const readsOnly = (a: unknown): boolean => a === 'list' || a === 'search' || a === 'marketplaces'
+export const readsOnly = (a: unknown): boolean => a === 'list' || a === 'search' || a === 'marketplaces' || a === 'check'
 
-export const PLUGIN_USAGE = 'Use /plugin install <name>[@marketplace], list, search <words>, update <name>, remove <name>, enable <name>, disable <name>, or marketplace add|remove|list <owner/repo>.'
+export const PLUGIN_USAGE = 'Use /plugin install <name>[@marketplace], list, search <words>, update <name>, remove <name>, enable <name>, disable <name>, check <name or folder>, migrate <name or folder>, or marketplace add|remove|list <owner/repo>.'
 
 /** Parse what follows /plugin. */
 export function parsePluginCommand(text: string): PluginCommand | { error: string } {
@@ -28,12 +31,17 @@ export function parsePluginCommand(text: string): PluginCommand | { error: strin
   const action = ({ i: 'install', add: 'install', uninstall: 'remove', rm: 'remove', ls: 'list' } as Record<string, string>)[v] || v
   if (action === 'list') return { action }
   if (action === 'search') return { action, name: rest.join(' ') }
+  if ((action === 'check' || action === 'migrate') && rest.length) return splitName({ action, name: text.trim().slice(verb.length).trim().replace(/^(["'])(.*)\1$/, '$2') })
   if (['install', 'update', 'remove', 'enable', 'disable'].includes(action) && rest.length === 1) return splitName({ action: action as PluginAction, name: rest[0] })
   return { error: PLUGIN_USAGE }
 }
 
+/** A folder rather than a plugin name. */
+const isFolder = (s: string): boolean => /^(~?\/|~$)/.test(s)
+
 /** Accept name@marketplace in the name. */
 export function splitName(c: PluginCommand): PluginCommand {
+  if (isFolder(c.name || '')) return c
   const at = (c.name || '').indexOf('@')
   return at > 0 && !c.marketplace ? { ...c, name: c.name!.slice(0, at), marketplace: c.name!.slice(at + 1) } : c
 }
@@ -53,6 +61,8 @@ export interface PluginManagerOptions {
   setEnabled(id: string, on: boolean): Promise<void>
   /** move a folder to the Trash */
   trash(dir: string): Promise<void>
+  /** skill folders Nimbus reads besides plugins */
+  skillDirs?(): string[]
   /** tests only: accept other URLs than https */
   allowUrl?(url: string): boolean
 }
@@ -141,7 +151,7 @@ export function createPluginManager(o: PluginManagerOptions) {
     }
     walk(root)
   }
-  const record = (dir: string): { plugin?: string; marketplace?: string } => { try { return JSON.parse(fs.readFileSync(path.join(dir, '.nimbus-install.json'), 'utf8')) } catch { return {} } }
+  const record = (dir: string): { plugin?: string; marketplace?: string; migrated?: boolean; folder?: string; url?: string; commit?: string } => { try { return JSON.parse(fs.readFileSync(path.join(dir, '.nimbus-install.json'), 'utf8')) } catch { return {} } }
   const find = (name: string): ReturnType<PluginManagerOptions['list']>[number] => {
     const k = name.toLowerCase()
     const all = o.list()
@@ -151,7 +161,9 @@ export function createPluginManager(o: PluginManagerOptions) {
     return found[0]
   }
 
-  async function install(name: string, marketplace?: string): Promise<string> {
+  interface Fetched { from: string; entry: any; market: Marketplace; url: string; commit: string }
+  /** Find a plugin in the marketplaces and download it into dir. */
+  async function download(dir: string, name: string, marketplace?: string): Promise<Fetched> {
     if (!/^[A-Za-z0-9][\w.-]*$/.test(name)) throw new Error('Not a plugin name: ' + name)
     const known = readMarkets()
     let markets = known
@@ -179,22 +191,79 @@ export function createPluginManager(o: PluginManagerOptions) {
     if (hits.length > 1 && hit.market.name !== DEFAULT_MARKETPLACE.name) throw new Error(name + ' is in several marketplaces: ' + hits.map((h) => name + '@' + h.market.name).join(', '))
     const { entry, market } = hit
     const src = sourceOf(entry, market.url, hit.root)
+    const repo = path.join(dir, 'repo')
+    await fetchRepo(repo, src.url, src.ref)
+    if (src.path) await git(repo, ['sparse-checkout', 'set', '--no-cone', '/' + src.path + '/'])
+    await git(repo, ['checkout', '-q', 'FETCH_HEAD'])
+    const commit = (await git(repo, ['rev-parse', 'HEAD'])).trim()
+    const from = path.join(repo, src.path)
+    if (!fs.existsSync(from) || !fs.lstatSync(from).isDirectory() || !(fs.realpathSync(from) + path.sep).startsWith(fs.realpathSync(repo) + path.sep)) throw new Error('The plugin folder is missing from its repository')
+    clean(from)
+    return { from, entry, market, url: src.url, commit }
+  }
+  const manifestOf = (entry: any): Record<string, any> => { const { source: _s, strict: _t, ...rest } = entry; return rest }
+  const marketName = (m: Marketplace): string => m.name.includes('/') ? m.url : m.name
+
+  /** Open a folder, or a downloaded copy of a marketplace plugin, and say what each part needs. */
+  async function withPlan<T>(target: string, marketplace: string | undefined, fn: (x: { dir: string; plan: ReturnType<typeof planMigration>; source: Record<string, unknown> }) => Promise<T>): Promise<T> {
     return withStaging(async (dir) => {
-      const repo = path.join(dir, 'repo')
-      await fetchRepo(repo, src.url, src.ref)
-      if (src.path) await git(repo, ['sparse-checkout', 'set', '--no-cone', '/' + src.path + '/'])
-      await git(repo, ['checkout', '-q', 'FETCH_HEAD'])
-      const commit = (await git(repo, ['rev-parse', 'HEAD'])).trim()
-      const from = path.join(repo, src.path)
-      if (!fs.existsSync(from) || !fs.lstatSync(from).isDirectory() || !(fs.realpathSync(from) + path.sep).startsWith(fs.realpathSync(repo) + path.sep)) throw new Error('The plugin folder is missing from its repository')
-      clean(from)
+      const folder = isFolder(target) ? path.resolve(expandHome(target)) : ''
+      const got = folder ? undefined : await download(dir, target, marketplace)
+      const from = got ? got.from : folder
+      const manifest = got && !fs.existsSync(path.join(from, '.claude-plugin', 'plugin.json')) ? manifestOf(got.entry) : undefined
+      const make = (dest: string): ReturnType<typeof planMigration> => planMigration(from, { dest, home: os.homedir(), skillDirs: o.skillDirs?.(), manifest })
+      const id = slugifyPluginName(make(installedDir).check.name)
+      const source = got ? { plugin: got.entry.name, marketplace: marketName(got.market), url: got.url, commit: got.commit } : { plugin: id, folder }
+      // converting an installed plugin in place: keep where it came from, so it can still be updated
+      if (folder && path.dirname(folder) === path.resolve(installedDir)) {
+        const { plugin, marketplace, folder: from, url, commit } = record(folder)
+        if (plugin) return fn({ dir, plan: make(path.join(installedDir, id)), source: { plugin, marketplace, folder: from, url, commit } })
+      }
+      return fn({ dir, plan: make(path.join(installedDir, id)), source })
+    })
+  }
+  const check = (target: string, marketplace?: string): Promise<PluginCheck> => withPlan(target, marketplace, async (x) => x.plan.check)
+
+  /** Install a converted copy, turned off until the user has seen the changes. */
+  async function migrate(target: string, marketplace?: string): Promise<PluginMigration> {
+    return withPlan(target, marketplace, async ({ dir, plan, source }) => {
+      if (!plan.check.items.some((i) => i.status !== 'no' && !(i.notes.some((n) => n.code === 'exists') && plan.check.madeFor === 'opencode'))) throw new Error(plan.check.name + ' has nothing Nimbus can use.')
+      const target = path.join(installedDir, slugifyPluginName(plan.check.name))
+      if (fs.existsSync(target)) {
+        const old = record(target)
+        const from = (r: typeof old): string => r.folder || r.plugin + '@' + r.marketplace
+        if (from(old) !== from(source)) throw new Error('Another plugin called ' + plan.check.name + ' is already installed, from ' + (old.folder || old.marketplace || 'an unknown source') + '. Remove it first.')
+      }
+      const out = path.join(dir, 'out')
+      fs.mkdirSync(out)
+      writePlan(plan, out)
+      clean(out)
+      // what the plugin saved for itself survives an update
+      if (fs.existsSync(path.join(target, '.data'))) fs.cpSync(path.join(target, '.data'), path.join(out, '.data'), { recursive: true, verbatimSymlinks: true })
+      else fs.mkdirSync(path.join(out, '.data'), { recursive: true })
+      const before = new Map(o.list().map((p) => [p.path, p.enabled]))
+      fs.writeFileSync(path.join(out, '.nimbus-install.json'), JSON.stringify({ ...source, migrated: true, installedAt: new Date().toISOString() }, null, 2))
+      fs.mkdirSync(installedDir, { recursive: true })
+      if (fs.existsSync(target)) await o.trash(target)
+      fs.renameSync(out, target)
+      const p = o.list().find((x) => x.path === target)
+      if (!p) throw new Error('Migrated, but its plugin.json could not be read')
+      await o.setEnabled(p.id, false)
+      // the copy may take over the id of a plugin elsewhere; that one keeps its own switch
+      for (const x of o.list()) if (x.path !== target && before.has(x.path) && before.get(x.path) !== x.enabled) await o.setEnabled(x.id, before.get(x.path)!)
+      return { id: p.id, name: plan.check.name, path: target, check: plan.check, changes: plan.changes }
+    })
+  }
+
+  async function install(name: string, marketplace?: string): Promise<string> {
+    return withStaging(async (dir) => {
+      const { from, entry, market, url, commit } = await download(dir, name, marketplace)
       const manifest = path.join(from, '.claude-plugin', 'plugin.json')
       if (!fs.existsSync(manifest)) {
         fs.mkdirSync(path.dirname(manifest), { recursive: true })
-        const { source: _s, strict: _t, ...rest } = entry
-        fs.writeFileSync(manifest, JSON.stringify(rest, null, 2))
+        fs.writeFileSync(manifest, JSON.stringify(manifestOf(entry), null, 2))
       }
-      fs.writeFileSync(path.join(from, '.nimbus-install.json'), JSON.stringify({ plugin: entry.name, marketplace: market.name.includes('/') ? market.url : market.name, url: src.url, commit, installedAt: new Date().toISOString() }, null, 2))
+      fs.writeFileSync(path.join(from, '.nimbus-install.json'), JSON.stringify({ plugin: entry.name, marketplace: marketName(market), url, commit, installedAt: new Date().toISOString() }, null, 2))
       const target = path.join(installedDir, slugifyPluginName(entry.name))
       fs.mkdirSync(installedDir, { recursive: true })
       const old = path.join(dir, 'old')
@@ -209,10 +278,11 @@ export function createPluginManager(o: PluginManagerOptions) {
       const { hooks, unsupported } = readPluginHooks(p)
       const has = [[countPluginSkills(target), 'skill'], [countPluginAgents(target), 'agent'], [servers, 'MCP server'], [hooks.length, 'hook']] as Array<[number, string]>
       const parts = has.filter(([n]) => n).map(([n, w]) => n + ' ' + w + (n === 1 ? '' : 's'))
-      let commands = 0
-      try { commands = fs.readdirSync(path.join(target, 'commands')).filter((f) => f.endsWith('.md')).length } catch { /* none */ }
+      const report = planMigration(target, { dest: target, home: os.homedir() }).check
+      const convertible = report.items.filter((i) => i.status === 'converts')
+      const commands = convertible.filter((i) => i.kind === 'command').length
       return (replaced ? 'Updated ' : 'Installed ') + entry.name + ' from ' + market.name + ' (commit ' + commit.slice(0, 7) + '): ' + (parts.join(', ') || 'nothing Nimbus can use') + '. Active from the next message.' +
-        (commands ? ' Its ' + commands + ' slash command(s) are not supported by Nimbus.' : '') + hookNote(unsupported)
+        (convertible.length ? ' ' + (commands ? 'Its ' + commands + ' slash command(s)' : convertible.length + ' part(s)') + ' need converting first: /plugin migrate ' + entry.name : '') + hookNote(unsupported)
     })
   }
 
@@ -239,6 +309,11 @@ export function createPluginManager(o: PluginManagerOptions) {
     }
     if (!name.trim()) throw new Error('Which one? ' + action + ' needs a name.')
     if (action === 'install') return install(name, marketplace)
+    if (action === 'check') return describeCheck(await check(name, marketplace))
+    if (action === 'migrate') {
+      const m = await migrate(name, marketplace)
+      return describeCheck(m.check) + '\n\nCopied into Nimbus' + (m.changes.length ? ' with these changes:\n' + m.changes.map((c) => '- ' + c).join('\n') : '; nothing had to be changed.') + '\n\nIt is turned off. Turn it on in Settings > Plugins or with /plugin enable ' + m.id + '. The original was not changed.'
+    }
     if (action === 'add_marketplace') {
       const url = toUrl(name)
       const m = await readMarketplace(url)
@@ -259,6 +334,11 @@ export function createPluginManager(o: PluginManagerOptions) {
     }
     if (path.dirname(p.path) !== installedDir) throw new Error(p.name + ' was not installed by Nimbus, so it can only be turned on or off.')
     const rec = record(p.path)
+    if (action === 'update' && rec.migrated) {
+      const m = await migrate(rec.folder || rec.plugin || p.name, marketplace || rec.marketplace)
+      if (p.enabled) await o.setEnabled(m.id, true)
+      return 'Migrated ' + m.name + ' again from its source. It is ' + (p.enabled ? 'on' : 'off') + ', as before.'
+    }
     if (action === 'update') return install(rec.plugin || p.name, marketplace || rec.marketplace)
     await o.trash(p.path)
     await o.setEnabled(p.id, true) // forget its on/off state and reload what it provided
@@ -267,12 +347,18 @@ export function createPluginManager(o: PluginManagerOptions) {
 
   // one change at a time
   let chain: Promise<unknown> = Promise.resolve()
+  function queue<T>(fn: () => Promise<T>): Promise<T> {
+    const next = chain.then(fn)
+    chain = next.catch(() => undefined)
+    return next
+  }
+  const named = (c: { name?: string; marketplace?: string }): [string, string | undefined] => {
+    if (!c.name?.trim()) throw new Error('Which plugin? Give a name or a folder.')
+    return [c.name.trim(), c.marketplace]
+  }
   return {
-    run(cmd: PluginCommand): Promise<string> {
-      if (readsOnly(cmd.action)) return run(cmd)
-      const next = chain.then(() => run(cmd))
-      chain = next.catch(() => undefined)
-      return next
-    }
+    run: (cmd: PluginCommand): Promise<string> => readsOnly(cmd.action) ? run(cmd) : queue(() => run(cmd)),
+    check: async (target: string): Promise<PluginCheck> => check(...named(splitName({ action: 'check', name: target }))),
+    migrate: async (target: string): Promise<PluginMigration> => { const t = named(splitName({ action: 'migrate', name: target })); return queue(() => migrate(...t)) }
   }
 }

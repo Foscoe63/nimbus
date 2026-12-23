@@ -44,12 +44,12 @@ export const NimbusPlugins: Tool = {
   parallel: false,
   available: (inst) => inst.isRoot && !!inst.ctx.deps.self,
   description: () =>
-    'Install and manage plugins for Nimbus itself (this app). Use it when the user types "/plugin install <name>" or asks to add a plugin, e.g. superpowers. Plugins add skills, agents, MCP servers and hooks. The official Claude marketplace is built in; add others by owner/repo. A new plugin is active from the user\'s next message.',
+    'Install and manage plugins for Nimbus itself (this app). Use it when the user types "/plugin install <name>" or asks to add a plugin, e.g. superpowers. Plugins add skills, agents, MCP servers and hooks. The official Claude marketplace is built in; add others by owner/repo. For a plugin made for Claude or OpenCode, "check" reports which parts work in Nimbus and "migrate" installs a converted copy that stays off until the user has seen the changes and turns it on; both take a plugin name or the full path of a folder (a plugin, a project with .opencode, or ~/.config/opencode). OpenCode plugins written as TypeScript cannot be converted: offer to port them by hand as a Nimbus mod. A new plugin is active from the user\'s next message.',
   schema: {
     type: 'object',
     properties: {
       action: { type: 'string', enum: [...PLUGIN_ACTIONS] },
-      name: { type: 'string', description: 'plugin name (or name@marketplace), search words, or owner/repo for add_marketplace' },
+      name: { type: 'string', description: 'plugin name (or name@marketplace), search words, owner/repo for add_marketplace, or a folder path for check and migrate' },
       marketplace: { type: 'string', description: 'optional marketplace name' }
     },
     required: ['action']

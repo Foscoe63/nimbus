@@ -389,6 +389,38 @@ async function run() {
   }
   assert.equal(teamStep, 11)
   console.log('PASS session Team → TaskRun dependency graph, verified retry, accepted reports and worker usage')
+
+  // an OpenCode project with a space in its path, checked and migrated through the window
+  const oc = path.join(home, 'open code')
+  for (const [file, text] of Object.entries({
+    'opencode.json': JSON.stringify({ mcp: { offline: { type: 'local', command: ['true'], enabled: false } } }),
+    '.opencode/commands/shipit.md': '---\ndescription: Ship the change\n---\nShip $ARGUMENTS',
+    '.opencode/agents/checker.md': '---\ndescription: Checks\npermission:\n  bash:\n    "*": deny\n    "git *": allow\n---\nCheck',
+    '.opencode/plugins/extra.ts': 'throw new Error("must never run")'
+  })) { fs.mkdirSync(path.dirname(path.join(oc, file)), { recursive: true }); fs.writeFileSync(path.join(oc, file), text) }
+  const shot = async name => {
+    if (!process.env.NIMBUS_SHOTS) return
+    await delay(400)
+    fs.writeFileSync(path.join(process.env.NIMBUS_SHOTS, name + '.png'), Buffer.from((await call('Page.captureScreenshot', { format: 'png' })).data, 'base64'))
+  }
+  const press = label => evaluate(`[...document.querySelectorAll('.st-mig button')].find(b => b.innerText.trim() === '${label}' && !b.disabled).click()`)
+  const text = `document.querySelector('.st-mig')?.innerText`
+  await submit('/plugin migrate ' + oc)
+  await visible(`${text}?.includes('/shipit') && ${text}.includes('plugins/extra.ts') && ${text}.includes('shell git *: allow')`)
+  await shot('check')
+  await press('Migrate to Nimbus')
+  await visible(`${text}?.includes('skills/shipit/SKILL.md')`)
+  await shot('migrated')
+  const migrated = () => evaluate(`window.nimbus.pluginsList().then(l => l.find(p => p.id === 'open-code-opencode')?.enabled)`)
+  assert.equal(await migrated(), false)
+  await press('Turn on')
+  await visible(`!document.querySelector('.st-mig')`)
+  await wait('migrated plugin turned on', migrated)
+  await delay(1500) // outlast the settings page's own delayed save
+  assert.equal(await migrated(), true)
+  assert.equal(await evaluate(`window.nimbus.getConfig().then(c => c.capabilities.disabledPlugins.includes('open-code-opencode'))`), false)
+  await shot('plugins')
+  console.log('PASS /plugin migrate → report, converted copy left off, turned on')
   assert.deepEqual([...children], ['Worker', 'Flow'])
   assert.equal(mcpCalls, 1)
   assert.deepEqual(errors, [])

@@ -109,11 +109,15 @@ function loadDir(dir: string, source: 'user' | 'project'): AgentDef[] {
       if (!name || !body.trim()) continue
       const toolsRaw = (meta.tools || '').trim()
       const tools = !toolsRaw || toolsRaw === '*' ? 'all' : toolsRaw.replace(/^\[|\]$/g, '').split(',').map((t) => t.trim()).filter(Boolean)
+      const banned = (meta.disallowedTools || '').replace(/^\[|\]$/g, '').split(',').map((t) => t.trim()).filter(Boolean)
+      const turns = Number(meta.maxTurns)
       const pm = (meta.permissionMode || meta.permissionmode || '').trim()
       out.push({
         name,
         description: meta.description || 'Custom agent',
         tools,
+        ...(banned.length ? { disallowedTools: banned } : {}),
+        ...(Number.isInteger(turns) && turns > 0 ? { maxTurns: turns } : {}),
         model: meta.model && meta.model !== 'inherit' ? meta.model : undefined,
         permissionMode: pm === 'plan' || pm === 'auto' || pm === 'default' ? pm : pm === 'acceptEdits' ? 'auto' : undefined,
         systemPrompt: body.trim(),

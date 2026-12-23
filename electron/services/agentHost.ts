@@ -32,7 +32,7 @@ import { postBuddy } from './buddy'
 import { discoverPluginDirs, discoverPlugins, enabledPluginDirs, pluginAgentDirs, pluginHooks, pluginMcpServers, pluginSearchDirs } from '../agent/plugins'
 import { createPluginManager, parsePluginCommand } from '../agent/pluginInstall'
 import { loadAgents } from '../agent/agents'
-import type { AgentDef, McpServerConfig, PluginInfo } from '../../shared/types'
+import type { AgentDef, McpServerConfig, PluginCheck, PluginInfo, PluginMigration } from '../../shared/types'
 import { disposeLsp } from '../agent/tools/lsp'
 import { memoryIndexAsInstruction, readMemoryFiles, writeMemoryFile } from '../agent/memoryFiles'
 import { log } from './log'
@@ -87,8 +87,11 @@ const plugins = createPluginManager({
     const ids = pluginsList().filter((p) => p.enabled && p.id !== id).map((p) => p.id)
     await pluginsSetEnabled(on ? [...ids, id] : ids)
   },
-  trash: (dir) => shell.trashItem(dir)
+  trash: (dir) => shell.trashItem(dir),
+  skillDirs
 })
+export const pluginCheck = (target: string): Promise<PluginCheck> => plugins.check(String(target || ''))
+export const pluginMigrate = (target: string): Promise<PluginMigration> => plugins.migrate(String(target || ''))
 
 /** "/plugin …" typed by the user. */
 export async function pluginCommand(text: string): Promise<{ ok: boolean; text: string }> {

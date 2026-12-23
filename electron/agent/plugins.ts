@@ -200,7 +200,7 @@ export function pluginMcpConfigsFor(plugin: PluginDir): McpServerConfig[] {
   return out
 }
 
-const HOOK_EVENTS = new Set(['PreToolUse', 'PostToolUse', 'SessionStart', 'SessionEnd', 'StopFailure', 'Setup', 'UserPromptSubmit', 'Stop', 'SubagentStart', 'SubagentStop', 'PermissionRequest', 'Notification', 'PreCompact', 'PostCompact', 'TaskCreated', 'TaskCompleted', 'FileChanged', 'InstructionsLoaded', 'CwdChanged', 'Elicitation'])
+export const NIMBUS_HOOK_EVENTS = new Set(['PreToolUse', 'PostToolUse', 'SessionStart', 'SessionEnd', 'StopFailure', 'Setup', 'UserPromptSubmit', 'Stop', 'SubagentStart', 'SubagentStop', 'PermissionRequest', 'Notification', 'PreCompact', 'PostCompact', 'TaskCreated', 'TaskCompleted', 'FileChanged', 'InstructionsLoaded', 'CwdChanged', 'Elicitation'])
 
 export function parsePluginHooks(plugin: PluginDir): HookConfig[] {
   return readPluginHooks(plugin).hooks
@@ -223,7 +223,7 @@ export function readPluginHooks(plugin: PluginDir): { hooks: HookConfig[]; unsup
   const groups = (wrapped ? raw.hooks : raw) as Record<string, any>
   for (const [event, list] of Object.entries(groups)) {
     if (!Array.isArray(list)) continue
-    if (!HOOK_EVENTS.has(event)) { skipped.add(event); continue }
+    if (!NIMBUS_HOOK_EVENTS.has(event)) { skipped.add(event); continue }
     for (const g of list) {
       const inner = g && Array.isArray(g.hooks) ? g.hooks : []
       for (const h of inner) {

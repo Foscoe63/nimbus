@@ -10,7 +10,7 @@ import {
 import { check, listModels, streamChat } from '../providers/registry'
 import * as mlx from '../services/mlx'
 import { setConfig, updateConfig } from '../services/appConfig'
-import { agentHost, allAgentsList, createSkill, deleteSkill, importSkillFromFolder, mcpManager, openPluginsFolder, openSkillsFolder, configuredMcpServers, pluginCommand, pluginsList, pluginsSetEnabled, skillsList } from '../services/agentHost'
+import { agentHost, allAgentsList, createSkill, deleteSkill, importSkillFromFolder, mcpManager, openPluginsFolder, openSkillsFolder, configuredMcpServers, pluginCheck, pluginCommand, pluginMigrate, pluginsList, pluginsSetEnabled, skillsList } from '../services/agentHost'
 import { prepareForRun, coworkApply } from '../services/cowork'
 import { sshTest } from '../agent/ssh'
 import { electronComputerDriver } from '../services/computer'
@@ -288,6 +288,8 @@ export function registerIpc(): void {
   h('plugins:list', () => pluginsList())
   h('plugins:set-enabled', (_e, ids: string[]) => pluginsSetEnabled(ids))
   h('plugins:command', (_e, text: string) => pluginCommand(text))
+  h('plugins:check', (_e, target: string) => pluginCheck(target))
+  h('plugins:migrate', (_e, target: string) => pluginMigrate(target))
   h('plugins:open-folder', () => { openPluginsFolder() })
   h('ssh:test', (_e, host: string) => sshTest(host))
   h('os:permissions', () => electronComputerDriver.permissions())

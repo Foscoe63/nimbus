@@ -15,7 +15,9 @@ import type {
   ArtifactKind,
   ArtifactTemplateInfo,
   PermissionRequest,
+  PluginCheck,
   PluginInfo,
+  PluginMigration,
   Project,
   RoutineInfo,
   SimDevice,
@@ -197,6 +199,10 @@ export interface NimbusApi {
   pluginsList(): Promise<PluginInfo[]>
   /** run "/plugin <text>" */
   pluginCommand(text: string): Promise<{ ok: boolean; text: string }>
+  /** what a plugin (name or folder) made for Claude or OpenCode can do here; changes nothing */
+  pluginCheck(target: string): Promise<PluginCheck>
+  /** install a converted copy, turned off */
+  pluginMigrate(target: string): Promise<PluginMigration>
   // ---- mods ----
   modsList(): Promise<ModInfo[]>
   modsInfo(): Promise<ModsUiInfo>

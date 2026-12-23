@@ -11,6 +11,8 @@ import type { AgentDef, Conversation, McpServerConfig, McpServerState, PluginInf
 import { DText, Dot, Link, Mono, Notice, basename, errMsg, matches, type PageCtx } from '../kit'
 import { getT } from '../../../lib/i18n'
 import { useT } from '../../../lib/i18n/useT'
+import { onPluginCheck, takePluginCheck } from '../../../lib/pluginCommand'
+import { PluginMigrateModal } from '../PluginMigrateModal'
 
 type Kind = 'all' | 'connectors' | 'skills' | 'agents'
 type Sort = 'name' | 'name-desc' | 'status'
@@ -412,6 +414,14 @@ export function PluginsPage({ ctx }: { ctx: PageCtx }) {
   const [agentsErr, setAgentsErr] = useState('')
   const [plugins, setPlugins] = useState<PluginInfo[] | null>(null)
   const [pluginsErr, setPluginsErr] = useState('')
+  /** plugin shown in the check-and-migrate window; '' to ask for one */
+  const [migrating, setMigrating] = useState<{ target: string; n: number } | null>(null)
+  const openMigrate = useCallback((target: string) => setMigrating((m) => ({ target, n: (m?.n ?? 0) + 1 })), [])
+  useEffect(() => {
+    const show = (): void => { const t = takePluginCheck(); if (t !== null) openMigrate(t) }
+    show()
+    return onPluginCheck(show)
+  }, [openMigrate])
   const [projectDir, setProjectDir] = useState<string | undefined>()
   const [home, setHome] = useState('')
 
@@ -526,6 +536,16 @@ export function PluginsPage({ ctx }: { ctx: PageCtx }) {
       toast({ title: tr('plugins.toast.pluginUpdateFailed'), body: errMsg(e), kind: 'error' })
       void loadPlugins()
     }
+  }
+  const pluginsChanged = async () => {
+    void loadSkills()
+    void loadMcp()
+    void loadAgents(projectDir)
+    try {
+      const next = await api.pluginsList()
+      setPlugins(next)
+      ctx.patch('capabilities.disabledPlugins', next.filter((x) => !x.enabled).map((x) => x.id))
+    } catch (e) { setPluginsErr(errMsg(e)) }
   }
   const openPluginsFolder = async () => {
     try { await api.openPluginsFolder() } catch (e) { toast({ title: tr('plugins.toast.pluginsFolderFailed'), body: errMsg(e), kind: 'error' }); return }
@@ -868,6 +888,7 @@ export function PluginsPage({ ctx }: { ctx: PageCtx }) {
           }
           menu={[
             { id: 'folder', label: tr('plugins.plugin.showInFinder'), icon: <FolderOpen size={14} />, onSelect: () => void api.revealPath(p.path).catch(() => toast({ title: tr('plugins.plugin.folderNotFound'), body: p.path, kind: 'warning' })) },
+            { id: 'migrate', label: tr('plugins.migrate.menu'), icon: <RotateCw size={14} />, onSelect: () => openMigrate(p.path) },
             { id: 'toggle', label: p.enabled ? tr('plugins.mcp.disable') : tr('plugins.mcp.enable'), icon: <Power size={14} />, onSelect: () => void togglePlugin(p, !p.enabled) }
           ]}
         />
@@ -939,6 +960,7 @@ export function PluginsPage({ ctx }: { ctx: PageCtx }) {
 
   return (
     <div className="st-plugins">
+      {migrating && <PluginMigrateModal key={migrating.n} initial={migrating.target} onClose={() => setMigrating(null)} onChanged={() => void pluginsChanged()} />}
       <div className="st-plug-bar">
         <SearchInput variant="outlined" value={filter} onChange={setFilter} placeholder={tr('plugins.filter.placeholder')} />
         <Segmented<Kind> size="md" aria-label={tr('plugins.typeAria')} value={kind} onChange={setKind}
@@ -962,7 +984,10 @@ export function PluginsPage({ ctx }: { ctx: PageCtx }) {
               <span className="st-sec-chip st-sec-chip-lg" style={{ background: 'color-mix(in srgb, ' + C_PLUGIN + ' 18%, transparent)', color: C_PLUGIN }} aria-hidden><Puzzle size={15} /></span>
               <h3 className="nb-section-title">{tr('plugins.local.title')}</h3>
             </span>
-            <Button size="sm" icon={<FolderOpen size={13} />} onClick={openPluginsFolder}>{tr('plugins.local.openFolder')}</Button>
+            <span className="st-inline-gap">
+              <Button size="sm" icon={<RotateCw size={13} />} onClick={() => openMigrate('')}>{tr('plugins.migrate.menu')}</Button>
+              <Button size="sm" icon={<FolderOpen size={13} />} onClick={openPluginsFolder}>{tr('plugins.local.openFolder')}</Button>
+            </span>
           </div>
           <p className="st-plug-hint">{tr('plugins.local.hint')}</p>
           {pluginsErr && <Notice tone="warn" actions={<Button size="sm" onClick={() => void loadPlugins()}>{tr('plugins.tryAgain')}</Button>}>{tr('plugins.local.readFailed', { error: pluginsErr })}</Notice>}

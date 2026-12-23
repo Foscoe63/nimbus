@@ -264,6 +264,32 @@ export interface PluginInfo {
   enabled: boolean
 }
 
+export type PluginNoteCode = 'command' | 'exists' | 'adapted' | 'env' | 'limits' | 'filter' | 'reply' | 'code' | 'none' | 'off' | 'original' | 'invalid' | 'signin' | 'secret'
+
+/** One part of a plugin made for another app, and how it fares in Nimbus. */
+export interface PluginCheckItem {
+  kind: 'skill' | 'command' | 'agent' | 'mcp' | 'hook' | 'code' | 'other'
+  name: string
+  /** works: as it is; converts: after migration; partial: with the limits in notes; no: not at all */
+  status: 'works' | 'converts' | 'partial' | 'no'
+  notes: Array<{ code: PluginNoteCode; arg?: string }>
+}
+
+export interface PluginCheck {
+  name: string
+  madeFor: 'claude' | 'opencode'
+  items: PluginCheckItem[]
+}
+
+export interface PluginMigration {
+  id: string
+  name: string
+  path: string
+  check: PluginCheck
+  /** what the migration wrote, e.g. "commands/a.md → skills/a/SKILL.md" */
+  changes: string[]
+}
+
 export type ArtifactKind =
   | 'slides' | 'design' | 'design-code' | 'design-system' | 'whiteboard'
   | 'app' | 'website' | 'doc' | 'sheet' | 'data' | 'tool'

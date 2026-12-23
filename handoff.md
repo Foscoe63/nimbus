@@ -844,10 +844,23 @@ All seven Suggested next pass items implemented across eight parallel lanes, int
 ## 60. Settings and plugins from chat (2026-12-23)
 
 - `NimbusSettings` (`electron/agent/selfConfig.ts`) reads and changes settings live through `updateConfig`. Paths and values are checked against `DEFAULT_CONFIG`; secrets are hidden. Everyday settings follow the session's mode; anything that widens access needs the user. Direct edits of `nimbus-config.json` are refused: the app holds settings in memory and would overwrite them.
-- `NimbusPlugins` and `/plugin …` (`electron/agent/pluginInstall.ts`) install from Claude-format marketplaces into `<userData>/plugins/installed`, using git over https. The official marketplace is built in; others are stored in `plugin-marketplaces.json`. Plugin slash commands (`commands/*.md`) are not supported.
+- `NimbusPlugins` and `/plugin …` (`electron/agent/pluginInstall.ts`) install from Claude-format marketplaces into `<userData>/plugins/installed`, using git over https. The official marketplace is built in; others are stored in `plugin-marketplaces.json`. Plugin slash commands (`commands/*.md`) only work after migration (section 61).
 - Plugin hooks get `CLAUDE_PLUGIN_ROOT`; `additionalContext` from SessionStart hooks reaches the system prompt; a SessionStart matcher is tested against `startup`. Plugin skills also answer to `plugin:skill`.
 - PreToolUse hooks block with `hookSpecificOutput.permissionDecision: "deny"`, `decision: "deny"|"block"` or exit code 2 (stderr is the reason). `permissionDecision: "ask"` always asks the user, also in bypass mode; agents that may not ask are denied. `"allow"` never widens access.
 - A plugin's `.mcp.json` may list servers with or without the `mcpServers` wrapper.
 - Plugin hooks Nimbus skips (other events, non-command types, exec-form `args`, hooks declared in `plugin.json`) or only partly supports (`if` is ignored, so the hook runs on every matching call) are listed after install, in `/plugin list` and in Settings (`readPluginHooks`).
 - The running `Nimbus.app` cannot be edited in any mode (`appBundle`). A source checkout is an ordinary project.
 - Tests: `tests/selfConfig.cjs`; `NIMBUS_LIVE_PLUGIN=superpowers npm run test:desktop` installs a real plugin in a temporary profile.
+
+
+## 61. Checking and migrating plugins (2026-12-23)
+
+- `planMigration` (`electron/agent/pluginMigrate.ts`) reads a Claude plugin or an OpenCode setup (v1 or v2: a project with `.opencode`, `opencode.json(c)`, `~/.config/opencode`) and returns the report and the converted files together, so the check always matches what migrating does. It runs no plugin code. `writePlan` builds the copy; the original is only read.
+- Reached by `/plugin check|migrate <name or folder>` (opens the window in Settings > Plugins), a plugin's menu, or the agent's `NimbusPlugins` tool (`migrate` asks the user). The copy lands in `<userData>/plugins/installed/<slug>`, **turned off**. `/plugin update` migrates again from the recorded source and keeps the switch and the plugin's `.data`. A plugin of the same name from another source is never replaced. Other plugins keep their switches; turning the copy on in the window turns a listed original off, so hooks don't run twice.
+- Slash commands become skills with a short preface on `$ARGUMENTS`, `$1`, `` !`cmd` `` and `@file`. Names the composers reserve get the plugin's name in front (keep `RESERVED` in step with the built-in slash commands). OpenCode commands are user-only (`disable-model-invocation`).
+- Finer tool limits (`Bash(git *)`, OpenCode patterns) are not enforced: Claude agents keep the tool, OpenCode agents keep the general rule; the report says so. OpenCode models and global permissions are dropped.
+- OpenCode plugins and custom tools are programs for its own API. They are listed, never copied or run.
+- MCP keys written in an OpenCode config are copied into the plugin's `.mcp.json` (mode 0600); reports name the server, never the value.
+- Agent files also accept `disallowedTools` and `maxTurns`. Plugin hooks get `CLAUDE_PROJECT_DIR`; plain text from a plugin's SessionStart hook becomes context.
+- `miniYaml.ts` covers the YAML and JSONC used by these files, not all of YAML.
+- Tests: `tests/pluginMigrate.cjs`; `npm run test:desktop` goes through the window.

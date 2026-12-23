@@ -751,7 +751,7 @@ export class PermissionPolicy {
     if (tool === 'NimbusPlugins') {
       if (readsOnly(input.action)) return { decision: 'allow' }
       const what = String(input.action || '').replace('_', ' ') + ' ' + trunc(String(input.name || ''), 200) + (input.marketplace ? ' from ' + trunc(String(input.marketplace), 200) : '')
-      const note = input.action === 'install' || input.action === 'update' ? ' (plugins can add skills, MCP servers and hooks that run on this Mac)' : ''
+      const note = ['install', 'update', 'migrate', 'enable'].includes(String(input.action)) ? ' (plugins can add skills, MCP servers and hooks that run on this Mac)' : ''
       return { decision: 'ask', kind: 'app', summary: 'Plugins: ' + what + note, memo: { kind: 'app', keys: [], risky: true }, userOnly: true }
     }
 

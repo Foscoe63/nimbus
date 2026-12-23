@@ -99,7 +99,7 @@ function runOne(h: HookConfig, payload: HookPayload): Promise<{ code: number | n
     }
     let child
     try {
-      child = spawn('/bin/zsh', ['-lc', h.command || ''], { cwd: payload.cwd, env: childEnv(h.pluginRoot ? { CLAUDE_PLUGIN_ROOT: h.pluginRoot } : undefined), stdio: ['pipe', 'pipe', 'pipe'] })
+      child = spawn('/bin/zsh', ['-lc', h.command || ''], { cwd: payload.cwd, env: childEnv(h.pluginRoot ? { CLAUDE_PLUGIN_ROOT: h.pluginRoot, CLAUDE_PROJECT_DIR: payload.cwd } : undefined), stdio: ['pipe', 'pipe', 'pipe'] })
     } catch (e) {
       return done({ code: null, stdout: '', timedOut: false, error: String(e) })
     }
@@ -184,6 +184,8 @@ export async function runHooks(hooks: HookConfig[] | undefined, event: HookConfi
       if (r.error) { out.warnings.push('Hook failed (' + event + '): ' + r.error); continue }
       const reply = parseReply(r.stdout)
       if (applyReply(reply, event, out)) return out
+      // plain text from a plugin's SessionStart hook is context too
+      if (!reply && event === 'SessionStart' && h.pluginRoot && r.code === 0 && r.stdout.trim()) out.context.push(r.stdout.trim().slice(0, 20000))
       if (event === 'PreToolUse' && r.code === 2) {
         out.deny = String(reply?.reason || r.stderr?.trim().slice(0, 4000) || 'denied by hook')
         out.messages = out.messages.filter((m) => m !== reply?.systemMessage)

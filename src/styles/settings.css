@@ -312,3 +312,18 @@ html[data-theme="light"] .st-times input[type="time"] { color-scheme: light; }
 .st-mod-status { margin-top: 6px; font-size: var(--fs-sm); }
 
 .st-card { border: 1px solid var(--c-border-strong); border-radius: var(--r-menu); background: var(--c-card, var(--c-bg)); }
+
+/* ---------- check and migrate a plugin ---------- */
+.st-mig { display: flex; flex-direction: column; gap: 14px; min-width: 0; padding: 16px 22px 20px; }
+.st-mig-intro { margin: 0; font-size: 13px; }
+.st-mig-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
+.st-mig-form > :first-child { flex: 1 1 260px; min-width: 0; }
+.st-mig-head { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 13px; }
+.st-mig-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.st-mig-list { list-style: none; margin: 6px 0 0; padding: 0; font-size: 13px; }
+.st-mig-list li { padding: 5px 0; overflow-wrap: anywhere; }
+.st-mig-list li + li { border-top: 1px solid var(--c-border); }
+.st-mig-name { font-weight: 500; }
+.st-mig-note { color: var(--c-muted); font-size: var(--fs-sm); }
+.st-mig-file { font-family: var(--font-mono); font-size: 12px; direction: ltr; text-align: start; }
+.st-mig-foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
