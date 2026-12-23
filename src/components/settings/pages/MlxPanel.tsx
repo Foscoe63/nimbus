@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Download, Folder, RefreshCw, Search } from 'lucide-react'
 import { Button, Spinner, TextField } from '../../common'
 import { api } from '../../../lib/api'
-import type { MlxSearchModel, MlxStatusInfo } from '../../../lib/types'
+import type { MlxLoadedModel, MlxSearchModel, MlxStatusInfo } from '../../../lib/types'
 import { Dot, Mono, errMsg, type PageCtx } from '../kit'
 import { useT } from '../../../lib/i18n/useT'
 
@@ -20,6 +20,9 @@ export function MlxPanel({ ctx, onModels }: { ctx: PageCtx; onModels(list: strin
   const [error, setError] = useState('')
   const [installing, setInstalling] = useState(false)
   const [installMsg, setInstallMsg] = useState('')
+  const [installDone, setInstallDone] = useState('')
+  const [loaded, setLoaded] = useState<MlxLoadedModel | null>(null)
+  const [unloading, setUnloading] = useState(false)
   const [query, setQuery] = useState('')
   const [searching, setSearching] = useState(false)
   const [searchError, setSearchError] = useState('')
@@ -60,13 +63,43 @@ export function MlxPanel({ ctx, onModels }: { ctx: PageCtx; onModels(list: strin
     return off
   }, [])
 
+  // Models load and unload from chats, outside this page, so poll while it is open.
+  const refreshLoaded = useCallback(async () => {
+    try { setLoaded(await api.mlxLoaded()) } catch { /* keep the last known state */ }
+  }, [])
+  useEffect(() => {
+    void refreshLoaded()
+    const timer = setInterval(() => void refreshLoaded(), 2000)
+    return () => clearInterval(timer)
+  }, [refreshLoaded])
+
+  const unload = async (): Promise<void> => {
+    setUnloading(true)
+    setError('')
+    try {
+      await api.mlxUnload()
+      await refreshLoaded()
+    } catch (e) {
+      setError(errMsg(e))
+    } finally {
+      setUnloading(false)
+    }
+  }
+
   const install = async (): Promise<void> => {
     setInstalling(true)
     setInstallMsg(t('settings.providers.mlxInstalling'))
     setError('')
+    setInstallDone('')
     try {
-      await api.mlxInstall()
+      const r = await api.mlxInstall()
       await refresh(true)
+      const version = r.version || ''
+      setInstallDone(!r.changed
+        ? t('settings.providers.mlxUpToDate', { version })
+        : r.previous && r.previous !== version
+          ? t('settings.providers.mlxUpdated', { previous: r.previous, version })
+          : t('settings.providers.mlxPackagesUpdated', { version }))
     } catch (e) {
       setError(errMsg(e))
     } finally {
@@ -187,10 +220,20 @@ export function MlxPanel({ ctx, onModels }: { ctx: PageCtx; onModels(list: strin
         </span>
       </div>
       {installing && installMsg && <div className="st-hint">{installMsg}</div>}
+      {!installing && installDone && <div className="st-hint" role="status">{installDone}</div>}
       {error && <div className="st-error">{error}</div>}
 
       {!unsupported && (
         <>
+          <div className="st-mlx-block">
+            <span className="st-mlx-label">{t('settings.providers.mlxLoadedModel')}</span>
+            <div className="st-mlx-row">
+              <Mono>{loaded ? (loaded.loading ? t('settings.providers.mlxLoadingModel', { name: loaded.name }) : loaded.name) : t('settings.providers.mlxNothingLoaded')}</Mono>
+              <Button size="sm" disabled={!loaded || unloading} icon={unloading ? <Spinner size={13} /> : undefined} onClick={() => void unload()}>{t('settings.providers.mlxUnload')}</Button>
+            </div>
+            {loaded && <div className="st-hint">{t('settings.providers.mlxUnloadHint')}</div>}
+          </div>
+
           <div className="st-mlx-block">
             <span className="st-mlx-label">{t('settings.providers.mlxModelStorage')}</span>
             <div className="st-mlx-row">

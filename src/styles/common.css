@@ -116,6 +116,8 @@
 .nb-modelpicker-item.is-indent { padding-left: 38px; }
 .nb-modelpicker-item:disabled { opacity: 0.5; cursor: default; }
 .nb-modelpicker-none { padding-left: 38px; }
+.nb-modelpicker-note { width: 100%; border: 0; background: transparent; font: inherit; font-size: var(--fs-md); text-align: left; cursor: pointer; border-radius: var(--r-row); }
+.nb-modelpicker-note:hover { background: var(--c-hover-strong); color: var(--c-text); }
 /*_density: old look tightens row padding_*/
 html[data-density="compact"] .nb-menu-item { min-height: 26px; padding-top: 4px; padding-bottom: 4px; }
 html[data-density="compact"] .sb-row { padding-top: 4px; padding-bottom: 4px; }

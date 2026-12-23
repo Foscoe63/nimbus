@@ -75,3 +75,15 @@ export function providerInfo(id: string): ProviderDef | undefined {
 export function providerEnabled(cfg: { providers?: Record<string, { enabled?: boolean }> } | null | undefined, id: string): boolean {
   return cfg?.providers?.[id]?.enabled !== false
 }
+
+/** Why a switched-on provider may have nothing to pick (an i18n key), or undefined when it has models. */
+export function providerNoteKey(
+  cfg: { providers?: Record<string, { apiKey?: string; baseURL?: string }> },
+  id: string,
+  loaded: number
+): string | undefined {
+  const pc = cfg.providers?.[id]
+  if (providerInfo(id)?.requiresKey && !pc?.apiKey) return 'common.modelPicker.needsKey'
+  if (!pc?.baseURL) return 'common.modelPicker.needsAddress'
+  return loaded ? undefined : 'common.modelPicker.noModelsLoaded'
+}

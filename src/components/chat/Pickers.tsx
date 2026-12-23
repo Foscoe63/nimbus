@@ -1,7 +1,9 @@
+import { useContext } from 'react'
 import { ChevronDown, Folder, FolderPlus, Plus } from 'lucide-react'
 import { CollapsibleModelPicker, Menu, type MenuItem, type Placement } from '../common'
 import type { AppConfig, Effort, PermissionMode, Project } from '../../lib/types'
-import { PROVIDERS_INFO, providerEnabled } from '../../lib/providers'
+import { PROVIDERS_INFO, providerEnabled, providerNoteKey } from '../../lib/providers'
+import { ProviderActionsContext } from '../../lib/providerActions'
 import { capitalize, shortModel } from './util'
 import { useT } from '../../lib/i18n/useT'
 
@@ -24,11 +26,14 @@ export interface ModelPickerProps {
 /** `Model Effort` button; popover lists models grouped by (collapsible) provider, with Effort + load/manage actions. */
 export function ModelPicker(p: ModelPickerProps) {
   const t = useT()
-  const groups = PROVIDERS_INFO.filter((prov) => providerEnabled(p.config, prov.id) || prov.id === p.providerId).map((prov) => {
+  const actions = useContext(ProviderActionsContext)
+  const isListed = (id: string): boolean => providerEnabled(p.config, id) || id === p.providerId
+  const groups = PROVIDERS_INFO.filter((prov) => isListed(prov.id)).map((prov) => {
     const list = (p.models[prov.id] || []).slice()
     if (prov.id === p.providerId && p.model && !list.includes(p.model)) list.unshift(p.model)
-    return { id: prov.id, label: prov.name, models: list.map((m) => shortModel(m)), raw: list }
-  }).filter((g) => g.models.length || g.id === p.providerId)
+    const noteKey = providerNoteKey(p.config, prov.id, (p.models[prov.id] || []).length)
+    return { id: prov.id, label: prov.name, models: list.map((m) => shortModel(m)), raw: list, note: noteKey && t(noteKey) }
+  })
   // CollapsibleModelPicker returns the (shortened) label it displays; map back on pick.
   const byShort = new Map<string, { providerId: string; model: string }>()
   for (const g of groups) g.raw.forEach((m, i) => byShort.set(g.id + '::' + g.models[i], { providerId: g.id, model: m }))
@@ -43,7 +48,9 @@ export function ModelPicker(p: ModelPickerProps) {
           <span className="cm-model-effort">{capitalize(p.effort)}</span>
         </>
       )}
-      groups={groups.map((g) => ({ id: g.id, label: g.label, models: g.models }))}
+      groups={groups.map((g) => ({ id: g.id, label: g.label, models: g.models, note: g.note }))}
+      offProviders={PROVIDERS_INFO.filter((prov) => !isListed(prov.id)).map((prov) => ({ id: prov.id, label: prov.name }))}
+      onEnableProvider={actions?.enable}
       selectedProviderId={p.providerId}
       selectedModel={shortModel(p.model)}
       effort={p.effort}

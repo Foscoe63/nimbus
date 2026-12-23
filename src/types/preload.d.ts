@@ -27,6 +27,8 @@ import type {
   ExtensionInstallRequest,
   SideSessionEventPayload,
   MlxStatusInfo,
+  MlxInstallResult,
+  MlxLoadedModel,
   MlxLocations,
   MlxScanReport,
   MlxProgress,
@@ -85,7 +87,9 @@ export interface NimbusApi {
   mlxLocations(patch?: { dir?: string; extra?: string[] }): Promise<{ locations: MlxLocations; models: MlxScanReport }>
   mlxSearch(query: string): Promise<MlxSearchResult>
   mlxDownload(repo: string): Promise<MlxDownloadResult>
-  mlxInstall(): Promise<{ ok: boolean; version?: string }>
+  mlxInstall(): Promise<MlxInstallResult>
+  mlxLoaded(): Promise<MlxLoadedModel | null>
+  mlxUnload(): Promise<void>
   onMlxProgress(cb: (p: MlxProgress) => void): () => void
   sendChat(
     req: { providerId: string; model: string; messages: ChatMessage[]; apiKey?: string; baseURL?: string },

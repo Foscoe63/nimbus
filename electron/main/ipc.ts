@@ -100,6 +100,8 @@ export function registerIpc(): void {
     }
     return { locations: mlx.mlxLocations(), models: mlx.scanMlxModels() }
   })
+  h('mlx:loaded', () => mlx.loadedMlxModel())
+  h('mlx:unload', () => mlx.unloadMlxModel())
   h('mlx:search', (_e, query: string) => mlx.searchMlxHub(query).then((models) => ({ models }), (e) => ({ models: [], error: e instanceof Error ? e.message : String(e) })))
   h('mlx:install', (_e) => mlx.ensureMlxRuntime((message) => sendMlxProgress({ kind: 'install', message }), { force: true }))
   h('mlx:download', (_e, repo: string) => mlx.downloadMlxModel(repo, (p) => sendMlxProgress(p)).catch((e) => ({ ok: false, error: e instanceof Error ? e.message : String(e) })))

@@ -1,0 +1,154 @@
+/* ==========================================================================
+   Gold Noir colour theme, ported from GrizzyBot's "Noir Gold" presets
+   (palette and backdrop by the Reasonix Contributors).
+   Selected by <html data-palette="gold-noir">; data-theme still picks dark/light.
+   html:root[...] outranks the per-code-theme chrome tints in globals.css.
+   ========================================================================== */
+
+html:root[data-palette="gold-noir"][data-theme="dark"] {
+  --c-sidebar: #15120e;
+  --c-bg: #0d0b09;
+  --c-pane: #15120e;
+  --c-card: #171410;
+  --c-surface-2: #1d1913;
+  --c-menu: #171410;
+  --c-input: #171410;
+  --c-field: #1d1913;
+  --c-row-hover: rgba(217, 180, 91, 0.08);
+  --c-row-selected: #2a2418;
+  --c-btn: #1d1913;
+  --c-btn-hover: #2a2418;
+  --c-btn-strong: #463b27;
+  --c-seg-bg: #1d1913;
+  --c-seg-active: #3a3121;
+  --c-toggle-off: #463b27;
+
+  --c-border: #2a2418;
+  --c-border-strong: #463b27;
+
+  --c-text: #f8f1df;
+  --c-text-2: #d6cbae;
+  --c-muted: #968c6e;
+  --c-faint: #6f674f;
+
+  --c-accent: #d9b45b;
+  --c-accent-hover: #e6c577;
+  --c-accent-weak: rgba(217, 180, 91, 0.18);
+  --c-accent-text: #d9b45b;
+  --c-accent-contrast: #15120e;
+
+  --c-danger: #ff453a;
+  --c-danger-weak: rgba(255, 69, 58, 0.16);
+  --c-warn: #ff9f0a;
+  --c-warn-weak: rgba(255, 159, 10, 0.16);
+  --c-success: #30d158;
+  --c-success-weak: rgba(48, 209, 88, 0.16);
+
+  --c-user-bubble: #1d1913;
+  --c-code: #110e0c;
+  --c-focus: rgba(217, 180, 91, 0.55);
+  --c-tooltip-bg: #f8f1df;
+  --c-tooltip-text: #15120e;
+}
+
+html:root[data-palette="gold-noir"][data-theme="light"] {
+  --c-sidebar: #f6f0df;
+  --c-bg: #fcf8ee;
+  --c-pane: #f6f0df;
+  --c-card: #fefbf4;
+  --c-surface-2: #f6f0df;
+  --c-menu: #fefbf4;
+  --c-input: #fefbf4;
+  --c-field: #efe8d2;
+  --c-row-hover: rgba(122, 90, 22, 0.08);
+  --c-row-selected: #efe8d2;
+  --c-btn: #efe8d2;
+  --c-btn-hover: #e6ddc0;
+  --c-btn-strong: #ccbe94;
+  --c-seg-bg: #efe8d2;
+  --c-seg-active: #fefbf4;
+  --c-toggle-off: #ccbe94;
+
+  --c-border: #e2d9bc;
+  --c-border-strong: #ccbe94;
+
+  --c-text: #2a241b;
+  --c-text-2: #5c5340;
+  --c-muted: #766b52;
+  --c-faint: #a39778;
+
+  --c-accent: #7a5a16;
+  --c-accent-hover: #624710;
+  --c-accent-weak: rgba(122, 90, 22, 0.13);
+  --c-accent-text: #7a5a16;
+  --c-accent-contrast: #fefbf4;
+
+  --c-danger: #d70015;
+  --c-danger-weak: rgba(215, 0, 21, 0.1);
+  --c-warn: #b26a00;
+  --c-warn-weak: rgba(178, 106, 0, 0.12);
+  --c-success: #248a3d;
+  --c-success-weak: rgba(36, 138, 61, 0.12);
+
+  --c-user-bubble: #efe8d2;
+  --c-code: #f9f4e6;
+  --c-focus: rgba(122, 90, 22, 0.45);
+  --c-tooltip-bg: #2a241b;
+  --c-tooltip-text: #fcf8ee;
+}
+
+/* Higher contrast (data-contrast is already resolved to more | normal). */
+html:root[data-palette="gold-noir"][data-theme="dark"][data-contrast="more"] {
+  --c-border: #6b5a39;
+  --c-border-strong: #a58c53;
+  --c-text: #fffdf6;
+  --c-text-2: #f3ead3;
+  --c-muted: #c9bd9a;
+  --c-faint: #a99e7f;
+}
+html:root[data-palette="gold-noir"][data-theme="light"][data-contrast="more"] {
+  --c-border: #a8976a;
+  --c-border-strong: #7d6c42;
+  --c-text: #140f08;
+  --c-text-2: #2a241b;
+  --c-muted: #4d4433;
+  --c-faint: #6b6149;
+  --c-accent-text: #5a4110;
+}
+
+/* Menu entries that hard-code white on the accent need dark ink on gold. */
+html[data-palette="gold-noir"] .cd-slash-item.is-active,
+html[data-palette="gold-noir"] .cd-jump:hover { color: var(--c-accent-contrast); }
+
+/* ---------- Backdrop (dark only) ----------
+   Picture at 94% while idle and 18% while a turn runs, under a veil of the page
+   colour (74%, fading in with the picture: 0.74 * min(opacity * 4, 1)). */
+html[data-palette="gold-noir"][data-theme="dark"] .app {
+  position: relative;
+  isolation: isolate;
+}
+html[data-palette="gold-noir"][data-theme="dark"] .app::before,
+html[data-palette="gold-noir"][data-theme="dark"] .app::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  transition: opacity 250ms ease-in-out;
+}
+html[data-palette="gold-noir"][data-theme="dark"] .app::before {
+  background: url('../assets/gold-noir-background.webp') 73% 43% / cover no-repeat;
+  opacity: 0.94;
+}
+html[data-palette="gold-noir"][data-theme="dark"] .app::after {
+  background: var(--c-bg);
+  opacity: 0.74;
+}
+html[data-palette="gold-noir"][data-theme="dark"] .app[data-working="true"]::before { opacity: 0.18; }
+html[data-palette="gold-noir"][data-theme="dark"] .app[data-working="true"]::after { opacity: 0.533; }
+
+/* Let the picture through the page fills; side panes keep half their colour. */
+html[data-palette="gold-noir"][data-theme="dark"] .app :is(.main, .tb-drag, .cd-root, .cd-pane) { background: transparent; }
+html[data-palette="gold-noir"][data-theme="dark"] .app :is(.sb, .cd-panel, .ch-artifact-pane) {
+  background: color-mix(in srgb, var(--c-pane) 50%, transparent);
+}

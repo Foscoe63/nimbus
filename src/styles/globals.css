@@ -1,6 +1,7 @@
 @import './tokens.css';
 @import './common.css';
 @import './shell.css';
+@import './gold-noir.css';
 
 /* Nimbus base (Lane B). Colour values come from tokens.css; this file only
    sets base layout, scrollbars, broadcast masking and highlight palettes. */

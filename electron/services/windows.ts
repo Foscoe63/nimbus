@@ -47,6 +47,7 @@ export function loadRenderer(win: BrowserWindow, query?: Record<string, string>)
 
 export function backgroundFor(cfg: AppConfig): string {
   const dark = cfg.theme === 'dark' || (cfg.theme === 'system' && nativeTheme.shouldUseDarkColors)
+  if (cfg.appearance?.colorTheme === 'gold-noir') return dark ? '#0D0B09' : '#FCF8EE'
   return dark ? '#202020' : '#F7F5F2'
 }
 

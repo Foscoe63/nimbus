@@ -825,3 +825,8 @@ All seven Suggested next pass items implemented across eight parallel lanes, int
 - workerCheckpoint.ts limits snapshots to 24 hours and 256 KiB apiece. TaskList exposes compatible IDs for Agent.resume_checkpoint or TaskRun.resumeCheckpoints. Keep the original assignment and settings. Unsupported cases include forks, per-worker budgets, remote and isolated workspaces. In-flight mutating batches invalidate prior state. No recovery of partial tool output.
 - workerReview.ts classifies failures before one optional correction. commandEvidence.ts records foreground Bash exits, not report text. Commands run under existing permissions. This is evidence of an exit code, not a guarantee of test coverage or proof against concurrent external changes.
 - contextBudget.ts fits provider input without rewriting stored history. It may omit older turns and shorten large tool outputs; oversized protected content stops the request. modelRouting.ts uses up to 256 observations scoped by provider, endpoint, model and complexity. Verification scores are a proxy for accuracy; unpriced calls do not supply cost comparisons. Explicit model selection takes priority.
+
+## 58. Gold Noir colour theme (2026-12-22)
+
+- `appearance.colorTheme` (`default` | `gold-noir`), written to `<html data-palette>`; dark/light/system still applies. Styles live in `src/styles/gold-noir.css`. The palette overrides the chrome tints of the selected code theme, not its syntax colours.
+- Ported from GrizzyBot's Noir Gold presets (palette and `gold-noir-background.webp` by the Reasonix Contributors). Picture is dark only; it dims while the viewed chat or Code session is running.

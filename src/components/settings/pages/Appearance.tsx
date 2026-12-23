@@ -115,6 +115,15 @@ export function AppearancePage({ ctx }: { ctx: PageCtx }) {
           }
         />
         <SRow
+          title={t('settings.appearance.colorTheme')}
+          kw="gold noir color colour theme palette background"
+          description={t('settings.appearance.colorThemeDescription')}
+          control={
+            <Select<AppConfig['appearance']['colorTheme']> variant="plain" value={a.colorTheme} aria-label={t('settings.appearance.colorTheme')} onChange={set('colorTheme')}
+              options={[{ value: 'default', label: t('settings.appearance.colorThemeDefault') }, { value: 'gold-noir', label: 'Gold Noir' }]} />
+          }
+        />
+        <SRow
           title={t('appearance.language')}
           kw="language locale english german spanish french italian portuguese japanese korean russian chinese i18n"
           description={t('appearance.language.description')}

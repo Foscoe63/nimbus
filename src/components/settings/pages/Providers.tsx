@@ -83,7 +83,7 @@ export function ProvidersPage({ ctx }: { ctx: PageCtx }) {
     ctx.update((c) => ({
       ...c,
       defaultProviderId: id,
-      defaults: { ...c.defaults, providerId: id, model: keep ? c.defaults.model : c.providers[id]?.model || c.defaults.model }
+      defaults: { ...c.defaults, providerId: id, model: keep ? c.defaults.model : c.providers[id]?.model || '' }
     }))
   }
 

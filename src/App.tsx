@@ -3,7 +3,8 @@ import { api, uid } from './lib/api'
 import { handleSideSessionEvent } from './components/code/useAgentRun'
 import { accelFor, type MenuAction } from '../shared/shortcuts'
 import type { AppConfig, AppMode, ArtifactInfo, ArtifactKind, ArtifactTemplateInfo, Attachment, Conversation, Effort, PermissionMode, Project, RoutineInfo } from './lib/types'
-import { PROVIDERS_INFO } from './lib/providers'
+import { PROVIDERS_INFO, providerEnabled } from './lib/providers'
+import { ProviderActionsContext } from './lib/providerActions'
 import { applyAppearance, watchSystemAppearance } from './lib/appearance'
 import { applyDocumentLocale, setActiveLocale } from './lib/i18n'
 import { ConfirmDialog, ToastHost, toast } from './components/common'
@@ -182,15 +183,22 @@ function MainWindow() {
     const cfg = configRef.current!
     const ms = modelsRef.current
     let providerId = cfg.defaults.providerId || cfg.defaultProviderId || 'lmstudio'
-    let model = cfg.defaults.model || cfg.providers[providerId]?.model || ms[providerId]?.[0] || ''
+    const on = providerEnabled(cfg, providerId)
+    let model = on ? cfg.defaults.model || cfg.providers[providerId]?.model || ms[providerId]?.[0] || '' : ''
     if (!model) {
       for (const pr of PROVIDERS_INFO) {
+        if (!providerEnabled(cfg, pr.id)) continue
         const first = cfg.providers[pr.id]?.model || ms[pr.id]?.[0]
         if (first) { providerId = pr.id; model = first; break }
       }
     }
     return { providerId, model }
   }, [])
+
+  const providerActions = useMemo(() => ({
+    enable: (id: string) => updateConfig((c) => ({ ...c, providers: { ...c.providers, [id]: { ...c.providers[id], enabled: true } } })),
+    manage: () => setSettings({ open: true, page: 'providers' })
+  }), [updateConfig])
 
   // ---------------------------------------------------------------- location + history
   const [loc, setLocState] = useState<Loc>({ mode: 'chat', page: null, chatId: null, codeId: null, artifactId: null })
@@ -389,7 +397,7 @@ function MainWindow() {
   useEffect(() => watchSystemAppearance(() => configRef.current), [])
 
   // models for a provider whose address/key changed
-  const providerKey = config ? PROVIDERS_INFO.map((x) => (config.providers[x.id]?.baseURL || '') + '|' + (config.providers[x.id]?.apiKey ? '1' : '0')).join(';') + '|' + (config.mlx?.modelsDir || '') + '|' + (config.mlx?.extraFolders || []).join(',') : ''
+  const providerKey = config ? PROVIDERS_INFO.map((x) => (config.providers[x.id]?.baseURL || '') + '|' + (config.providers[x.id]?.apiKey ? '1' : '0') + '|' + (providerEnabled(config, x.id) ? '1' : '0')).join(';') + '|' + (config.mlx?.modelsDir || '') + '|' + (config.mlx?.extraFolders || []).join(',') : ''
   const firstKey = useRef(true)
   useEffect(() => {
     if (!providerKey) return
@@ -1348,182 +1356,185 @@ function MainWindow() {
   })()
 
   return (
-    <div
-      className={'app' + (sidebarOpen ? '' : ' no-sidebar') + (dragSidebarWidth !== null ? ' is-resizing' : '')}
-      data-mode={loc.mode}
-      style={{ '--sidebar-w': sidebarWidth + 'px' } as CSSProperties}
-    >
-      <TitleBar
-        sidebarOpen={sidebarOpen}
-        mode={loc.mode}
-        canBack={hist.current.idx > 0}
-        canForward={hist.current.idx < hist.current.stack.length - 1}
-        accel={{ sidebar: accel('toggle-sidebar'), back: accel('go-back'), forward: accel('go-forward') }}
-        onToggleSidebar={() => setSidebarOpen(!sidebarOpen)}
-        onBack={() => stepHistory(-1)}
-        onForward={() => stepHistory(1)}
-        onMode={(m) => go({ mode: m, page: null })}
-      />
-      <Sidebar
-        mode={loc.mode}
-        config={config}
-        chats={chats}
-        codeSessions={codeSessions}
-        projects={projects}
-        activeId={loc.mode === 'code' ? loc.codeId : loc.chatId}
-        page={loc.page}
-        streamingIds={engine.streaming}
-        artifacts={artifacts}
-        activeArtifactId={loc.page === 'design' ? loc.artifactId : null}
-        onNew={() => (loc.mode === 'code' ? go({ mode: 'code', page: null, codeId: null }) : newChat())}
-        onNewProject={() => setProjectModal({ open: true, project: null })}
-        onCodeNewProject={() => setProjectModal({ open: true, project: null })}
-        onCodeAddProject={addExistingProjectForCode}
-        onCodeNewInFolder={(cwd) => { createSession({ cwd }) }}
-        onPinFolder={(cwd, pinned) => updateConfig((c) => ({ ...c, code: { ...c.code, pinnedFolders: pinned ? [...(c.code.pinnedFolders || []), cwd] : (c.code.pinnedFolders || []).filter((f) => f !== cwd) } }))}
-        onNewPinnedChat={() => newChat({ pinned: true })}
-        onHideFolder={(cwd) => { updateConfig((c) => ({ ...c, code: { ...c.code, hiddenFolders: [...(c.code.hiddenFolders || []), cwd] } })); toast({ title: 'Folder removed from sidebar', body: 'Its sessions are still in Recents. Restore it from the filter menu \u2192 Show hidden folders.', kind: 'success', duration: 4000 }) }}
-        onRestoreFolder={(cwd) => updateConfig((c) => ({ ...c, code: { ...c.code, hiddenFolders: (c.code.hiddenFolders || []).filter((f) => f !== cwd) } }))}
-        onNewCodeSession={() => go({ mode: 'code', page: null, codeId: null })}
-        onNewChatFromCode={() => newChat()}
-        onOpenFolder={() => handleMenu({ id: 'open-folder' })}
-        onSelect={gotoSession}
-        onPin={pinConv}
-        onRename={renameConv}
-        onDelete={requestDelete}
-        onMove={moveConv}
-        onProjectNewChat={(id) => newChat({ projectId: id })}
-        onProjectEdit={(id) => setProjectModal({ open: true, project: projects.find((p) => p.id === id) || null })}
-        onProjectDelete={(id) => deleteProject(id)}
-        onLibrary={() => { setLibraryTabIntent('all'); go({ page: 'library' }) }}
-        onExplore={() => go({ page: 'explore' })}
-        onSearch={() => setSearchOpen('search')}
-        onOpenSettings={openSettings}
-        onOpenDesign={openDesign}
-        onOpenArtifact={openArtifact}
-        onRenameArtifact={renameArtifact}
-        onDeleteArtifact={requestDeleteArtifact}
-        onUnpinArtifact={unpinArtifact}
-        templates={templates}
-        onCreateArtifact={(kind, templateId) => void createArtifact(kind, templateId)}
-        onOpenScheduled={openScheduled}
-        onManageTemplates={() => openManageTemplates(null)}
-        sidebarWidth={sidebarWidth}
-        onSidebarWidthChange={onSidebarWidthChange}
-        onSidebarWidthCommit={onSidebarWidthCommit}
-        onConfigChange={updateConfig}
-      />
+    <ProviderActionsContext.Provider value={providerActions}>
+      <div
+        className={'app' + (sidebarOpen ? '' : ' no-sidebar') + (dragSidebarWidth !== null ? ' is-resizing' : '')}
+        data-mode={loc.mode}
+        data-working={loc.mode === 'code' ? activeCode?.status === 'running' : engine.streaming.has(loc.chatId || '')}
+        style={{ '--sidebar-w': sidebarWidth + 'px' } as CSSProperties}
+      >
+        <TitleBar
+          sidebarOpen={sidebarOpen}
+          mode={loc.mode}
+          canBack={hist.current.idx > 0}
+          canForward={hist.current.idx < hist.current.stack.length - 1}
+          accel={{ sidebar: accel('toggle-sidebar'), back: accel('go-back'), forward: accel('go-forward') }}
+          onToggleSidebar={() => setSidebarOpen(!sidebarOpen)}
+          onBack={() => stepHistory(-1)}
+          onForward={() => stepHistory(1)}
+          onMode={(m) => go({ mode: m, page: null })}
+        />
+        <Sidebar
+          mode={loc.mode}
+          config={config}
+          chats={chats}
+          codeSessions={codeSessions}
+          projects={projects}
+          activeId={loc.mode === 'code' ? loc.codeId : loc.chatId}
+          page={loc.page}
+          streamingIds={engine.streaming}
+          artifacts={artifacts}
+          activeArtifactId={loc.page === 'design' ? loc.artifactId : null}
+          onNew={() => (loc.mode === 'code' ? go({ mode: 'code', page: null, codeId: null }) : newChat())}
+          onNewProject={() => setProjectModal({ open: true, project: null })}
+          onCodeNewProject={() => setProjectModal({ open: true, project: null })}
+          onCodeAddProject={addExistingProjectForCode}
+          onCodeNewInFolder={(cwd) => { createSession({ cwd }) }}
+          onPinFolder={(cwd, pinned) => updateConfig((c) => ({ ...c, code: { ...c.code, pinnedFolders: pinned ? [...(c.code.pinnedFolders || []), cwd] : (c.code.pinnedFolders || []).filter((f) => f !== cwd) } }))}
+          onNewPinnedChat={() => newChat({ pinned: true })}
+          onHideFolder={(cwd) => { updateConfig((c) => ({ ...c, code: { ...c.code, hiddenFolders: [...(c.code.hiddenFolders || []), cwd] } })); toast({ title: 'Folder removed from sidebar', body: 'Its sessions are still in Recents. Restore it from the filter menu \u2192 Show hidden folders.', kind: 'success', duration: 4000 }) }}
+          onRestoreFolder={(cwd) => updateConfig((c) => ({ ...c, code: { ...c.code, hiddenFolders: (c.code.hiddenFolders || []).filter((f) => f !== cwd) } }))}
+          onNewCodeSession={() => go({ mode: 'code', page: null, codeId: null })}
+          onNewChatFromCode={() => newChat()}
+          onOpenFolder={() => handleMenu({ id: 'open-folder' })}
+          onSelect={gotoSession}
+          onPin={pinConv}
+          onRename={renameConv}
+          onDelete={requestDelete}
+          onMove={moveConv}
+          onProjectNewChat={(id) => newChat({ projectId: id })}
+          onProjectEdit={(id) => setProjectModal({ open: true, project: projects.find((p) => p.id === id) || null })}
+          onProjectDelete={(id) => deleteProject(id)}
+          onLibrary={() => { setLibraryTabIntent('all'); go({ page: 'library' }) }}
+          onExplore={() => go({ page: 'explore' })}
+          onSearch={() => setSearchOpen('search')}
+          onOpenSettings={openSettings}
+          onOpenDesign={openDesign}
+          onOpenArtifact={openArtifact}
+          onRenameArtifact={renameArtifact}
+          onDeleteArtifact={requestDeleteArtifact}
+          onUnpinArtifact={unpinArtifact}
+          templates={templates}
+          onCreateArtifact={(kind, templateId) => void createArtifact(kind, templateId)}
+          onOpenScheduled={openScheduled}
+          onManageTemplates={() => openManageTemplates(null)}
+          sidebarWidth={sidebarWidth}
+          onSidebarWidthChange={onSidebarWidthChange}
+          onSidebarWidthCommit={onSidebarWidthCommit}
+          onConfigChange={updateConfig}
+        />
 
-      <main className="main">
-        {mainContent}
-        {codeMounted && (
-          <div className={'code-host' + (loc.mode === 'code' && !loc.page ? '' : ' is-hidden')}>
-            <ErrorBoundary label="Code view">
-            <CodeMode
+        <main className="main">
+          {mainContent}
+          {codeMounted && (
+            <div className={'code-host' + (loc.mode === 'code' && !loc.page ? '' : ' is-hidden')}>
+              <ErrorBoundary label="Code view">
+              <CodeMode
+                config={config}
+                session={activeCode}
+                sessions={codeSessions}
+                models={models}
+                sidePanelOpen={sidePanelOpen}
+                onSidePanelOpenChange={setSidePanelOpen}
+                paneRequest={paneRequest}
+                onCreateSession={createSession}
+                onSessionChange={onSessionChange}
+                onConfigChange={updateConfig}
+                onOpenSettings={openSettings}
+                onRequestModels={(pid) => void loadModels(pid)}
+              />
+              </ErrorBoundary>
+            </div>
+          )}
+          {sideChat.open && (
+            <SideChat
               config={config}
-              session={activeCode}
-              sessions={codeSessions}
-              models={models}
-              sidePanelOpen={sidePanelOpen}
-              onSidePanelOpenChange={setSidePanelOpen}
-              paneRequest={paneRequest}
-              onCreateSession={createSession}
-              onSessionChange={onSessionChange}
-              onConfigChange={updateConfig}
-              onOpenSettings={openSettings}
-              onRequestModels={(pid) => void loadModels(pid)}
+              context={sideContext}
+              providerId={sideModel.providerId}
+              model={sideModel.model}
+              nonce={sideChat.nonce}
+              onClose={() => setSideChat((s) => ({ ...s, open: false }))}
+              onNeedModel={needModel}
             />
-            </ErrorBoundary>
-          </div>
-        )}
-        {sideChat.open && (
-          <SideChat
-            config={config}
-            context={sideContext}
-            providerId={sideModel.providerId}
-            model={sideModel.model}
-            nonce={sideChat.nonce}
-            onClose={() => setSideChat((s) => ({ ...s, open: false }))}
-            onNeedModel={needModel}
-          />
-        )}
-      </main>
+          )}
+        </main>
 
-      <FindBar open={findOpen} signal={findSignal} onClose={() => setFindOpen(false)} />
+        <FindBar open={findOpen} signal={findSignal} onClose={() => setFindOpen(false)} />
 
-      <SearchModal
-        open={searchOpen !== null}
-        variant={searchOpen || 'palette'}
-        conversations={conversations}
-        projects={projects}
-        onClose={() => { setSearchOpen(null); setSearchInitial('') }}
-        initialQuery={searchInitial}
-        onOpenConversation={gotoSession}
-        onOpenProject={(id) => newChat({ projectId: id })}
-        onNewChat={(prompt) => newChat({ prompt, send: !!prompt })}
-        onNewCodeSession={() => go({ mode: 'code', page: null, codeId: null })}
-        onNewProject={() => setProjectModal({ open: true, project: null })}
-        onCompose={(q) => newChat({ prompt: q || undefined })}
-        onTogglePin={(id) => {
-          const c = convsRef.current.find((x) => x.id === id)
-          if (c) pinConv(id, !c.pinned)
-        }}
-      />
+        <SearchModal
+          open={searchOpen !== null}
+          variant={searchOpen || 'palette'}
+          conversations={conversations}
+          projects={projects}
+          onClose={() => { setSearchOpen(null); setSearchInitial('') }}
+          initialQuery={searchInitial}
+          onOpenConversation={gotoSession}
+          onOpenProject={(id) => newChat({ projectId: id })}
+          onNewChat={(prompt) => newChat({ prompt, send: !!prompt })}
+          onNewCodeSession={() => go({ mode: 'code', page: null, codeId: null })}
+          onNewProject={() => setProjectModal({ open: true, project: null })}
+          onCompose={(q) => newChat({ prompt: q || undefined })}
+          onTogglePin={(id) => {
+            const c = convsRef.current.find((x) => x.id === id)
+            if (c) pinConv(id, !c.pinned)
+          }}
+        />
 
-      <NewProjectModal
-        open={projectModal.open}
-        project={projectModal.project}
-        initialPath={projectModal.initialPath}
-        onClose={() => setProjectModal({ open: false })}
-        onSave={(draft) => {
-          const proj = saveProject(draft, projectModal.project)
-          setProjectModal({ open: false })
-          toast({ title: projectModal.project ? 'Project updated' : 'Project created', body: proj.name, kind: 'success', duration: 2500 })
-          if (!projectModal.project && locRef.current.mode === 'code' && draft.path) { createSession({ cwd: draft.path }); return }
-          if (!projectModal.project && !locRef.current.chatId && locRef.current.mode === 'chat') setDraftProjectId(proj.id)
-          if (!projectModal.project && locRef.current.mode === 'chat' && locRef.current.page) newChat({ projectId: proj.id })
-        }}
-      />
+        <NewProjectModal
+          open={projectModal.open}
+          project={projectModal.project}
+          initialPath={projectModal.initialPath}
+          onClose={() => setProjectModal({ open: false })}
+          onSave={(draft) => {
+            const proj = saveProject(draft, projectModal.project)
+            setProjectModal({ open: false })
+            toast({ title: projectModal.project ? 'Project updated' : 'Project created', body: proj.name, kind: 'success', duration: 2500 })
+            if (!projectModal.project && locRef.current.mode === 'code' && draft.path) { createSession({ cwd: draft.path }); return }
+            if (!projectModal.project && !locRef.current.chatId && locRef.current.mode === 'chat') setDraftProjectId(proj.id)
+            if (!projectModal.project && locRef.current.mode === 'chat' && locRef.current.page) newChat({ projectId: proj.id })
+          }}
+        />
 
-      <ConfirmDialog
-        open={confirm !== null}
-        title={confirm?.title || ''}
-        description={confirm?.description}
-        confirmLabel={confirm?.confirmLabel}
-        danger
-        onConfirm={() => { confirm?.onConfirm(); setConfirm(null) }}
-        onCancel={() => setConfirm(null)}
-      />
+        <ConfirmDialog
+          open={confirm !== null}
+          title={confirm?.title || ''}
+          description={confirm?.description}
+          confirmLabel={confirm?.confirmLabel}
+          danger
+          onConfirm={() => { confirm?.onConfirm(); setConfirm(null) }}
+          onCancel={() => setConfirm(null)}
+        />
 
-      <RoutineDialog
-        open={routineDialog.open}
-        routine={routineDialog.routine}
-        preset={routineDialog.preset}
-        models={models}
-        defaultProviderId={config.defaultProviderId}
-        onClose={() => setRoutineDialog({ open: false, routine: null, preset: null })}
-        onSave={saveRoutine}
-      />
+        <RoutineDialog
+          open={routineDialog.open}
+          routine={routineDialog.routine}
+          preset={routineDialog.preset}
+          models={models}
+          defaultProviderId={config.defaultProviderId}
+          onClose={() => setRoutineDialog({ open: false, routine: null, preset: null })}
+          onSave={saveRoutine}
+        />
 
-      <ManageTemplatesModal
-        open={templatesModal.open}
-        templates={templates}
-        artifact={templatesModal.artifact}
-        onClose={() => setTemplatesModal({ open: false, artifact: null })}
-        onDelete={deleteTemplate}
-        onSaveAsTemplate={saveAsTemplate}
-      />
+        <ManageTemplatesModal
+          open={templatesModal.open}
+          templates={templates}
+          artifact={templatesModal.artifact}
+          onClose={() => setTemplatesModal({ open: false, artifact: null })}
+          onDelete={deleteTemplate}
+          onSaveAsTemplate={saveAsTemplate}
+        />
 
-      <SettingsModal
-        open={settings.open}
-        onClose={() => setSettings({ open: false })}
-        config={config}
-        onConfigChange={updateConfig}
-        initialPage={settings.page}
-      />
-      <ModsOverlay inCode={loc.mode === 'code' && !loc.page} />
-      <ExtensionInstallModal />
-      <ToastHost />
-    </div>
+        <SettingsModal
+          open={settings.open}
+          onClose={() => setSettings({ open: false })}
+          config={config}
+          onConfigChange={updateConfig}
+          initialPage={settings.page}
+        />
+        <ModsOverlay inCode={loc.mode === 'code' && !loc.page} />
+        <ExtensionInstallModal />
+        <ToastHost />
+      </div>
+    </ProviderActionsContext.Provider>
   )
 }

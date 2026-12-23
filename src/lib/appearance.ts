@@ -22,6 +22,7 @@ export function applyAppearance(cfg: AppConfig): void {
   const a = cfg.appearance
   const theme = resolveTheme(cfg)
   root.setAttribute('data-theme', theme)
+  root.setAttribute('data-palette', a?.colorTheme === 'gold-noir' ? 'gold-noir' : 'default')
 
   const legacy = LEGACY_CODE_THEMES[cfg.codeTheme] || LEGACY_CODE_THEMES.default
   const light = a?.codeThemeLight || legacy.light

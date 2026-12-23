@@ -27,7 +27,7 @@ function wire(): void {
     e.listeners.forEach((l) => l())
   })
   new MutationObserver(() => { const th = themeFromTokens(); terms.forEach((e) => { e.term.options.theme = th }) })
-    .observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-contrast'] })
+    .observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-palette', 'data-contrast'] })
 }
 
 function themeFromTokens() {

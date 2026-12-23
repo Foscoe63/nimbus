@@ -13,7 +13,7 @@ import {
   defaultUserDataDir, getDefaultScanRoots, resolveModelPath as resolveScannedModelPath, scan
 } from './mlxModels'
 import type {
-  MlxDownloadResult, MlxLocations, MlxProgress, MlxScanReport, MlxSearchModel, MlxStatusInfo
+  MlxDownloadResult, MlxInstallResult, MlxLoadedModel, MlxLocations, MlxProgress, MlxScanReport, MlxSearchModel, MlxStatusInfo
 } from '../../shared/types'
 
 export const MLX_RUNTIME_MAX_TOKENS = 8192
@@ -99,12 +99,13 @@ export async function checkMlxAvailability(): Promise<{ available: boolean; stat
   return { available: false, status: 'MISSING', message: 'mlx-lm is not installed in the Nimbus runtime.' }
 }
 
-let installing: Promise<{ ok: true; version?: string }> | null = null
+let installing: Promise<MlxInstallResult> | null = null
 
 /** Create the private venv and install/update the latest mlx-lm. Idempotent; concurrent callers share one run. */
-export function ensureMlxRuntime(onProgress: (message: string) => void = () => {}, opts: { force?: boolean } = {}): Promise<{ ok: true; version?: string }> {
-  if (installing) return installing
-  installing = (async (): Promise<{ ok: true; version?: string }> => {
+export function ensureMlxRuntime(onProgress: (message: string) => void = () => {}, opts: { force?: boolean } = {}): Promise<MlxInstallResult> {
+  // An explicit update must not be satisfied by an in-flight "is it installed?" check.
+  if (installing) return opts.force ? installing.then(() => ensureMlxRuntime(onProgress, opts)) : installing
+  installing = (async (): Promise<MlxInstallResult> => {
     if (!isAppleSilicon()) throw new Error(unsupportedHardwareMessage)
     const cur = await checkMlxAvailability()
     if (cur.available && !opts.force) return { ok: true, version: cur.version }
@@ -132,9 +133,13 @@ export function ensureMlxRuntime(onProgress: (message: string) => void = () => {
     if (uv) r = await run(uv, ['pip', 'install', '--python', venvPython(), '-U', 'mlx-lm'], { timeout: 900_000 })
     else r = await run(venvPython(), ['-m', 'pip', 'install', '-U', 'mlx-lm'], { timeout: 900_000 })
     if (!r.ok) throw new Error('Installing mlx-lm failed: ' + r.err.slice(-400))
+    // uv lists changed packages as " + name==version"; pip prints "Successfully installed".
+    const changed = /^ [+-] |Successfully installed/m.test(r.out + '\n' + r.err)
     const c = await checkMlxAvailability()
     if (!c.available) throw new Error(c.message)
-    return { ok: true, version: c.version }
+    // A running server still has the old packages imported; the next message reloads on the new ones.
+    if (changed) await unloadMlxModel()
+    return { ok: true, version: c.version, previous: cur.version, changed }
   })().finally(() => { installing = null })
   return installing
 }
@@ -161,7 +166,30 @@ interface ServerState {
 }
 const server: ServerState = { proc: null, port: 0, model: null, starting: null, log: '' }
 
+/** The model the built-in server is holding in memory (one at a time), or null. */
+export function loadedMlxModel(): MlxLoadedModel | null {
+  if (!server.proc || !server.model) return null
+  // Hugging Face cache bundles live in .../models--org--name/snapshots/<hash>; show the repo name, not the hash.
+  const hub = /models--[^/]+?--([^/]+)\/snapshots\//.exec(server.model)
+  return { name: hub ? hub[1] : path.basename(server.model), loading: !!server.starting }
+}
+
+/** Stop the server and resolve once the process is gone, so its memory is actually released. */
+export async function unloadMlxModel(): Promise<void> {
+  const proc = server.proc
+  stopMlxServer()
+  if (!proc || proc.exitCode !== null || proc.signalCode !== null) return
+  await new Promise<void>((resolve) => {
+    const force = setTimeout(() => proc.kill('SIGKILL'), 5000)
+    proc.once('exit', () => { clearTimeout(force); resolve() })
+  })
+}
+
+/** Servers we asked to stop, to tell an unload apart from a crash. */
+const stopped = new WeakSet<ReturnType<typeof spawn>>()
+
 export function stopMlxServer(): void {
+  if (server.proc) stopped.add(server.proc)
   if (server.proc) { try { server.proc.kill('SIGTERM') } catch { /* already gone */ } }
   Object.assign(server, { proc: null, port: 0, model: null, starting: null, log: '' })
 }
@@ -180,15 +208,21 @@ async function waitReady(
   timeoutMs = SERVER_START_TIMEOUT_MS
 ): Promise<void> {
   const t0 = Date.now()
+  let failed: string | undefined
   while (Date.now() - t0 < timeoutMs) {
     if (signal?.aborted) throw abortError(signal)
     const dead = deadReason()
     if (dead) throw new Error(dead + (logTail() ? ': ' + logTail().slice(-400) : ''))
+    if (stopped.has(proc)) throw new Error('The MLX model was unloaded while it was loading.')
+    if (proc.signalCode !== null) throw new Error('MLX server was killed (' + proc.signalCode + '): ' + logTail().slice(-400))
     if (proc.exitCode !== null) throw new Error('MLX server exited: ' + logTail().slice(-400))
     try {
       const r = await fetch('http://127.0.0.1:' + port + '/health', { signal: AbortSignal.timeout(2000) })
       if (r.ok) return
+      // mlx_lm.server stays up when the model fails to load and answers 503 forever; report why instead of waiting.
+      failed = r.status === 503 ? /generation thread died: (.+)/.exec(logTail())?.[1] : undefined
     } catch { /* not up yet */ }
+    if (failed) throw new Error('MLX could not load this model: ' + failed.trim())
     await new Promise((r) => setTimeout(r, 400))
   }
   throw new Error('MLX server did not start in time.')
@@ -215,7 +249,7 @@ export async function ensureMlxServer(modelPath: string, onProgress: (message: s
   let log = ''
   let spawnError: Error | null = null
   const keep = (d: Buffer | string): void => {
-    log = (log + String(d)).slice(-4000)
+    log = (log + String(d)).slice(-16000)
     if (server.proc === proc) server.log = log
   }
   proc.stdout?.on('data', keep)

@@ -8,6 +8,8 @@ export interface ModelPickerGroup {
   id: string
   label: string
   models: string[]
+  /** Shown under the header, e.g. why there is nothing to pick. Clicking it opens provider settings. */
+  note?: string
 }
 
 export interface CollapsibleModelPickerProps {
@@ -18,6 +20,9 @@ export interface CollapsibleModelPickerProps {
   effortLabel?: (e: Effort) => string
   onPick(providerId: string, model: string): void
   onEffort(e: Effort): void
+  /** Switched-off providers, listed below the groups with a "Turn on" action. */
+  offProviders?: { id: string; label: string }[]
+  onEnableProvider?(providerId: string): void
   /** Footer: reload models (keeps panel open). Omit to hide. */
   onLoadModels?: () => void
   loading?: boolean
@@ -125,7 +130,8 @@ export function CollapsibleModelPicker(p: CollapsibleModelPickerProps) {
       ? g.models.filter((m) => m.toLowerCase().includes(q) || g.label.toLowerCase().includes(q))
       : g.models
     return { group: g, models: filtered }
-  }).filter((v) => !searching || v.models.length > 0)
+  }).filter((v) => !searching || v.models.length > 0 || v.group.label.toLowerCase().includes(q))
+  const offProviders = (p.offProviders || []).filter((o) => !searching || o.label.toLowerCase().includes(q))
 
   const isCollapsed = (g: ModelPickerGroup) => !searching && collapsed.has(g.id)
 
@@ -172,7 +178,7 @@ export function CollapsibleModelPicker(p: CollapsibleModelPickerProps) {
           </div>
         )}
         <div className="nb-menu-list nb-modelpicker-list">
-          {visibleGroups.length === 0 && <div className="nb-menu-empty">{t('common.modelPicker.noModelsMatch')}</div>}
+          {visibleGroups.length === 0 && offProviders.length === 0 && <div className="nb-menu-empty">{t('common.modelPicker.noModelsMatch')}</div>}
           {visibleGroups.map(({ group: g, models }) => {
             const col = isCollapsed(g)
             return (
@@ -191,7 +197,17 @@ export function CollapsibleModelPicker(p: CollapsibleModelPickerProps) {
                 </button>
                 {!col && (
                   <>
-                    {models.length === 0 && <div className="nb-menu-empty nb-modelpicker-none">{t('common.modelPicker.noModelsLoaded')}</div>}
+                    {(g.note || models.length === 0) && (
+                      <button
+                        type="button"
+                        className="nb-menu-empty nb-modelpicker-none nb-modelpicker-note"
+                        data-provider-note={g.id}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => { p.onManageProviders?.(); setOpen(false) }}
+                      >
+                        {g.note || t('common.modelPicker.noModelsLoaded')}
+                      </button>
+                    )}
                     {models.map((m) => {
                       const checked = g.id === p.selectedProviderId && m === p.selectedModel
                       return (
@@ -217,6 +233,21 @@ export function CollapsibleModelPicker(p: CollapsibleModelPickerProps) {
               </div>
             )
           })}
+          {offProviders.length > 0 && <div className="nb-menu-header">{t('common.modelPicker.turnedOff')}</div>}
+          {offProviders.map((o) => (
+            <button
+              key={o.id}
+              type="button"
+              role="menuitem"
+              className="nb-menu-item nb-modelpicker-item"
+              data-provider-enable={o.id}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => p.onEnableProvider?.(o.id)}
+            >
+              <span className="nb-menu-main"><span className="nb-menu-label nb-muted">{o.label}</span></span>
+              <span className="nb-menu-badge"><span className="nb-muted">{t('common.modelPicker.turnOn')}</span></span>
+            </button>
+          ))}
         </div>
         <div className="nb-menu-sep" role="separator" />
         <button

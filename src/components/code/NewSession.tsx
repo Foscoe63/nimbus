@@ -110,6 +110,12 @@ export function NewSession(p: NewSessionProps) {
   useEffect(() => {
     if (p.initialPrompt?.text) comp.current?.setText(p.initialPrompt.text)
   }, [p.initialPrompt?.n]) // eslint-disable-line react-hooks/exhaustive-deps
+  // follow the default provider/model when it is changed (e.g. in Settings) while this screen is open
+  useEffect(() => {
+    const id = config.defaults.providerId || config.defaultProviderId
+    setProviderId(id)
+    setModel(config.defaults.model || config.providers[id]?.model || '')
+  }, [config.defaults.providerId, config.defaults.model]) // eslint-disable-line react-hooks/exhaustive-deps
   // fall back to the first loaded model when none is configured
   useEffect(() => {
     if (!model) {

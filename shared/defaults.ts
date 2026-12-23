@@ -22,6 +22,7 @@ export const DEFAULT_CONFIG: AppConfig = {
   ui: { mode: 'chat', sidebarOpen: true, sidePanelOpen: false, lastCodeSessionId: null, sidebarWidth: 318, sidePanelWidth: 327, newLook: true },
   modsEnabled: {},
   appearance: {
+    colorTheme: 'default',
     interfaceFont: 'system',
     responseFont: 'match',
     transcriptWidth: 'normal',

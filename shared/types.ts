@@ -109,6 +109,21 @@ export interface MlxStatusInfo {
   locations: MlxLocations
 }
 
+/** The model the built-in MLX server currently holds in memory. */
+export interface MlxLoadedModel {
+  name: string
+  loading: boolean
+}
+
+export interface MlxInstallResult {
+  ok: true
+  version?: string
+  /** mlx-lm version before this run, if the runtime already existed. */
+  previous?: string
+  /** True when any package was installed or replaced. */
+  changed?: boolean
+}
+
 export interface MlxSearchModel {
   repo: string
   downloads: number
@@ -576,6 +591,7 @@ export interface AppConfig {
     dynamicConversations: boolean
     scrollToBottomOnSend: boolean
     singleKeyShortcuts: boolean
+    colorTheme: 'default' | 'gold-noir'
     codeThemeLight: string
     codeThemeDark: string
     codeFont: string
