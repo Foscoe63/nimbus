@@ -243,6 +243,8 @@ export interface CoreConfig {
   createFiles?: boolean
   mcpToolPolicies: Record<string, Record<string, 'allow' | 'ask' | 'deny'>>
   disabledAgents: string[]
+  /** the Small model, for each job it is switched on for (Settings → Providers → Small model) */
+  smallModels?: { memory?: import('./sideModel').SmallModel; web?: import('./sideModel').SmallModel; agent?: import('./sideModel').SmallModel }
   projectMemory: boolean
   autoClassifier: boolean
   hooks: import('../../shared/types').HookConfig[]

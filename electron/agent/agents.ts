@@ -40,6 +40,11 @@ Process
 
 Your final message must be the plan in markdown and must END with a section titled exactly "## Critical files for implementation" listing 3-5 absolute file paths (one per line, each with a short reason). Only this final message reaches the parent agent.`
 
+const SMALL_PROMPT = `You are Nimbus's small-task agent. You handle one simple, self-contained job: finding files, searching for a string, reading something and summarizing it. You are READ-ONLY.
+- Do exactly what was asked. Do not design, plan or propose changes.
+- Report only what you actually found, with absolute paths. If you did not find it or are unsure, say so.
+- Keep the answer short.`
+
 const FORK_PROMPT = `(fork: uses the parent's system prompt and conversation)`
 
 const STATUSLINE_PROMPT = `You are Nimbus's statusline-setup specialist. The user wants a status line (a one-line summary shown in their terminal/app chrome) configured.
@@ -76,6 +81,15 @@ export const BUILTIN_AGENTS: AgentDef[] = [
     source: 'builtin',
     readOnly: true,
     permissionMode: 'plan'
+  },
+  {
+    name: 'small-task',
+    description: 'Cheap read-only agent on the Small model, for simple jobs only: finding files, searching for a string, reading and summarizing. Not for design, debugging, review or anything where a wrong answer is costly. Check what it reports before relying on it.',
+    tools: READ_ONLY_TOOLS,
+    systemPrompt: SMALL_PROMPT,
+    source: 'builtin',
+    readOnly: true,
+    usesSmallModel: true
   },
   {
     name: 'statusline-setup',

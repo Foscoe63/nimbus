@@ -373,10 +373,11 @@ function PermissionCard({ req, onDone }: { req: PermissionRequest; onDone(): voi
         <span className="ch-ix-title">{t('chat.permission.allowTool', { tool: req.tool })}</span>
       </div>
       <p className="ch-ix-body">{req.summary}</p>
+      {req.canRemember === false && <p className="ch-ix-body">{t('code.perm.notSavable')}</p>}
       <div className="ch-ix-actions">
         <Button size="sm" variant="danger" onClick={() => act('deny')}>{t('chat.permission.deny')}</Button>
         <span className="nb-spacer" />
-        <Button size="sm" onClick={() => act('allow-always')}>{t('chat.permission.alwaysAllow')}</Button>
+        {req.canRemember !== false && <Button size="sm" onClick={() => act('allow-always')}>{t('chat.permission.alwaysAllow')}</Button>}
         <Button size="sm" variant="primary" onClick={() => act('allow')}>{t('chat.permission.allowOnce')}</Button>
       </div>
     </div>

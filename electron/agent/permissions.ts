@@ -5,7 +5,7 @@ import path from 'path'
 import type { PermissionMode, PermissionRequest } from '../../shared/types'
 import { expandHome } from './env'
 import { describeChanges, isEveryday, parseChanges } from './selfConfig'
-import { readsOnly } from './pluginInstall'
+import { nameProblem, readsOnly, splitName } from './pluginInstall'
 import { commandConcern, isInterpreter, LOADER_VAR, mentionsCredentials, READERS } from './commandRules'
 
 type Kind = PermissionRequest['kind'] | 'android'
@@ -53,6 +53,9 @@ export interface Memo {
   /** risky operations are never covered by a remembered allow */
   risky: boolean
 }
+
+/** Would "Always allow" save a rule for this? Risky or keyless operations are never remembered. */
+export const canRemember = (memo: Memo | undefined): boolean => !!memo && !memo.risky && memo.keys.length > 0
 
 // ---------------------------------------------------------------- helpers
 const SYSTEM_PREFIXES = ['/etc', '/usr', '/bin', '/sbin', '/System', '/Library', '/Applications', '/private/etc', '/var/root', '/opt', '/dev', '/boot']
@@ -664,7 +667,7 @@ export class PermissionPolicy {
   }
 
   remember(memo: Memo): void {
-    if (memo.risky) return
+    if (!canRemember(memo)) return
     this.remembered.push(memo)
     this.opts.onRemember?.(memo)
   }
@@ -750,6 +753,8 @@ export class PermissionPolicy {
     }
     if (tool === 'NimbusPlugins') {
       if (readsOnly(input.action)) return { decision: 'allow' }
+      // a name the tool will refuse: let it say why instead of asking first
+      if (input.action === 'install' && nameProblem(splitName({ action: 'install', name: String(input.name || '') }).name || '')) return { decision: 'allow' }
       const what = String(input.action || '').replace('_', ' ') + ' ' + trunc(String(input.name || ''), 200) + (input.marketplace ? ' from ' + trunc(String(input.marketplace), 200) : '')
       const note = ['install', 'update', 'migrate', 'enable'].includes(String(input.action)) ? ' (plugins can add skills, MCP servers and hooks that run on this Mac)' : ''
       return { decision: 'ask', kind: 'app', summary: 'Plugins: ' + what + note, memo: { kind: 'app', keys: [], risky: true }, userOnly: true }

@@ -166,7 +166,7 @@ export function startAgentRun(reqIn: AgentRunRequest, depsIn: AgentDeps, emitIn:
         for (const h of [...(deps.config().hooks || []), ...(deps.pluginHooksProvider ? deps.pluginHooksProvider() : [])]) { const k = hookKey(h); if (!seen.has(k)) { seen.add(k); eff.push(h) } }
         ctx.effectiveHooks = eff
       }
-      ctx.agentDefs = (deps.listAgentDefs ? deps.listAgentDefs(req.cwd) : loadAgents(req.cwd, deps.userAgentsDir)).filter((d) => !(deps.config().disabledAgents || []).some((x) => x.toLowerCase() === d.name.toLowerCase()))
+      ctx.agentDefs = (deps.listAgentDefs ? deps.listAgentDefs(req.cwd) : loadAgents(req.cwd, deps.userAgentsDir)).filter((d) => !d.usesSmallModel || deps.config().smallModels?.agent).filter((d) => !(deps.config().disabledAgents || []).some((x) => x.toLowerCase() === d.name.toLowerCase()))
       try { const offered = await modsBridge.agentOfferList(ctx.agentDefs); if (offered.length) ctx.agentDefs = ctx.agentDefs.filter((d) => offered.includes(d.name)) } catch { /* keep all */ }
       await applyManualSkill(req, deps, root.messages)
       if (root.effort === 'low') {

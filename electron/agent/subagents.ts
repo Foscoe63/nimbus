@@ -339,6 +339,10 @@ async function prepareAgent(parent: AgentInstance, input: Record<string, any>, t
   }
   if (typeof rewrite?.model === 'string' && rewrite.model && rewrite.model !== model) model = await resolveModel(ctx, parent, rewrite.model)
   else if (requested !== def || (input.model === 'auto' && prompt !== input.prompt)) model = await chooseModel(def)
+  // the small-task agent runs on the Small model's own provider, whatever was asked for
+  const small = def.usesSmallModel ? ctx.deps.config().smallModels?.agent : undefined
+  if (def.usesSmallModel && !small) return { output: 'The Small model is not switched on for agents (Settings → Providers).', isError: true }
+  if (small) model = small.model
   let budget: AgentBudget | undefined
   if (input.budget !== undefined) {
     try { budget = new AgentBudget(input.budget, model) } catch (e) {
@@ -449,10 +453,10 @@ async function prepareAgent(parent: AgentInstance, input: Record<string, any>, t
     signal: controller.signal,
     controller,
     messages,
-    providerId: parent.providerId,
+    providerId: small ? small.providerId : parent.providerId,
     model,
-    baseURL: parent.baseURL,
-    apiKey: parent.apiKey,
+    baseURL: small ? small.baseURL : parent.baseURL,
+    apiKey: small ? small.apiKey : parent.apiKey,
     effort,
     maxSteps: def.maxTurns ? Math.min(parent.maxSteps, Math.max(1, def.maxTurns)) : Math.min(parent.maxSteps, MAX_CHILD_STEPS),
     policy,

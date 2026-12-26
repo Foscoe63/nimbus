@@ -19,6 +19,7 @@ export const DEFAULT_CONFIG: AppConfig = {
   activeConversationId: null,
   profile: { name: '' },
   defaults: { providerId: 'lmstudio', model: '', effort: 'medium', permissionMode: 'manual' },
+  smallModel: { providerId: '', model: '', mods: true, memory: true, web: true, agent: false },
   ui: { mode: 'chat', sidebarOpen: true, sidePanelOpen: false, lastCodeSessionId: null, sidebarWidth: 318, sidePanelWidth: 327, newLook: true },
   modsEnabled: {},
   appearance: {

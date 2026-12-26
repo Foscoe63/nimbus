@@ -15,6 +15,8 @@ const modelCache: Record<string, string[]> = {}
 const statusCache: Record<string, Status> = {}
 const errorCache: Record<string, string> = {}
 
+const SMALL_USES = [['mods', 'settings.providers.smallForMods'], ['memory', 'settings.providers.smallForMemory'], ['web', 'settings.providers.smallForWeb'], ['agent', 'settings.providers.smallAgent']] as const
+
 const EMPTY: ProviderConfig = { baseURL: '', apiKey: '', model: '', enabled: true }
 
 export function ProvidersPage({ ctx }: { ctx: PageCtx }) {
@@ -87,6 +89,12 @@ export function ProvidersPage({ ctx }: { ctx: PageCtx }) {
     }))
   }
 
+  const smallId = config.smallModel.providerId
+  useEffect(() => {
+    if (smallId && !modelCache[smallId]) void loadModels(smallId, true)
+  }, [smallId, loadModels])
+  const smallModels = Array.from(new Set([...(models[smallId] ?? []), ...(config.smallModel.model ? [config.smallModel.model] : [])]))
+
   const defModels = Array.from(new Set([...(models[defId] ?? []), ...(config.defaults.model ? [config.defaults.model] : [])]))
 
   return (
@@ -150,6 +158,53 @@ export function ProvidersPage({ ctx }: { ctx: PageCtx }) {
             />
           }
         />
+      </Section>
+
+      <Section title={t('settings.providers.smallModel')} description={t('settings.providers.smallModelDesc')}>
+        <SRow
+          title={t('settings.providers.smallProvider')}
+          control={
+            <Select
+              width={220}
+              value={smallId || 'off'}
+              aria-label={t('settings.providers.smallProvider')}
+              options={[{ value: 'off', label: t('settings.providers.smallOff') }, ...PROVIDERS_INFO.filter((p) => providerEnabled(config, p.id)).map((p) => ({ value: p.id, label: p.name }))]}
+              onChange={(id) => ctx.patch('smallModel', { ...config.smallModel, providerId: id === 'off' ? '' : id, model: id === 'off' ? '' : config.providers[id]?.model || '' })}
+            />
+          }
+        />
+        {smallId && (
+          <SRow
+            title={t('settings.providers.smallModelName')}
+            description={smallModels.length ? undefined : t('settings.providers.loadModelsOrTypeId')}
+            control={
+              <div className="st-inline-gap">
+                {smallModels.length ? (
+                  <Select
+                    width={260}
+                    searchable
+                    value={config.smallModel.model}
+                    placeholder={t('settings.providers.chooseAModel')}
+                    aria-label={t('settings.providers.smallModelName')}
+                    options={smallModels.map((m) => ({ value: m, label: m }))}
+                    onChange={(m) => ctx.patch('smallModel.model', m)}
+                  />
+                ) : (
+                  <DText className="st-w-260" mono value={config.smallModel.model} placeholder={t('settings.providers.modelId')} aria-label={t('settings.providers.smallModelName')} onCommit={(v) => ctx.patch('smallModel.model', v.trim())} />
+                )}
+                <IconButton label={t('settings.providers.reloadModels')} icon={<RefreshCw size={15} />} onClick={() => void loadModels(smallId)} />
+              </div>
+            }
+          />
+        )}
+        {smallId && SMALL_USES.map(([use, key]) => (
+          <SRow
+            key={use}
+            title={t(key)}
+            description={use === 'agent' ? t('settings.providers.smallAgentDesc') : undefined}
+            control={<Toggle checked={config.smallModel[use]} label={t(key)} onChange={(v) => ctx.patch('smallModel.' + use, v)} />}
+          />
+        ))}
       </Section>
 
       <Section title={t('settings.providers.providers')} description={t('settings.providers.connectLocalOrCloudModels')}>

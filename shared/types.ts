@@ -491,6 +491,8 @@ export interface PermissionRequest {
   kind: 'bash' | 'write' | 'edit' | 'read-outside' | 'network' | 'mcp' | 'plan' | 'simulator' | 'computer' | 'android' | 'app'
   summary: string // human readable, e.g. the command line or file path
   input: Record<string, unknown>
+  /** false when "Always allow" could not save a rule, so the button is not offered */
+  canRemember?: boolean
 }
 
 export interface TodoItem {
@@ -553,6 +555,8 @@ export interface AgentDef {
   background?: boolean
   /** carry no CLAUDE.md/project-instructions block in the system prompt (plugin-registered agents) */
   omitClaudeMd?: boolean
+  /** runs on the Small model; offered only while that is switched on for agents */
+  usesSmallModel?: boolean
 }
 
 export type SubagentStatus = 'running' | 'done' | 'error' | 'aborted' | 'background'
@@ -606,6 +610,8 @@ export interface AppConfig {
   mlx: { modelsDir: string; extraFolders: string[] }
   activeConversationId: string | null
   profile: { name: string }
+  /** answers side requests (mods, memory saving, page reading); empty = off */
+  smallModel: { providerId: string; model: string; mods: boolean; memory: boolean; web: boolean; agent: boolean }
   defaults: { providerId: string; model: string; effort: Effort; permissionMode: PermissionMode }
 
   // --- persisted UI state ---

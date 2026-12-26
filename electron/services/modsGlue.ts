@@ -16,7 +16,8 @@ import { mcpManager, agentHost } from './agentHost'
 import { spawnAgent } from '../agent/subagents'
 import { maybeCompact, modelContextWindow } from '../agent/compact'
 import { oneShot } from '../agent/oneshot'
-import { PermissionPolicy } from '../agent/permissions'
+import { modRoute, smallRoute } from '../agent/modRoute'
+import { canRemember, PermissionPolicy } from '../agent/permissions'
 import { STATIC_TOOLS, collectTools } from '../agent/tools'
 import type { Conversation } from '../../shared/types'
 // @ts-ignore - raw text asset bundled into the main process
@@ -91,19 +92,32 @@ function seedArtifactApiSkill(): void {
   } catch (e) { log.warn('artifact-api skill seed failed', e) }
 }
 
-function modelRoute(req: any): { providerId: string; model: string; baseURL?: string; apiKey?: string } {
+// A small local model gets only the recent part of a forked chat.
+const SMALL_FORK_CHARS = 24000
+
+// A mod's model request. It goes to the Small model when one is set and falls back to the usual one.
+// Failures are logged: mods usually drop them without telling the user.
+async function answer(req: any, chat?: Conversation | null, useSmall = true): Promise<any> {
   const cfg = getConfigSync()
   const want = String(req.model || '')
-  const hit = Object.keys(cfg.providers).find((id) => want.startsWith(id + ':'))
-  const defaultId = cfg.defaults.providerId || cfg.defaultProviderId
-  let providerId = hit || defaultId
-  if (!hit && cfg.providers[providerId]?.enabled === false) {
-    const fb = ['lmstudio', 'ollama', 'custom', 'openrouter', 'omlx', 'localmlx', 'opencode', 'anthropic'].find((id) => cfg.providers[id]?.enabled !== false)
-    if (fb) providerId = fb
+  const route = modRoute(cfg, want, chat, useSmall)
+  const small = smallRoute(cfg, 'mods')
+  const isSmall = useSmall && !!small && route.providerId === small.providerId && route.model === small.model
+  const failed = (why: string): void => log.warn(`mod model request failed (${route.providerId}:${route.model}): ${why.slice(0, 500)}`)
+  let result: any
+  try {
+    const fake: any = { providerId: route.providerId, model: route.model, baseURL: route.baseURL, apiKey: route.apiKey, signal: AbortSignal.timeout(req.timeoutMs || 90000) }
+    const prompt = typeof req.prompt === 'function' ? req.prompt(isSmall) : textOf(req.prompt)
+    const res = await oneShot(fake, textOf(req.system) || 'You are a helpful assistant.', [{ role: 'user', content: prompt }] as any)
+    if (res.text.trim()) return { isAnswered: true, text: res.text, usage: usageOf(res.result.usage) }
+    failed('empty reply')
+    result = { isAnswered: false, reason: 'empty-reply', usage: usageOf(res.result.usage) }
+  } catch (e) {
+    const message = e instanceof Error ? e.message : String(e)
+    failed(message)
+    result = { isAnswered: false, reason: 'api-error', status: null, error: { message }, usage: ZERO }
   }
-  const prov = (cfg.providers[providerId] || {}) as { baseURL?: string; apiKey?: string; model?: string }
-  const model = hit ? want.slice(hit.length + 1) : providerId === defaultId ? cfg.defaults.model || prov.model || '' : prov.model || ''
-  return { providerId, model, baseURL: prov.baseURL, apiKey: prov.apiKey }
+  return isSmall ? answer(req, chat, false) : result
 }
 
 const env: ModEnv = {
@@ -224,7 +238,7 @@ const env: ModEnv = {
     const verdict = inst.policy.evaluate(name, input || {})
     if (verdict.decision === 'deny') throw new Error(verdict.reason || 'Permission denied.')
     if (verdict.decision === 'ask') {
-      const req: any = { id: crypto.randomUUID(), runId: inst.ctx.req.runId, tool: name, kind: verdict.kind, summary: verdict.summary, input: input || {} }
+      const req: any = { id: crypto.randomUUID(), runId: inst.ctx.req.runId, tool: name, kind: verdict.kind, summary: verdict.summary, input: input || {}, canRemember: canRemember(verdict.memo) }
       inst.ctx.emitRoot({ type: 'permission', request: req })
       const d = await inst.ctx.deps.askPermission(req, inst.signal)
       if (d === 'deny') throw new Error('User denied this action')
@@ -238,16 +252,9 @@ const env: ModEnv = {
     for (const p of Object.values(c.providers || {})) (p as any).apiKey = ''
     return c
   },
-  // One-shot completion with the user's default model (a mod's `model` field is a hint; only a "provider:model" id is honoured).
-  modelComplete: async (req) => {
-    const route = modelRoute(req)
-    try {
-      const fake: any = { providerId: route.providerId, model: route.model, baseURL: route.baseURL, apiKey: route.apiKey, signal: AbortSignal.timeout(req.timeoutMs || 90000) }
-      const res = await oneShot(fake, textOf(req.system) || 'You are a helpful assistant.', [{ role: 'user', content: textOf(req.prompt) }] as any)
-      return res.text.trim() ? { isAnswered: true, text: res.text, usage: usageOf(res.result.usage) } : { isAnswered: false, reason: 'empty-reply', usage: usageOf(res.result.usage) }
-    } catch (e) { return { isAnswered: false, reason: 'api-error', status: null, error: { message: e instanceof Error ? e.message : String(e) }, usage: ZERO } }
-  },
-  // The chat so far (as a transcript) plus the prompt: how a mod asks "write a handoff of this conversation".
+  // One-shot completion with the Small model, else the user's default model (a mod's `model` field is a hint; only a "provider:model" id is honoured).
+  modelComplete: (req) => answer(req),
+  // The chat so far (as a transcript) plus the prompt, answered by the Small model, else the chat's own: how a mod asks "write a handoff of this conversation".
   modelFork: async (convId, req, liveMessages) => {
     const c = convId ? conversationById(convId) : null
     const src: any[] = c && c.messages?.length ? c.messages : (Array.isArray(liveMessages) ? liveMessages : [])
@@ -258,8 +265,9 @@ const env: ModEnv = {
       if (m.content) lines.push(`${m.role === 'user' ? 'User' : 'Assistant'}: ${m.content}`)
       for (const t of m.toolCalls || []) lines.push(`[tool ${t.name} ${JSON.stringify(t.input || {}).slice(0, 300)}]`)
     }
-    let transcript = lines.join('\n\n'); if (transcript.length > 300000) transcript = '…\n' + transcript.slice(-300000)
-    return env.modelComplete({ prompt: `Here is the conversation so far:\n\n<conversation>\n${transcript}\n</conversation>\n\n${textOf(req?.prompt)}`, maxTokens: 4000, timeoutMs: 180000 })
+    const full = lines.join('\n\n')
+    const recent = (max: number): string => (full.length > max ? '…\n' + full.slice(-max) : full)
+    return answer({ model: req?.model, prompt: (isSmall: boolean) => `Here is the conversation so far:\n\n<conversation>\n${recent(isSmall ? SMALL_FORK_CHARS : 300000)}\n</conversation>\n\n${textOf(req?.prompt)}`, maxTokens: 4000, timeoutMs: 180000 }, c)
   },
   modelClassify: async (text, labels, o) => {
     const r = await env.modelComplete({ model: o?.model, prompt: `Classify the text with exactly one of these labels: ${labels.join(', ')}.\nAnswer with the label only.\n\nText:\n${text}`, maxTokens: 20, timeoutMs: 30000 })

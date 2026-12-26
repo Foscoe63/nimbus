@@ -70,3 +70,68 @@ try {
   fs.rmSync(dir, { recursive: true, force: true })
 }
 console.log('modelRouting: passed')
+{
+  require('sucrase/register/ts')
+  const assert = require('node:assert/strict')
+  const { test } = require('node:test')
+  const { modRoute } = require('../electron/agent/modRoute')
+  const cfg = {
+    defaults: { providerId: 'opencode', model: 'default-model' },
+    providers: { opencode: { apiKey: 'a' }, openrouter: { apiKey: 'b', baseURL: 'https://or' }, ollama: { enabled: false } }
+  }
+  test('a forked chat is answered by its own model; otherwise the default', () => {
+    const pick = (want, chat) => { const r = modRoute(cfg, want, chat); return r.providerId + ':' + r.model }
+    const chat = { providerId: 'openrouter', model: 'chat-model' }
+    assert.deepEqual(modRoute(cfg, '', chat), { providerId: 'openrouter', model: 'chat-model', baseURL: 'https://or', apiKey: 'b' })
+    assert.equal(pick('', null), 'opencode:default-model')
+    assert.equal(pick('haiku', chat), 'openrouter:chat-model')
+    assert.equal(pick('opencode:asked', chat), 'opencode:asked')
+    assert.equal(pick('', { providerId: 'ollama', model: 'off' }), 'opencode:default-model')
+    assert.equal(pick('', { providerId: 'gone', model: 'x' }), 'opencode:default-model')
+  })
+}
+
+{
+  require('sucrase/register/ts')
+  const assert = require('node:assert/strict')
+  const { test } = require('node:test')
+  const { modRoute, smallRoute } = require('../electron/agent/modRoute')
+  const { sideShot } = require('../electron/agent/sideModel')
+  const cfg = (smallModel, enabled = true) => ({
+    defaults: { providerId: 'opencode', model: 'default-model' }, smallModel,
+    providers: { opencode: {}, openrouter: {}, localmlx: { enabled, baseURL: 'mlx://in-process' } }
+  })
+  const chat = { providerId: 'openrouter', model: 'chat-model' }
+  const small = { providerId: 'localmlx', model: 'tiny', mods: true, memory: true, web: true, agent: false }
+
+  test('the Small model answers mod requests only when set and its provider is on', () => {
+    assert.equal(modRoute(cfg(small), '', chat).model, 'tiny')
+    assert.equal(modRoute(cfg(small), 'opencode:asked', chat).model, 'asked')
+    assert.equal(modRoute(cfg(small), '', chat, false).model, 'chat-model')
+    assert.equal(modRoute(cfg(small, false), '', chat).model, 'chat-model')
+    assert.equal(smallRoute(cfg({ ...small, providerId: '', model: '' }), 'mods'), undefined)
+    assert.equal(smallRoute(cfg({ ...small, model: '' }), 'mods'), undefined)
+    // each job has its own switch
+    assert.equal(modRoute(cfg({ ...small, mods: false }), '', chat).model, 'chat-model')
+    assert.equal(smallRoute(cfg(small), 'agent'), undefined)
+    assert.equal(smallRoute(cfg({ ...small, mods: false }), 'memory').model, 'tiny')
+  })
+
+  test('side requests fall back to the session model when the small one does not answer', async () => {
+    const inst = { providerId: 'openrouter', model: 'chat-model', signal: new AbortController().signal }
+    const run = async (smallReply) => {
+      const asked = [], failures = []
+      const send = async (target) => {
+        asked.push(target.model)
+        if (target.model !== 'tiny') return { text: 'from chat' }
+        if (smallReply instanceof Error) throw smallReply
+        return { text: smallReply }
+      }
+      const res = await sideShot(inst, { ...small, failed: (w) => failures.push(w) }, 's', [], inst.signal, send)
+      return [res.text, asked, failures]
+    }
+    assert.deepEqual(await run('from small'), ['from small', ['tiny'], []])
+    assert.deepEqual(await run(''), ['from chat', ['tiny', 'chat-model'], ['empty reply']])
+    assert.deepEqual(await run(new Error('down')), ['from chat', ['tiny', 'chat-model'], ['down']])
+  })
+}

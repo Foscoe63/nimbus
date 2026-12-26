@@ -46,6 +46,17 @@ export function splitName(c: PluginCommand): PluginCommand {
   return at > 0 && !c.marketplace ? { ...c, name: c.name!.slice(0, at), marketplace: c.name!.slice(at + 1) } : c
 }
 
+const PLUGIN_NAME = /^[A-Za-z0-9][\w.-]*$/
+
+/** Why `name` cannot be installed as written, or undefined when it is a plain plugin name. */
+export function nameProblem(name: string): string | undefined {
+  if (PLUGIN_NAME.test(name)) return undefined
+  const last = name.replace(/(\.git)?\/*$/, '').split('/').pop() || ''
+  const repo = /^(?:https:\/\/github\.com\/)?([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/.exec(name)?.[1]
+  return 'Not a plugin name: ' + name + '. Install takes a plain name' + (PLUGIN_NAME.test(last) && last !== name ? ', such as ' + last : '') + '; search for it first.' +
+    (repo ? ' If ' + repo + ' is a marketplace of its own, add it with add_marketplace.' : '')
+}
+
 interface Marketplace { name: string; url: string }
 interface Source { url: string; path: string; ref?: string }
 
@@ -164,7 +175,8 @@ export function createPluginManager(o: PluginManagerOptions) {
   interface Fetched { from: string; entry: any; market: Marketplace; url: string; commit: string }
   /** Find a plugin in the marketplaces and download it into dir. */
   async function download(dir: string, name: string, marketplace?: string): Promise<Fetched> {
-    if (!/^[A-Za-z0-9][\w.-]*$/.test(name)) throw new Error('Not a plugin name: ' + name)
+    const problem = nameProblem(name)
+    if (problem) throw new Error(problem)
     const known = readMarkets()
     let markets = known
     if (marketplace) {
@@ -297,15 +309,25 @@ export function createPluginManager(o: PluginManagerOptions) {
     if (action === 'search') {
       const words = name.toLowerCase().split(/\s+/).filter(Boolean)
       const lines: string[] = []
+      const near: Array<{ line: string; score: number }> = []
+      const unread: string[] = []
       for (const m of readMarkets()) {
         try {
           for (const p of (await readMarketplace(m.url)).plugins) {
-            const text = (p.name + ' ' + (p.description || '')).toLowerCase()
-            if (words.every((w) => text.includes(w))) lines.push(p.name + '@' + m.name + ' — ' + String(p.description || '').slice(0, 140))
+            const title = p.name.toLowerCase()
+            const text = title + ' ' + (p.description || '').toLowerCase()
+            const line = p.name + '@' + m.name + ' — ' + String(p.description || '').slice(0, 140)
+            if (words.every((w) => text.includes(w))) { lines.push(line); continue }
+            // a word in the name counts for more than one in the description; very short words match too much
+            const score = words.filter((w) => w.length > 2).reduce((n, w) => n + (title.includes(w) ? 10 : text.includes(w) ? 1 : 0), 0)
+            if (score) near.push({ line, score })
           }
-        } catch (e) { lines.push('(' + m.name + ' could not be read: ' + (e as Error).message + ')') }
+        } catch (e) { unread.push('(' + m.name + ' could not be read: ' + (e as Error).message + ')') }
       }
-      return lines.length ? lines.slice(0, 40).join('\n') + (lines.length > 40 ? '\n…and ' + (lines.length - 40) + ' more; narrow the search.' : '') : 'No plugin matches.'
+      const closest = lines.length ? [] : near.sort((x, y) => y.score - x.score).slice(0, 10).map((x) => x.line)
+      const shown = lines.length ? lines.slice(0, 40) : closest.length ? ['No plugin matches all of those words. Closest:', ...closest] : []
+      const more = lines.length > 40 ? ['…and ' + (lines.length - 40) + ' more; narrow the search.'] : []
+      return [...shown, ...more, ...unread].join('\n') || 'No plugin matches.'
     }
     if (!name.trim()) throw new Error('Which one? ' + action + ' needs a name.')
     if (action === 'install') return install(name, marketplace)

@@ -16,7 +16,7 @@ import { isReadOnlyShell } from './tools/shell'
 import { readOnlyBashViolation } from './readonly'
 import { truncateMiddle, MAX_RESULT_CHARS } from './tools/util'
 import { fireHooks, hookPayloadBase, runHooks } from './hooks'
-import { classifierBlocked, type Verdict } from './permissions'
+import { classifierBlocked, type Verdict, canRemember } from './permissions'
 import { oneShot } from './oneshot'
 import { AgentBudget, complexity } from './agentControls'
 import { guardedTool } from './workspaceGuard'
@@ -392,15 +392,18 @@ async function execTool(inst: AgentInstance, set: ToolSet, c: { id: string; name
         tool: tool.name,
         kind: verdict.kind,
         summary: (inst.isRoot ? '' : '[' + (inst.name || (inst.def && inst.def.name) || inst.id) + '] ') + verdict.summary,
-        input: c.input
+        input: c.input,
+        canRemember: canRemember(verdict.memo)
       }
       // auto-mode safety classifier (never for hard-risk summaries)
       let classifierAllowed = false
       const cfg = ctx.deps.config()
+      // the safety check never runs on the Small model
+      const judge = inst.def?.usesSmallModel ? ctx.root : inst
       if (!verdict.userOnly && !inst.budget && !ctx.req.team?.budget && selection?.policy !== 'ask' && inst.policy.mode === 'auto' && cfg.autoClassifier && ctx.deps.classifyRisky && !classifierBlocked(verdict.summary) && !classifierBlocked(tool.name + ' ' + JSON.stringify(c.input))) {
         try {
           classifierAllowed = await ctx.deps.classifyRisky(
-            { providerId: inst.providerId, model: inst.model, baseURL: inst.baseURL, apiKey: inst.apiKey, signal: inst.signal },
+            { providerId: judge.providerId, model: judge.model, baseURL: judge.baseURL, apiKey: judge.apiKey, signal: inst.signal },
             { tool: tool.name, summary: verdict.summary, input: c.input, cwd: inst.cwd }
           )
         } catch { classifierAllowed = false }

@@ -1,5 +1,5 @@
 import type { Tool } from '../instance'
-import { oneShot } from '../oneshot'
+import { sideShot } from '../sideModel'
 import { siteAllowed } from '../permissions'
 import { errText, truncateMiddle } from './util'
 
@@ -105,8 +105,9 @@ export const WebFetch: Tool = {
     const prompt = String(input.prompt || '').trim()
     if (!prompt) return { output: truncateMiddle(slice) + more }
     try {
-      const { text } = await oneShot(
+      const { text } = await sideShot(
         inst,
+        inst.ctx.deps.config().smallModels?.web,
         'You answer questions about a web page. Use only the supplied page content. Be concise and quote sparingly. If the page does not contain the answer, say so.',
         [{ role: 'user', content: 'Page URL: ' + page.finalUrl + '\n\n<page>\n' + slice + '\n</page>\n\nRequest: ' + prompt }]
       )

@@ -6,6 +6,8 @@ import path from 'path'
 import type { MemoryItem, SkillInfo } from '../../shared/types'
 import { getConfigSync, getConversationsSync, saveConfig } from '../store'
 import type { Memo } from '../agent/permissions'
+import { smallRoute, type SmallUse } from '../agent/modRoute'
+import type { SmallModel } from '../agent/sideModel'
 import { AgentHost } from '../agent/host'
 import { modHost } from '../mods/host'
 import { McpManager } from '../agent/mcp'
@@ -245,6 +247,11 @@ export function spillOutput(runId: string, callId: string, fullText: string): st
 }
 
 // Persist "Always allow" memos to config (serialized; deduped; capped). Loaded back at run start (run.ts).
+function smallModelFor(c: ReturnType<typeof getConfigSync>, use: SmallUse): SmallModel | undefined {
+  const route = smallRoute(c, use)
+  return route && { ...route, failed: (why) => log.warn(`small model request failed (${route.providerId}:${route.model}): ${why.slice(0, 500)}`) }
+}
+
 let rememberChain: Promise<unknown> = Promise.resolve()
 function persistRemembered(memo: Memo): void {
   rememberChain = rememberChain.then(async () => {
@@ -320,6 +327,7 @@ export const agentHost: AgentHost = new AgentHost({
   config: () => {
     const c = getConfigSync()
     return {
+      smallModels: { memory: smallModelFor(c, 'memory'), web: smallModelFor(c, 'web'), agent: smallModelFor(c, 'agent') },
       allowedSites: c.capabilities.allowedSites,
       autoMemory: c.code.autoMemory,
       useMemory: c.yourNimbus.memory.useMemory,

@@ -44,9 +44,10 @@ export function PermissionCard({ req, onAnswer, autoFocus }: { req: PermissionRe
         </div>
       </div>
       <pre className="cd-perm-sum">{clip(req.summary, 1200)}</pre>
+      {req.canRemember === false && <p className="cd-perm-note">{t('code.perm.notSavable')}</p>}
       <div className="cd-card-actions">
         <Button ref={ref} variant="primary" size="sm" onClick={() => onAnswer('allow')}>{t('code.perm.allowOnce')}</Button>
-        <Button size="sm" onClick={() => onAnswer('allow-always')} title={t('code.perm.alwaysAllowTitle')}>{t('code.perm.alwaysAllow')}</Button>
+        {req.canRemember !== false && <Button size="sm" onClick={() => onAnswer('allow-always')} title={t('code.perm.alwaysAllowTitle')}>{t('code.perm.alwaysAllow')}</Button>}
         <Button size="sm" variant="ghost" onClick={() => onAnswer('deny')}>{t('code.perm.deny')}</Button>
       </div>
     </div>

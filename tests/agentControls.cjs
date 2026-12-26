@@ -56,6 +56,20 @@ async function main() {
   }
   assert.equal(calls, 0)
   console.log('PASS same-provider complexity selection, explicit and inheritance fallbacks')
+  // the small-task agent runs on the Small model's own provider, and not at all while switched off
+  {
+    const smallDef = { ...def, name: 'small-task', readOnly: true, usesSmallModel: true }
+    ctx.agentDefs.push(smallDef)
+    assert.match((await launch({ subagent_type: 'small-task' })).output, /not switched on/)
+    const config = ctx.deps.config
+    ctx.deps.config = () => ({ ...config(), smallModels: { agent: { providerId: 'localmlx', model: 'tiny-small', baseURL: 'mlx://in-process' } } })
+    let ran
+    await launch({ subagent_type: 'small-task', model: 'big-v1' }, root, { reuse: async r => { ran = r.model; return { output: 'seen' } } })
+    assert.equal(ran, 'tiny-small')
+    ctx.deps.config = config
+    ctx.agentDefs.pop()
+    console.log('PASS small-task agent uses the Small model and needs it switched on')
+  }
   const rates = { max_usd: 0.05, model: 'base', input_usd_per_million: 1, output_usd_per_million: 5 }
   for (const budget of [{ max_usd: 1 }, { ...rates, model: 'wrong' }, { max_tokens: -1 }]) {
     assert.equal((await launch({ budget })).isError, true)
