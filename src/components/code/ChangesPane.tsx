@@ -2,11 +2,12 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ArrowLeft, Columns2, GitBranch, RefreshCw, Rows2 } from 'lucide-react'
 import { Badge, EmptyState, IconButton, Segmented, Spinner } from '../common'
 import { api } from '../../lib/api'
-import type { GitFileChange, GitStatus } from '../../lib/types'
+import type { Conversation, GitFileChange, GitStatus } from '../../lib/types'
 import { DiffLines, lineId, type LineComments } from './DiffView'
 import { commentKey, formatComments, type DiffComment } from '../../lib/diffComments'
 import { diffLines, parseUnifiedDiff, type DiffFile } from './diff'
 import { basename, dirname } from './util'
+import { outsideFiles } from './outsideFiles'
 import { getT } from '../../lib/i18n'
 import { useT } from '../../lib/i18n/useT'
 
@@ -57,11 +58,12 @@ export function FileRow({ f, onClick }: { f: GitFileChange; onClick(): void }) {
 /** Review comments survive switching between files in the same window session. */
 let reviewNotes: Record<string, DiffComment> = {}
 
-export function ChangesPane({ cwd, tick }: { cwd: string; tick: number }) {
+export function ChangesPane({ cwd, tick, messages, onOpenFile }: { cwd: string; tick: number; messages: Conversation['messages']; onOpenFile(path: string): void }) {
   const t = useT()
   const { status, loading, error, refresh } = useGitStatus(cwd, tick)
   const [sel, setSel] = useState<GitFileChange | null>(null)
   const [split, setSplit] = useState(false)
+  const outside = useMemo(() => outsideFiles(messages, cwd), [messages, cwd])
   const staged = useMemo(() => (status?.files || []).filter((f) => f.staged), [status])
   const unstaged = useMemo(() => (status?.files || []).filter((f) => !f.staged), [status])
   const total = (status?.files || []).reduce((a, f) => ({ add: a.add + (f.additions || 0), del: a.del + (f.deletions || 0) }), { add: 0, del: 0 })
@@ -83,10 +85,21 @@ export function ChangesPane({ cwd, tick }: { cwd: string; tick: number }) {
       <div className="cd-pane-scroll">
         {error && <EmptyState compact title={t('code.changes.statusReadFailed')} description={error} />}
         {!error && status && !status.isRepo && <EmptyState compact title={t('code.changes.notRepoTitle')} description={t('code.changes.notRepoDesc')} />}
-        {!error && status?.isRepo && status.files.length === 0 && <EmptyState compact title={t('code.changes.noChangesTitle')} description={t('code.changes.noChangesDesc')} />}
+        {!error && status?.isRepo && status.files.length === 0 && outside.length === 0 && <EmptyState compact title={t('code.changes.noChangesTitle')} description={t('code.changes.noChangesDesc')} />}
         {!status && !error && <div className="cd-pane-loading"><Spinner /></div>}
         {staged.length > 0 && <Group title={t('code.changes.staged')} files={staged} onPick={setSel} />}
         {unstaged.length > 0 && <Group title={t('code.changes.changes')} files={unstaged} onPick={setSel} />}
+        {outside.length > 0 && (
+          <section className="cd-group">
+            <h4>{t('code.changes.outsideFolder')} <span>{outside.length}</span></h4>
+            {outside.map((path) => (
+              <button key={path} type="button" className="cd-file" title={path} onClick={() => onOpenFile(path)}>
+                <span className="cd-file-name">{basename(path)}</span>
+                <span className="cd-file-dir">{dirname(path)}</span>
+              </button>
+            ))}
+          </section>
+        )}
         {status?.isRepo && (status.ahead || status.behind) ? (
           <div className="cd-pane-foot"><Badge size="sm">{status.ahead ? '↑' + status.ahead : ''} {status.behind ? '↓' + status.behind : ''}</Badge> {t('code.changes.vsUpstream')}</div>
         ) : null}

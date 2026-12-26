@@ -1,5 +1,6 @@
 // Dialogs and file helpers exposed to the renderer.
 import { app, BrowserWindow, dialog, shell } from 'electron'
+import os from 'os'
 import fs from 'fs'
 import path from 'path'
 import type { AppConfig, Attachment, Conversation, FsEntry } from '../../shared/types'
@@ -93,7 +94,7 @@ export function listDir(dir: string): FsEntry[] {
 }
 
 export function readTextFile(p: string, maxBytes = 1024 * 1024): string {
-  const fd = fs.openSync(p, 'r')
+  const fd = fs.openSync(p.replace(/^~(?=\/)/, os.homedir()), 'r')
   try {
     const size = fs.fstatSync(fd).size
     const len = Math.min(size, maxBytes)

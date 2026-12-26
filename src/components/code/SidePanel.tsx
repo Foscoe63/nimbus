@@ -228,7 +228,7 @@ export function SidePanel(p: SidePanelProps) {
         {state.tabs.map((t) => (
           <Fragment key={t.id}>
             <div className="cd-tabbody" hidden={t.id !== active}>
-              {t.kind === 'changes' && <ChangesPane cwd={p.cwd} tick={p.live.fileTick} />}
+              {t.kind === 'changes' && <ChangesPane cwd={p.cwd} tick={p.live.fileTick} messages={p.messages} onOpenFile={(path) => open('file', { path, title: basename(path) })} />}
               {t.kind === 'files' && <FilesPane cwd={p.cwd} active={t.id === active} onOpenFile={(path) => open('file', { path, title: basename(path) })} onPreview={(path) => open('artifact', { path, title: basename(path) })} />}
               {t.kind === 'file' && t.path && <FileViewer path={t.path} onPreview={(path) => open('artifact', { path, title: basename(path) })} />}
               {t.kind === 'browser' && <BrowserPane tabId={t.id} initialUrl={t.url} partition={partition} active={t.id === active} onMeta={(m) => patch(t.id, { ...(m.url ? { url: m.url } : {}), ...(m.title ? { title: m.title.slice(0, 40) } : {}) })} />}
